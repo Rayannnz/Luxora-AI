@@ -9,6 +9,8 @@ package drafts
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/mail"
@@ -25,6 +27,7 @@ import (
 	"luxora/backend/internal/db"
 	"luxora/backend/internal/gmail"
 	"luxora/backend/internal/ledger"
+	"luxora/backend/internal/rules"
 )
 
 // Reply is one draft to create.
@@ -132,42 +135,66 @@ const (
 type Sending struct {
 	// Type is Reminder or Answer.
 	Type string
-	// Key is the idempotency key of the sending, from rules.SendKey.
+	// Key is the idempotency key of the sending: rules.SendKey for a reminder,
+	// rules.AnswerSendKey for an answer.
 	Key string
 	// DraftID is Gmail's id of the draft, as Create returned it.
 	DraftID string
-	ReplyTo core.Message // the message the draft answers
-	Body    string       // the text the system wrote in the draft
+	ReplyTo core.Message   // the message the draft answers
+	To, Cc  []core.Address // whom the system addressed the draft to
+	Body    string         // the text the system wrote in the draft
 	Label   core.GmailLabel
 	Summary string // the audit log's sentence; no email text
 	// Approval names the approval and the person behind a sending that a person approved in
 	// the review queue. Empty when the system sends what passed every check by itself.
 	Approval ledger.Action
+	// Clock tells the time at the moment of sending, for the firm's business hours.
+	Clock core.Clock
 }
 
-// ErrNotOurs means the draft is no longer in the conversation as the system wrote it: a person
-// changed, sent or deleted it. Nothing was sent. What a person touched is theirs.
-var ErrNotOurs = errors.New("drafts: the draft is gone or was changed by a person")
+var (
+	// ErrNotOurs means the draft is no longer in Gmail as the system wrote it: a person
+	// changed its words, its recipients or its attachments, or sent or deleted it. Nothing was
+	// sent. What a person touched is theirs.
+	ErrNotOurs = errors.New("drafts: the draft is gone or was changed by a person")
+	// ErrSwitchedOff means the firm's administrator has not switched this kind of sending on,
+	// or switched it off while the draft was being written. Nothing was sent.
+	ErrSwitchedOff = errors.New("drafts: the firm has not switched this sending on")
+	// ErrClosed means the firm is closed at this moment. Nothing was sent.
+	ErrClosed = errors.New("drafts: the firm is closed")
+	// ErrSentElsewhere means the ledger holds this sending as done, and the sent message is
+	// not in this mailbox: the same email was answered from another mailbox of the firm.
+	ErrSentElsewhere = errors.New("drafts: this was already sent from another mailbox")
+
+	errNotSent = errors.New("drafts: the draft was not sent")
+)
 
 // Send sends a draft that Create made, once per key, and puts the label on the sent message
 // too (PRD FR-08: every draft or sent message is labelled). It returns the id of the sent
-// message. already is true when the draft had been sent before, by an earlier call or by a
-// person in Gmail.
+// message. already is true when the draft had been sent before.
 //
 // This is the only caller of gmail.Client.SendDraft, and so the only place that sends email.
-// Call it only for a firm whose administrator switched sending on, and check business hours
-// just before. It sends only what the system wrote: the draft is read again first, and one
-// that a person changed is left alone (ErrNotOurs).
+// Whatever its caller checked, it checks the things that must hold at the moment of sending
+// itself, immediately before Gmail is asked:
+//
+//   - the firm's switch for this kind of sending is on now (ErrSwitchedOff),
+//   - the firm is open now (ErrClosed),
+//   - the draft with this id still is what the system wrote: the same words, the same
+//     recipients, no blind copy, no attachment, in the same conversation and answering the
+//     same message (ErrNotOurs).
 //
 // ErrNoLabel, ledger.ErrInProgress, a gmail.RateLimitError and other errors pass through: retry
-// with the same key.
+// with the same key. When Gmail's answer to the sending is lost, the next call under the same
+// key, or Confirm, finds the sent message in the conversation by the mark that was written
+// down just before, and sends nothing.
 //
-// ponytail: between that last look and the sending a person could still save a change to the
-// draft in Gmail, and the change would be sent. The gap is one request long. Gmail has no
-// "send only if unchanged".
+// ponytail: between the look at the draft and the send call a person could still save a change
+// in Gmail, and the change would be sent. The gap is one request long. Gmail has no "send only
+// if unchanged".
 func Send(ctx context.Context, pool *pgxpool.Pool, mailbox gmail.Client, firmID string, s Sending) (messageID string, already bool, err error) {
-	if (s.Type != Reminder && s.Type != Answer) || s.Key == "" || s.DraftID == "" || s.Body == "" || s.Label == "" || s.Summary == "" || s.ReplyTo.ThreadID == "" {
-		return "", false, errors.New("drafts: a sending needs a type, a key, a draft, its text, a label and a summary")
+	if (s.Type != Reminder && s.Type != Answer) || s.Key == "" || s.DraftID == "" || s.Body == "" || s.Label == "" || s.Summary == "" ||
+		s.ReplyTo.ThreadID == "" || s.ReplyTo.MessageIDHeader == "" || len(s.To) == 0 || s.Clock == nil {
+		return "", false, errors.New("drafts: a sending needs a type, a key, a draft, its text and recipients, a label, a summary and a clock")
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
@@ -180,31 +207,32 @@ func Send(ctx context.Context, pool *pgxpool.Pool, mailbox gmail.Client, firmID 
 		return "", false, ErrNoLabel
 	}
 
-	asWritten := Reply{ReplyTo: s.ReplyTo, Body: s.Body}
-	action := s.Approval
-	action.Key, action.Type, action.TargetID, action.Summary = s.Key, s.Type, s.ReplyTo.ThreadID, s.Summary
-	messageID, already, err = ledger.Do(ctx, pool, firmID, action,
-		func(ctx context.Context) (string, bool, error) {
-			thread, err := mailbox.Thread(ctx, s.ReplyTo.ThreadID)
-			if err != nil {
-				return "", false, err
-			}
-			for _, m := range thread.Messages {
-				if !m.IsDraft && slices.Contains(m.LabelIDs, "SENT") && looksLike(m, asWritten) {
-					return m.ID, true, nil
-				}
-			}
-			return "", false, nil
-		},
+	messageID, already, err = ledger.Do(ctx, pool, firmID, s.action(), sentBefore(pool, mailbox, firmID, s),
 		func(ctx context.Context) (string, error) {
-			thread, err := mailbox.Thread(ctx, s.ReplyTo.ThreadID)
+			if err := allowedNow(ctx, pool, firmID, s); err != nil {
+				return "", err
+			}
+			draft, err := mailbox.Draft(ctx, s.DraftID)
+			if errors.Is(err, gmail.ErrNotFound) {
+				return "", ErrNotOurs
+			}
 			if err != nil {
 				return "", err
 			}
-			if !slices.ContainsFunc(thread.Messages, func(m core.Message) bool {
-				return m.IsDraft && looksLike(m, asWritten) && sameText(m.Body, s.Body)
-			}) {
+			if !draft.IsDraft || draft.ThreadID != s.ReplyTo.ThreadID || lastReference(draft) != s.ReplyTo.MessageIDHeader ||
+				!sameText(draft.Body, s.Body) || !sameAddresses(draft.To, s.To) || !sameAddresses(draft.Cc, s.Cc) ||
+				len(draft.Bcc) > 0 || len(draft.Attachments) > 0 {
 				return "", ErrNotOurs
+			}
+			// Written down before Gmail is asked. From here on the message may exist without
+			// our hearing of it, and this is how it is recognised then.
+			err = db.WithFirm(ctx, pool, firmID, func(tx pgx.Tx) error {
+				_, err := tx.Exec(ctx, "update action_executions set send_mark = $2, sent_to = $3 where idempotency_key = $1",
+					s.Key, sendMark(s.Body, s.ReplyTo.MessageIDHeader), strings.ToLower(strings.TrimSpace(s.To[0].Email)))
+				return err
+			})
+			if err != nil {
+				return "", fmt.Errorf("drafts: %w", err)
 			}
 			sent, err := mailbox.SendDraft(ctx, s.DraftID)
 			if errors.Is(err, gmail.ErrNotFound) {
@@ -215,19 +243,171 @@ func Send(ctx context.Context, pool *pgxpool.Pool, mailbox gmail.Client, firmID 
 	if err != nil {
 		return "", false, err
 	}
-	// After the ledger, not inside it: when this fails, the next attempt finds the message
-	// sent and still comes here. Adding a label twice changes nothing.
-	if err := mailbox.AddLabel(ctx, messageID, labelID); err != nil {
-		return "", false, err
+	return messageID, already, labelSent(ctx, pool, mailbox, firmID, s, labelID, messageID, already)
+}
+
+// Confirm settles a sending whose outcome is not known. Gmail may have sent the draft although
+// its answer was lost, the label call failed, or the job died before it could write the result
+// down. Confirm sends nothing. When the conversation holds the message that this sending left
+// there, the sending is recorded and the message labelled, as Send would have done.
+//
+// It returns the id of the sent message when the ledger holds the sending as done, now or from
+// before. "" means that nothing was sent under this key.
+//
+// Every job that may send calls this before it looks at the conversation. Without it, a
+// message that the system sent itself would look like one that staff sent: it would be in no
+// audit record, it would carry no label, and the rules that count the system's own sendings
+// would not see it.
+func Confirm(ctx context.Context, pool *pgxpool.Pool, mailbox gmail.Client, firmID string, s Sending) (messageID string, err error) {
+	if (s.Type != Reminder && s.Type != Answer) || s.Key == "" || s.Label == "" || s.Summary == "" || s.ReplyTo.ThreadID == "" {
+		return "", errors.New("drafts: a sending to confirm needs a type, a key, a label, a summary and a conversation")
 	}
-	return messageID, already, recordLabel(ctx, pool, firmID, s.Key, s.Label, labelID,
+	var status string
+	var reference, mark *string
+	var labelled bool
+	err = db.WithFirm(ctx, pool, firmID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `select execution_status, provider_response_reference, send_mark, gmail_label_id is not null
+			from action_executions where idempotency_key = $1`, s.Key).Scan(&status, &reference, &mark, &labelled)
+	})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return "", nil // no sending was begun
+	case err != nil:
+		return "", fmt.Errorf("drafts: %w", err)
+	case status == "succeeded" && labelled && reference != nil:
+		return *reference, nil
+	case status != "succeeded" && mark == nil:
+		return "", nil // Gmail was never asked
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	labelID, found, err := mailbox.FindLabel(ctx, s.Label)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", ErrNoLabel
+	}
+	messageID, already, err := ledger.Do(ctx, pool, firmID, s.action(), sentBefore(pool, mailbox, firmID, s),
+		func(context.Context) (string, error) { return "", errNotSent })
+	if errors.Is(err, errNotSent) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return messageID, labelSent(ctx, pool, mailbox, firmID, s, labelID, messageID, already)
+}
+
+func (s Sending) action() ledger.Action {
+	action := s.Approval
+	action.Key, action.Type, action.TargetID, action.Summary = s.Key, s.Type, s.ReplyTo.ThreadID, s.Summary
+	return action
+}
+
+// allowedNow reads the firm again and says whether it may send this kind of email at this
+// moment. The job that asks read the firm when it started, which can be many minutes ago: an
+// administrator may have switched sending off since, or the firm may have closed.
+func allowedNow(ctx context.Context, pool *pgxpool.Pool, firmID string, s Sending) error {
+	var firm core.Firm
+	err := db.WithFirm(ctx, pool, firmID, func(tx pgx.Tx) (err error) {
+		firm, err = db.LoadFirm(ctx, tx)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if s.Type == Reminder && !firm.SendReminders || s.Type == Answer && !firm.SendAnswers {
+		return ErrSwitchedOff
+	}
+	hours, err := rules.NewBusinessHours(firm)
+	if err != nil {
+		return fmt.Errorf("drafts: %w", err)
+	}
+	if !hours.IsOpen(s.Clock.Now()) {
+		return ErrClosed
+	}
+	return nil
+}
+
+// sentBefore looks in the conversation for the message that an earlier attempt of this sending
+// left there. It goes by the mark that the attempt wrote down before it asked Gmail, so only
+// that very text, as an answer to that very message, is taken for it: not an answer that a
+// person wrote in the same form. Without a mark Gmail was never asked.
+func sentBefore(pool *pgxpool.Pool, mailbox gmail.Client, firmID string, s Sending) func(context.Context) (string, bool, error) {
+	return func(ctx context.Context) (string, bool, error) {
+		var mark *string
+		err := db.WithFirm(ctx, pool, firmID, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, "select send_mark from action_executions where idempotency_key = $1", s.Key).Scan(&mark)
+		})
+		if err != nil {
+			return "", false, fmt.Errorf("drafts: %w", err)
+		}
+		if mark == nil {
+			return "", false, nil
+		}
+		thread, err := mailbox.Thread(ctx, s.ReplyTo.ThreadID)
+		if errors.Is(err, gmail.ErrNotFound) {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		for _, m := range thread.Messages {
+			if !m.IsDraft && slices.Contains(m.LabelIDs, "SENT") && sendMark(m.Body, lastReference(m)) == *mark {
+				return m.ID, true, nil
+			}
+		}
+		return "", false, nil
+	}
+}
+
+// labelSent puts the label on the sent message and writes that down. It runs after the ledger
+// and at every attempt, so a label call that failed is caught up: adding a label twice changes
+// nothing. fromLedger is true when the ledger said the sending was done before: when the
+// message is then not in this mailbox, it was sent from another one.
+func labelSent(ctx context.Context, pool *pgxpool.Pool, mailbox gmail.Client, firmID string, s Sending, labelID, messageID string, fromLedger bool) error {
+	err := mailbox.AddLabel(ctx, messageID, labelID)
+	if errors.Is(err, gmail.ErrNotFound) && fromLedger {
+		return ErrSentElsewhere
+	}
+	if err != nil {
+		return err
+	}
+	return recordLabel(ctx, pool, firmID, s.Key, s.Label, labelID,
 		core.Message{ID: messageID, ThreadID: s.ReplyTo.ThreadID}, messageID, "a sent message")
 }
 
-// sameText compares two bodies word by word. Gmail may wrap lines differently from how they
-// were written.
+// sendMark names a text as the answer to one message, whatever its line breaks: Gmail may wrap
+// a message differently from how it was written.
+func sendMark(body, inReplyTo string) string {
+	sum := sha256.Sum256([]byte(strings.Join(strings.Fields(body), " ") + "\n" + strings.TrimSpace(inReplyTo)))
+	return hex.EncodeToString(sum[:])
+}
+
+func lastReference(m core.Message) string {
+	if len(m.References) == 0 {
+		return ""
+	}
+	return m.References[len(m.References)-1]
+}
+
+// sameText compares two bodies word by word.
 func sameText(a, b string) bool {
 	return slices.Equal(strings.Fields(a), strings.Fields(b))
+}
+
+// sameAddresses compares two lists of recipients as sets of addresses.
+func sameAddresses(a, b []core.Address) bool {
+	set := func(list []core.Address) []string {
+		var out []string
+		for _, x := range list {
+			out = append(out, strings.ToLower(strings.TrimSpace(x.Email)))
+		}
+		slices.Sort(out)
+		return slices.Compact(out)
+	}
+	return slices.Equal(set(a), set(b))
 }
 
 // foundMessage marks a ledger reference that is the id of a draft's message, not of the draft.

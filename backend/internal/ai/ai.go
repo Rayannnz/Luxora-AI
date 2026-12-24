@@ -1,6 +1,6 @@
 // Package ai talks to the AI provider a firm chose: a local model served by Ollama, AWS
-// Bedrock, or the OpenAI API. All three accept the same OpenAI-style chat request, so one
-// client serves them; only the address, the model name and the key differ (PRD FR-14).
+// Bedrock, the OpenAI API, or OpenRouter. All four accept the same OpenAI-style chat request,
+// so one client serves them; only the address, the model name and the key differ (PRD FR-14).
 //
 // This file is the contract. Tests run the real client against the stand-in server in aifake.
 //

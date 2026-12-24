@@ -87,7 +87,15 @@ type Decision struct {
 	Action      string
 	Draft       string // the edited text of a draft, or empty when it was not edited
 	CandidateID string
-	Now         time.Time
+	// Sends is true when the screen told the person that approving sends the email (the item's
+	// approvalSends). An approval sends only when the person was told so, and is refused when
+	// the firm's setting has changed since the screen was drawn.
+	Sends bool
+	// SeenMessageID is Gmail's id of the newest message of the conversation that the person had
+	// on the screen when they decided. An approval that sends an email needs it: the email
+	// is sent only when no message has come since.
+	SeenMessageID string
+	Now           time.Time
 }
 
 // Decide records the decision and, when there is something to carry out, queues the job for it
@@ -127,7 +135,7 @@ func Decide(ctx context.Context, tx pgx.Tx, d Decision) error {
 	case d.CandidateID != "" && d.Action != ActionMatch:
 		return &InvalidError{"candidateId", "A matter can be chosen only when matching an email."}
 	}
-	carryOut := false
+	carryOut, sends := false, false
 	switch kind + " " + d.Action {
 	case KindClioChange + " " + ActionApprove:
 		change := payload.ProposedChange
@@ -155,12 +163,23 @@ func Decide(ctx context.Context, tx pgx.Tx, d Decision) error {
 			v.summary = "Approved an email draft after editing it."
 		}
 		// For a firm whose administrator switched the sending of answers on, the approval is
-		// what sends the draft (PRD FR-09).
-		if firm.SendAnswers {
+		// what sends the draft (PRD FR-09). The person must have been told so: a screen that
+		// was drawn before the setting changed asked them something else.
+		switch {
+		case d.Sends && !firm.SendAnswers:
+			return &InvalidError{"action", "Automatic sending was switched off after you opened this item, so approving it would not send the email. Open the item again and decide there."}
+		case !d.Sends && firm.SendAnswers:
+			return &InvalidError{"action", "Automatic sending was switched on after you opened this item, so approving it now sends the email. Open the item again and decide there."}
+		case d.Sends:
 			if !hasThread || payload.ReplyToMessageID == "" {
 				return &InvalidError{"action", "This draft cannot be sent from here. Send it from Gmail, or reject it."}
 			}
-			carryOut = true
+			// The email goes out only if nothing has come since the person looked, so the
+			// newest message they had on the screen is part of the decision.
+			if strings.TrimSpace(d.SeenMessageID) == "" {
+				return &InvalidError{"seenMessageId", "Open the item again and approve it there, so that the conversation is on the screen."}
+			}
+			carryOut, sends = true, true
 			v.summary = strings.TrimSuffix(v.summary, ".") + ", to be sent."
 		}
 	case KindDraftCheck + " " + ActionReject:
@@ -174,10 +193,12 @@ func Decide(ctx context.Context, tx pgx.Tx, d Decision) error {
 
 	var approvalID string
 	err = tx.QueryRow(ctx, `
-		insert into approvals (firm_id, review_item_id, reviewer_id, decision, edited_response, candidate_id, reviewed_at, completed_at)
-		values (current_firm(), $1, $2, $3, nullif($4, ''), nullif($5, ''), $6::timestamptz, case when not $7::boolean then $6::timestamptz end)
+		insert into approvals (firm_id, review_item_id, reviewer_id, decision, edited_response, candidate_id, reviewed_at, completed_at,
+			sends, seen_message_id)
+		values (current_firm(), $1, $2, $3, nullif($4, ''), nullif($5, ''), $6::timestamptz, case when not $7::boolean then $6::timestamptz end,
+			$8, nullif($9, ''))
 		returning id::text`,
-		itemID, d.User.ID, d.Action, edited, candidate, d.Now, carryOut).Scan(&approvalID)
+		itemID, d.User.ID, d.Action, edited, candidate, d.Now, carryOut, sends, strings.TrimSpace(d.SeenMessageID)).Scan(&approvalID)
 	if err != nil {
 		return fmt.Errorf("review: recording the decision: %w", err)
 	}

@@ -48,11 +48,19 @@ func ReplyDraftKey(firmID, incomingMessageID string) (string, error) {
 	return Key("reply_draft", map[string]string{"firm": firmID, "message": incomingMessageID})
 }
 
-// SendKey allows one sending per draft. draftKey is the key the draft was created under
-// (ReminderDraftKey or ReplyDraftKey), so a draft is sent once whoever asks for it: the job
-// that wrote it, a later look that finds it waiting, or a person who approves it.
+// SendKey allows one sending per reminder draft. draftKey is the key the draft was created
+// under (ReminderDraftKey), so a reminder is sent once whoever asks for it: the look that wrote
+// it, or a later look that finds it waiting.
 func SendKey(firmID, draftKey string) (string, error) {
 	return Key("send_draft", map[string]string{"firm": firmID, "draft": draftKey})
+}
+
+// AnswerSendKey allows one answer to be sent per incoming email, by the email's own Message-ID
+// header. That header is the same in every mailbox the email reached, so an email that two
+// connected mailboxes both received is answered once. It is also the same for the job that
+// wrote the answer and for the person who approves it.
+func AnswerSendKey(firmID, messageIDHeader string) (string, error) {
+	return Key("send_answer", map[string]string{"firm": firmID, "message": messageIDHeader})
 }
 
 // LabelKey allows one application of a label to a message.

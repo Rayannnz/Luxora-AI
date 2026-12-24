@@ -1,8 +1,19 @@
 // Run with `npm test`. Node's own test runner, no extra dependency.
 
 import { saveAiProvider, saveBusinessHours, saveClioSettings, saveEmailFormat, saveSending } from "./actions.ts";
-import { aiProviderSchema, businessHoursSchema, clioSchema, isSameAiTarget, sendingSchema, withSavedKeyRule } from "./schema.ts";
+import {
+  AI_ENDPOINTS,
+  AI_PROVIDERS,
+  aiProviderSchema,
+  businessHoursSchema,
+  clioSchema,
+  endpointFor,
+  isSameAiTarget,
+  sendingSchema,
+  withSavedKeyRule,
+} from "./schema.ts";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 /** The fields that failed, e.g. ["endpoint"]. Empty when the values are accepted. */
@@ -35,6 +46,50 @@ test("a cloud provider needs a key, typed now or saved before", () => {
   assert.deepEqual(failedFields(aiProviderSchema, { ...openai, apiKey: "sk-test" }), []);
   assert.deepEqual(failedFields(aiProviderSchema, { ...openai, hasSavedKey: true }), []);
   assert.deepEqual(failedFields(aiProviderSchema, { ...openai, provider: "bedrock" }), ["apiKey"]);
+});
+
+test("every provider has standard addresses, and the API's own two are the same here", () => {
+  for (const provider of AI_PROVIDERS) {
+    const list = AI_ENDPOINTS[provider];
+    assert.ok(list.length > 0, provider);
+    assert.equal(new Set(list.map(({ address }) => address)).size, list.length, provider);
+    for (const { address, where } of list) {
+      const url = new URL(address);
+      assert.notEqual(where.trim(), "", address);
+      // A plain address, as the API demands: no user name, question mark, # part or slash at the end.
+      assert.equal(url.username + url.search + url.hash, "", address);
+      assert.ok(!address.endsWith("/"), address);
+      // Client email and a key must not cross the internet in the clear.
+      if (provider !== "local") assert.equal(url.protocol, "https:", address);
+      // The form accepts each of them for its provider.
+      assert.deepEqual(failedFields(aiProviderSchema, { ...local, provider, endpoint: address, apiKey: "k" }), []);
+    }
+  }
+  const api = readFileSync(new URL("../../../../../../../backend/internal/ai/client.go", import.meta.url), "utf8");
+  assert.equal(AI_ENDPOINTS.openai[0].address, /openAIBase\s*=\s*"([^"]+)"/.exec(api)?.[1]);
+  assert.equal(AI_ENDPOINTS.openrouter[0].address, /openRouterBase\s*=\s*"([^"]+)"/.exec(api)?.[1]);
+});
+
+test("the address follows the provider, and a saved key stays usable", () => {
+  const savedLocal = { provider: "local", endpoint: "http://10.0.0.5:11434/v1", hasSavedKey: false };
+  // Another provider gets its own standard address: never the address of the provider before.
+  assert.equal(endpointFor("openrouter", savedLocal), "https://openrouter.ai/api/v1");
+  assert.equal(endpointFor("openai", savedLocal), "https://api.openai.com/v1");
+  assert.equal(endpointFor("bedrock", savedLocal), "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1");
+  // The saved provider gets its saved address back.
+  assert.equal(endpointFor("local", savedLocal), "http://10.0.0.5:11434/v1");
+  // A firm that has saved nothing yet starts with the standard address.
+  assert.equal(
+    endpointFor("local", { provider: "local", endpoint: "", hasSavedKey: false }),
+    AI_ENDPOINTS.local[0].address,
+  );
+  // A saved key was saved for the empty address. Writing the standard address would make the API drop it.
+  const savedCloud = { provider: "openrouter", endpoint: "", hasSavedKey: true };
+  assert.equal(endpointFor("openrouter", savedCloud), "");
+  assert.equal(
+    isSameAiTarget({ provider: "openrouter", endpoint: endpointFor("openrouter", savedCloud) }, savedCloud),
+    true,
+  );
 });
 
 test("numbers must be whole and in range", () => {
@@ -120,4 +175,22 @@ test("the settings actions check their input on the server", async () => {
     return [code, ...Object.keys(fields)];
   };
 
-  assert.deepEqual(await refused(
+  assert.deepEqual(await refused(saveAiProvider({ ...local, endpoint: "" })), ["invalid", "endpoint"]);
+  assert.deepEqual(await refused(saveAiProvider({ ...local, provider: "openai" })), ["invalid", "apiKey"]);
+  assert.deepEqual(await refused(saveBusinessHours({ days: [] })), [
+    "invalid",
+    "timezone",
+    "opensAt",
+    "closesAt",
+    "days",
+  ]);
+  assert.deepEqual(await refused(saveEmailFormat({ signOffLine: "", footer: "", followUpTaskRule: "x" })), [
+    "invalid",
+    "signOffLine",
+  ]);
+  assert.deepEqual(await refused(saveClioSettings({ ...clio, gmailPollSeconds: 30 })), ["invalid", "gmailPollSeconds"]);
+  assert.deepEqual(await refused(saveSending("answers", "true")), ["invalid", "answers"]);
+  assert.deepEqual(await refused(saveSending("reminders", 1)), ["invalid", "reminders"]);
+  assert.deepEqual(await refused(saveSending("firmId", true)), ["invalid", "reminders"]);
+  assert.deepEqual(await refused(saveAiProvider(local)), ["unreachable"]);
+});

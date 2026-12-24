@@ -75,7 +75,7 @@ function DraftCheck({ item, onDecide, pending }: ActionProps) {
         <CardDescription>
           Edit the text if needed. On approval the system writes your changes to the draft in Gmail
           {item.approvalSends
-            ? " and sends it. This firm has switched on the sending of answers."
+            ? " and sends it, unless the conversation has moved on since you opened this item. This firm has switched on the sending of answers."
             : ". Nothing is sent: staff send the draft from Gmail."}
         </CardDescription>
       </CardHeader>
@@ -96,7 +96,7 @@ function DraftCheck({ item, onDecide, pending }: ActionProps) {
           <ConfirmButton
             disabled={pending || isEmpty}
             title="Send this answer?"
-            description={`The email goes to ${item.person ?? "the sender of the email it answers"} now. While the firm is closed, it goes when business hours begin. It cannot be taken back.`}
+            description={`The email goes to ${item.person ?? "the sender of the email it answers"} now, or when business hours begin if the firm is closed. A sent email cannot be taken back. If a new message has arrived in the conversation since you opened this item, nothing is sent and the item comes back to the queue.`}
             confirmLabel="Approve and send"
             onConfirm={() => approve(`Approved the draft for ${item.id}, to be sent`)}
           >
@@ -192,7 +192,8 @@ export function ReviewActions({ item }: { item: ReviewItem }) {
   const { pending, run } = useAction();
 
   const onDecide = (decision: Decision, message: string) =>
-    run(() => decide(item.id, decision), message, {
+    // The last message of the thread and what approving does, as this screen shows them, not as they may be by now.
+    run(() => decide(item.id, decision, item.thread.at(-1)?.id, item.approvalSends), message, {
       onResult: (result) => {
         // An item that someone else already decided has nothing left to do here either.
         if (result.ok || result.code === "already_decided") router.push("/dashboard/review");

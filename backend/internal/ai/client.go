@@ -20,6 +20,7 @@ import (
 
 const (
 	openAIBase       = "https://api.openai.com/v1"
+	openRouterBase   = "https://openrouter.ai/api/v1"
 	maxResponseBytes = 4 << 20
 )
 
@@ -32,7 +33,7 @@ func (e StatusError) Error() string {
 	return fmt.Sprintf("ai: the provider answered with status %d", e.Code)
 }
 
-// httpClient serves all three providers.
+// httpClient serves every provider.
 //
 // ponytail: Ollama ignores a context size sent with a request, so the server's own setting
 // (OLLAMA_CONTEXT_LENGTH) must be at least the firm's ContextTokens, or Ollama silently cuts
@@ -134,68 +135,89 @@ func newTransport(guarded bool) *http.Transport {
 // Shared by every client, so connections to a provider are reused.
 var guardedTransport, openTransport = newTransport(true), newTransport(false)
 
-// New builds the client for one firm's settings. The key is empty for a local model without
-// one. It returns ErrNotConfigured, with the setting at fault, when the settings are not usable.
-func New(settings core.AISettings, key core.Secret, options Options) (Client, error) {
+// target is where a firm's settings send its requests, after every check of the address.
+type target struct {
+	base  *url.URL
+	cloud bool
+	http  *http.Client
+}
+
+// resolve checks the provider and the address. It is shared by New and ListModels, so a list
+// of models can never be asked of an address that a chat request would be refused for.
+func resolve(settings core.AISettings, options Options) (target, error) {
 	base := strings.TrimRight(strings.TrimSpace(settings.Endpoint), "/")
-	key = core.NewSecret(strings.TrimSpace(key.Reveal()))
 	switch settings.Provider {
 	case core.AIOpenAI:
 		if base == "" {
 			base = openAIBase
 		}
+	case core.AIOpenRouter:
+		if base == "" {
+			base = openRouterBase
+		}
 	case core.AIBedrock, core.AILocal:
 		if base == "" {
-			return nil, fmt.Errorf("%w: the endpoint address is missing", ErrNotConfigured)
+			return target{}, fmt.Errorf("%w: the endpoint address is missing", ErrNotConfigured)
 		}
 	default:
-		return nil, fmt.Errorf("%w: unknown provider", ErrNotConfigured)
-	}
-	model := strings.TrimSpace(settings.Model)
-	if model == "" {
-		return nil, fmt.Errorf("%w: the model name is missing", ErrNotConfigured)
+		return target{}, fmt.Errorf("%w: unknown provider", ErrNotConfigured)
 	}
 	cloud := settings.Provider != core.AILocal
-	if cloud && key.IsEmpty() {
-		return nil, fmt.Errorf("%w: the key is missing", ErrNotConfigured)
-	}
-	if settings.TimeoutSeconds <= 0 {
-		return nil, fmt.Errorf("%w: the timeout is missing", ErrNotConfigured)
-	}
 	u, err := url.Parse(base)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return nil, fmt.Errorf("%w: the endpoint is not a web address", ErrNotConfigured)
+		return target{}, fmt.Errorf("%w: the endpoint is not a web address", ErrNotConfigured)
 	}
 	// Only an address: the key has its own field, and nothing else belongs here.
 	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return nil, fmt.Errorf("%w: the endpoint must be a plain address, with no user name, question mark or # part", ErrNotConfigured)
+		return target{}, fmt.Errorf("%w: the endpoint must be a plain address, with no user name, question mark or # part", ErrNotConfigured)
 	}
 	host := u.Hostname()
 	transport := openTransport
 	switch {
 	case !options.AllowPrivateAddresses && u.Scheme != "https":
-		return nil, fmt.Errorf("%w: the endpoint must use https", ErrNotConfigured)
+		return target{}, fmt.Errorf("%w: the endpoint must use https", ErrNotConfigured)
 	case !options.AllowPrivateAddresses && privateHost(host):
-		return nil, fmt.Errorf("%w: %v", ErrNotConfigured, errPrivateAddress)
+		return target{}, fmt.Errorf("%w: %v", ErrNotConfigured, errPrivateAddress)
 	// Client email and the key must not cross the internet in the clear.
 	case cloud && u.Scheme != "https" && !isLoopback(host):
-		return nil, fmt.Errorf("%w: a cloud provider's endpoint must use https", ErrNotConfigured)
+		return target{}, fmt.Errorf("%w: a cloud provider's endpoint must use https", ErrNotConfigured)
 	}
 	if !options.AllowPrivateAddresses {
 		transport = guardedTransport
 	}
+	return target{base: u, cloud: cloud, http: &http.Client{
+		Transport: transport,
+		// A redirect would send the prompt to an address the administrator did not choose.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}, nil
+}
+
+// New builds the client for one firm's settings. The key is empty for a local model without
+// one. It returns ErrNotConfigured, with the setting at fault, when the settings are not usable.
+func New(settings core.AISettings, key core.Secret, options Options) (Client, error) {
+	key = core.NewSecret(strings.TrimSpace(key.Reveal()))
+	to, err := resolve(settings, options)
+	if err != nil {
+		return nil, err
+	}
+	model := strings.TrimSpace(settings.Model)
+	if model == "" {
+		return nil, fmt.Errorf("%w: the model name is missing", ErrNotConfigured)
+	}
+	if to.cloud && key.IsEmpty() {
+		return nil, fmt.Errorf("%w: the key is missing", ErrNotConfigured)
+	}
+	if settings.TimeoutSeconds <= 0 {
+		return nil, fmt.Errorf("%w: the timeout is missing", ErrNotConfigured)
+	}
 	return &httpClient{
-		url:     u.JoinPath("chat", "completions").String(),
+		url:     to.base.JoinPath("chat", "completions").String(),
 		model:   model,
-		local:   !cloud,
-		router:  isRouter(host),
+		local:   !to.cloud,
+		router:  isRouter(to.base.Hostname()),
 		key:     key,
 		timeout: time.Duration(settings.TimeoutSeconds) * time.Second,
-		http: &http.Client{
-			Transport: transport,
-			// A redirect would send the prompt to an address the administrator did not choose.
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
+		http:    to.http,
 	}, nil
 }
 

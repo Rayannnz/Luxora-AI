@@ -346,7 +346,15 @@ func (g *group) process(ctx context.Context) (result, error) {
 	if ids := messageIDs(thread.Messages); len(ids) > 0 {
 		g.lastMessage = ids[len(ids)-1]
 	}
-	found, err := rules.FindResponse(thread, g.person, g.addresses)
+	own, err := g.settle(ctx, mailbox, thread)
+	if err != nil {
+		return result{}, err
+	}
+	asked, err := g.withoutOwnAnswers(ctx, thread)
+	if err != nil {
+		return result{}, err
+	}
+	found, err := rules.FindResponse(asked, g.person, g.addresses)
 	if errors.As(err, &review) {
 		return g.manual("no_thread", "No usable email conversation for a follow-up task", review.Reason, thread.ID), nil
 	} else if err != nil {
@@ -359,7 +367,7 @@ func (g *group) process(ctx context.Context) (result, error) {
 	}
 	engagement := rules.CheckEngagement(g.firm, rules.EngagementInput{
 		Today: g.today, Location: g.loc, FirmAddresses: g.addresses,
-		Thread: &thread, Notes: notes, NotesRead: true, Tasks: g.tasks, Matter: &g.matter,
+		Thread: &asked, Notes: notes, NotesRead: true, Tasks: g.tasks, Matter: &g.matter,
 	})
 
 	// Later messages are counted as "not a response" here. If the AI says one is a response,
@@ -382,7 +390,7 @@ func (g *group) process(ctx context.Context) (result, error) {
 		return !slices.Contains(offTopic, id) && !slices.Contains(answered, id)
 	})
 	hasAnswer := slices.ContainsFunc(laterIDs, func(id string) bool { return slices.Contains(answered, id) })
-	history, err := rules.CountReminderDays(thread, g.person, g.addresses, g.loc, append(offTopic, messageIDs(later)...))
+	history, err := rules.CountReminderDays(asked, g.person, g.addresses, g.loc, append(offTopic, messageIDs(later)...))
 	if errors.As(err, &review) {
 		return g.manual("no_thread", "The reminders of a follow-up task could not be counted", review.Reason, thread.ID), nil
 	} else if err != nil {
@@ -416,7 +424,7 @@ func (g *group) process(ctx context.Context) (result, error) {
 		}
 	}
 	if reminderDue || unjudged || hasAnswer {
-		a, err := g.askAI(ctx, thread, found.LastSent, laterIDs, history, reminderDue)
+		a, err := g.askAI(ctx, asked, found.LastSent, laterIDs, history, reminderDue)
 		if errors.Is(err, ai.ErrNeedsPerson) {
 			// Which rule the answer broke tells an administrator what to change: the instructions,
 			// or the model.
@@ -454,6 +462,20 @@ func (g *group) process(ctx context.Context) (result, error) {
 			Person: personLabel(g.person), Summary: decision.Reason, NeedsStaffAction: true})
 		res.review = g.item("An email in a follow-up conversation needs a check", decision.Reason, "unverified:"+last.ID, thread.ID)
 	case rules.ActionStaffEngaged:
+		if own != nil && !(g.hasLast && len(g.last.Reminders) > 0) {
+			// The contact of today is the reminder that this system sent itself. The look that
+			// sent it could not write its result down, so this one does.
+			entry, err := g.reminderEntry(max(len(history.Days), 1), history)
+			if err != nil {
+				return result{}, err
+			}
+			entry.Sent = true
+			res.report.Reminders = append(res.report.Reminders, entry)
+			if drafted != g.today {
+				res.events = append(res.events, event{"reminder_drafted", g.today, thread.ID, own.ID})
+			}
+			break
+		}
 		// When a reminder was drafted earlier today, carry keeps that line in place of this one.
 		res.report.StaffEngaged = append(res.report.StaffEngaged, core.ReportEngagement{
 			Matter: g.label(), Person: personLabel(g.person), Evidence: decision.Reason})
@@ -466,7 +488,7 @@ func (g *group) process(ctx context.Context) (result, error) {
 		if decision.Action == rules.ActionCallTask {
 			return g.callTask(ctx, clioClient, res, thread.ID, history, answer)
 		}
-		return g.remind(ctx, mailbox, res, thread, found.LastSent, decision, history, drafted, answer)
+		return g.remind(ctx, mailbox, clioClient, res, thread, found.LastSent, decision, history, drafted, answer, tied)
 	default:
 		kind, reason := "missing_clio_data", decision.Reason
 		if judged == rules.ResponseUnknown {
@@ -574,7 +596,39 @@ func (g *group) threadHistory(ctx context.Context, thread core.Thread, lastSent 
 	if !slices.ContainsFunc(thread.Messages, func(m core.Message) bool { return m.IsDraft }) && drafted != g.today {
 		drafted = core.Date{}
 	}
+	if err == nil && drafted.IsZero() {
+		drafted, err = g.unfinishedDraft(ctx, thread, lastSent)
+	}
 	return offTopic, answered, drafted, err
+}
+
+// unfinishedDraft is the day on which an earlier look wrote the reminder draft that still waits
+// in the conversation, when that look could not finish and so left no event: its job failed
+// after the draft was made, or the firm closed before the sending. The draft is known by the
+// mark that was saved with it at once. Without this, the next day would write a second draft
+// beside the first, and with two drafts waiting neither is sent.
+func (g *group) unfinishedDraft(ctx context.Context, thread core.Thread, lastSent string) (written core.Date, err error) {
+	var mark *string
+	err = g.inFirm(ctx, g.firm.ID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `
+			select g.draft_hash, r.run_date from follow_up_groups g join daily_runs r on r.id = g.daily_run_id
+			where g.provider_thread_id = $1 and g.draft_id is not null order by g.created_at desc limit 1`, thread.ID).Scan(&mark, &written)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	at := slices.IndexFunc(thread.Messages, func(m core.Message) bool { return m.ID == lastSent })
+	if err != nil || mark == nil || at < 0 {
+		return core.Date{}, err
+	}
+	for _, m := range thread.Messages {
+		if m.IsDraft && len(m.References) > 0 && m.References[len(m.References)-1] == thread.Messages[at].MessageIDHeader &&
+			draftMark(m.Body, m.To, m.Cc, len(m.Attachments)) == *mark {
+			return written, nil
+		}
+	}
+	return core.Date{}, nil
 }
 
 // claim writes down which conversation the group is about, and then reads it again. From that
@@ -835,8 +889,8 @@ func (g *group) takeBack(ctx context.Context, mailbox gmail.Client, res *result,
 }
 
 // remind creates the reminder draft (section 6A, step 8).
-func (g *group) remind(ctx context.Context, mailbox gmail.Client, res result, thread core.Thread, lastSent core.Message,
-	decision rules.Decision, history rules.ReminderHistory, drafted core.Date, answer *ai.FollowUpResult) (result, error) {
+func (g *group) remind(ctx context.Context, mailbox gmail.Client, clioClient clio.Client, res result, thread core.Thread, lastSent core.Message,
+	decision rules.Decision, history rules.ReminderHistory, drafted core.Date, answer *ai.FollowUpResult, tied bool) (result, error) {
 	entry, err := g.reminderEntry(decision.ReminderDay, history)
 	if err != nil {
 		return result{}, err
@@ -844,7 +898,7 @@ func (g *group) remind(ctx context.Context, mailbox gmail.Client, res result, th
 	label := entry.Label
 	const covered = ". The draft made in this conversation today covers it"
 	if !drafted.IsZero() {
-		sent, err := g.send(ctx, mailbox, thread, lastSent, drafted, label)
+		sent, err := g.send(ctx, mailbox, clioClient, thread, lastSent, label)
 		if err != nil {
 			return result{}, err
 		}
@@ -886,11 +940,16 @@ func (g *group) remind(ctx context.Context, mailbox gmail.Client, res result, th
 	if err != nil {
 		return result{}, err
 	}
+	toSend, whyNot, doubt := g.mayBeSent(tied, answer)
+	purpose := "for a person to send"
+	if toSend {
+		purpose = "to be sent"
+	}
 	draft, already, err := drafts.Create(ctx, g.Pool, mailbox, g.firm.ID, drafts.Reply{
 		Key: key, ReplyTo: lastSent, To: lastSent.To, Cc: lastSent.Cc, Body: body, Label: label,
 		// Which instructions and which model wrote the text is part of the record (PRD FR-06).
-		Summary: fmt.Sprintf("Drafted a follow-up reminder in Gmail for a person to send. Instructions version %d, model %s.",
-			g.instructions.Version, oneLine(g.firm.AI.Model)),
+		Summary: fmt.Sprintf("Drafted a follow-up reminder in Gmail %s. Instructions version %d, model %s.",
+			purpose, g.instructions.Version, oneLine(g.firm.AI.Model)),
 	})
 	switch {
 	case errors.Is(err, drafts.ErrCannotReply):
@@ -911,47 +970,90 @@ func (g *group) remind(ctx context.Context, mailbox gmail.Client, res result, th
 		// save must still know its own draft when the person has replied by the next look.
 		g.draftID, g.draftHash = draft.ID, draftMark(body, lastSent.To, lastSent.Cc, 0)
 		if err := g.inFirm(ctx, g.firm.ID, func(tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, "update follow_up_groups set draft_id = $2, draft_hash = $3 where id = $1", g.id, g.draftID, g.draftHash)
+			// Whether it was written to be sent is decided here, once, and stays with the draft.
+			_, err := tx.Exec(ctx, "update follow_up_groups set draft_id = $2, draft_hash = $3, draft_to_send = $4 where id = $1",
+				g.id, g.draftID, g.draftHash, toSend)
 			return err
 		}); err != nil {
 			return result{}, err
 		}
 	}
-	if entry.Sent, err = g.send(ctx, mailbox, thread, lastSent, g.today, label); err != nil {
-		return result{}, err
+	if toSend {
+		if entry.Sent, err = g.send(ctx, mailbox, clioClient, thread, lastSent, label); err != nil {
+			return result{}, err
+		}
+	} else if whyNot != "" {
+		entry.Reason += ". " + whyNot
+		if doubt && res.review == nil {
+			res.review = g.item("Check a reminder before it is sent", "The AI was not sure about this conversation, so the reminder was left as a draft in Gmail. Read the conversation, then send the draft or delete it.",
+				"reminder_doubt:"+thread.ID+":"+lastSent.ID, thread.ID)
+			g.fromAI(res.review, answer)
+		}
 	}
 	res.report.Reminders = append(res.report.Reminders, entry)
 	res.events = append(res.events, event{"reminder_drafted", g.today, thread.ID, lastSent.ID})
 	return res, nil
 }
 
+// minConfidence is how sure the AI must be of its reading of a conversation before the system
+// sends a reminder by itself. Below it the reminder stays a draft. It is the bar that an answer
+// to an incoming email must clear too.
+const minConfidence = 0.7
+
+// mayBeSent says whether the reminder of this look may go out by itself, for a firm whose
+// administrator switched the sending of reminders on (PRD FR-09). why is the sentence for the
+// report when it may not, and doubt is true when a person should look at the conversation.
+func (g *group) mayBeSent(tied bool, answer *ai.FollowUpResult) (send bool, why string, doubt bool) {
+	switch {
+	case !g.firm.SendReminders:
+		return false, "", false
+	case !tied:
+		// The only conversation with this person is not proof that it is about this matter.
+		return false, "Not sent: the conversation names neither the matter nor the client, so a person must check that it is the right one", false
+	case answer != nil && (answer.RequiresHumanReview || answer.Confidence < minConfidence || len(answer.MissingOrConflicting) > 0):
+		return false, "Not sent: the AI was not sure about this conversation", true
+	}
+	return true, "", false
+}
+
 // send sends the reminder draft that waits in the conversation, for a firm whose administrator
 // switched the sending of reminders on (PRD FR-09). sent is false when nothing was sent.
 //
-// Only the draft this system wrote is sent, and only as it was written: the one draft that
-// answers the firm's last message, with the same words and recipients and no attachment.
-// Anything else in its place belongs to a person and stays where it is. drafted is the day the
-// draft was made: a draft that staff left waiting is sent under the key of that day, so it
-// can go out once.
-func (g *group) send(ctx context.Context, mailbox gmail.Client, thread core.Thread, lastSent core.Message, drafted core.Date, label core.GmailLabel) (sent bool, err error) {
+// Only a draft that this system wrote in order to send it is sent, and only as it was written:
+// the one draft that answers the firm's last message, with the same words and recipients and
+// no attachment. A draft that was written for staff to send, before the switch was turned on or
+// because of a doubt, stays theirs, and so does one that a person changed. A draft that was to
+// be sent and was not, because the firm closed or the job died, is sent at the next look under
+// the key of the day it was written, so it can go out once.
+func (g *group) send(ctx context.Context, mailbox gmail.Client, clioClient clio.Client, thread core.Thread, lastSent core.Message, label core.GmailLabel) (sent bool, err error) {
 	if !g.firm.SendReminders {
 		return false, nil
 	}
 	var id, mark *string
+	var toSend bool
+	var written core.Date
 	err = g.inFirm(ctx, g.firm.ID, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `
-			select draft_id, draft_hash from follow_up_groups
-			where provider_thread_id = $1 and draft_id is not null order by created_at desc limit 1`, thread.ID).Scan(&id, &mark)
+			select g.draft_id, g.draft_hash, g.draft_to_send, r.run_date
+			from follow_up_groups g join daily_runs r on r.id = g.daily_run_id
+			where g.provider_thread_id = $1 and g.draft_id is not null order by g.created_at desc limit 1`, thread.ID).
+			Scan(&id, &mark, &toSend, &written)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		return err
 	})
-	if err != nil || id == nil || mark == nil {
+	if err != nil || id == nil || mark == nil || !toSend {
 		return false, err
 	}
-	// Writing the draft took requests of its own. Look at the clock and at the conversation
-	// again before the email leaves.
+	// Writing the draft took minutes with the AI and requests of its own. Staff may have dealt
+	// with the task meanwhile: read it again, then the clock and the conversation.
+	tasks := len(g.tasks)
+	if early, err := g.reread(ctx, clioClient); err != nil {
+		return false, err
+	} else if early != nil || len(g.tasks) != tasks {
+		return false, nil // the next look reports what changed
+	}
 	if _, _, today, err := g.openHours(g.firm); err != nil {
 		return false, err
 	} else if today != g.today {
@@ -973,26 +1075,111 @@ func (g *group) send(ctx context.Context, mailbox gmail.Client, thread core.Thre
 	if len(waiting) != 1 || draftMark(waiting[0].Body, waiting[0].To, waiting[0].Cc, len(waiting[0].Attachments)) != *mark {
 		return false, nil // none, several, or one that a person changed
 	}
-	draftKey, err := rules.ReminderDraftKey(g.firm.ID, thread.ID, drafted)
-	if err != nil {
-		return false, err
-	}
-	key, err := rules.SendKey(g.firm.ID, draftKey)
+	key, err := g.sendKey(thread.ID, written)
 	if err != nil {
 		return false, err
 	}
 	_, _, err = drafts.Send(ctx, g.Pool, mailbox, g.firm.ID, drafts.Sending{
-		Type: drafts.Reminder, Key: key, DraftID: *id, ReplyTo: lastSent, Body: waiting[0].Body, Label: label,
-		Summary: fmt.Sprintf("Sent a follow-up reminder from Gmail. Instructions version %d, model %s.",
-			g.instructions.Version, oneLine(g.firm.AI.Model)),
+		Type: drafts.Reminder, Key: key, DraftID: *id, ReplyTo: lastSent, To: lastSent.To, Cc: lastSent.Cc,
+		Body: waiting[0].Body, Label: label, Summary: g.sentSummary(), Clock: g.Clock,
 	})
 	switch {
-	case errors.Is(err, drafts.ErrNotOurs):
-		return false, nil // a person got to it first
+	case errors.Is(err, drafts.ErrNotOurs), errors.Is(err, drafts.ErrSwitchedOff), errors.Is(err, drafts.ErrClosed):
+		return false, nil // the draft stays where it is, for a person or for the next look
 	case err != nil:
 		return false, failed("Gmail", err)
 	}
 	return true, nil
+}
+
+func (g *group) sendKey(threadID string, written core.Date) (string, error) {
+	draftKey, err := rules.ReminderDraftKey(g.firm.ID, threadID, written)
+	if err != nil {
+		return "", err
+	}
+	return rules.SendKey(g.firm.ID, draftKey)
+}
+
+func (g *group) sentSummary() string {
+	return fmt.Sprintf("Sent a follow-up reminder from Gmail. Instructions version %d, model %s.", g.instructions.Version, oneLine(g.firm.AI.Model))
+}
+
+// settle finishes the record of a reminder that Gmail sent without this system hearing of it:
+// the answer to the send call was lost, or the job died before it could write the result down.
+// It sends nothing (drafts.Confirm). own is the firm's message that the reminder answered, when
+// the conversation holds the reminder that this system sent today: the look then reports it as
+// its reminder, and not as contact by staff.
+func (g *group) settle(ctx context.Context, mailbox gmail.Client, thread core.Thread) (own *core.Message, err error) {
+	var id *string
+	var written core.Date
+	err = g.inFirm(ctx, g.firm.ID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `
+			select g.draft_id, r.run_date from follow_up_groups g join daily_runs r on r.id = g.daily_run_id
+			where g.provider_thread_id = $1 and g.draft_id is not null and g.draft_to_send
+			order by g.created_at desc limit 1`, thread.ID).Scan(&id, &written)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	if err != nil || id == nil {
+		return nil, err
+	}
+	label, ok := rules.LabelFor(rules.DraftOrigin{ClioTask: true})
+	if !ok {
+		return nil, errors.New("followup: a reminder has no label")
+	}
+	key, err := g.sendKey(thread.ID, written)
+	if err != nil {
+		return nil, err
+	}
+	sentID, err := drafts.Confirm(ctx, g.Pool, mailbox, g.firm.ID, drafts.Sending{
+		Type: drafts.Reminder, Key: key, ReplyTo: core.Message{ThreadID: thread.ID}, Label: label, Summary: g.sentSummary(),
+	})
+	if err != nil {
+		return nil, failed("Gmail", err)
+	}
+	if sentID == "" || written != g.today {
+		return nil, nil
+	}
+	at := slices.IndexFunc(thread.Messages, func(m core.Message) bool { return m.ID == sentID })
+	if at < 0 || len(thread.Messages[at].References) == 0 {
+		return nil, nil
+	}
+	answered := thread.Messages[at].References[len(thread.Messages[at].References)-1]
+	if i := slices.IndexFunc(thread.Messages, func(m core.Message) bool { return m.MessageIDHeader == answered }); i >= 0 {
+		return &thread.Messages[i], nil
+	}
+	return nil, nil
+}
+
+// withoutOwnAnswers is the conversation without the answers to incoming email that this system
+// sent itself (PRD FR-09). The reminder rules read every message the firm sent as the firm
+// asking: it becomes the firm's last message, contact by staff today, or a reminder day. An
+// automatic "thank you for your email" is none of these. Left in, it would hide the reply it
+// answers, and the person who replied would be reminded.
+func (g *group) withoutOwnAnswers(ctx context.Context, thread core.Thread) (core.Thread, error) {
+	var answers []string
+	err := g.inFirm(ctx, g.firm.ID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `select provider_response_reference from action_executions
+			where action_type = $1 and target_record_id = $2 and execution_status = 'succeeded'
+			  and provider_response_reference is not null`, drafts.Answer, thread.ID)
+		if err != nil {
+			return err
+		}
+		answers, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
+	})
+	if err != nil || len(answers) == 0 {
+		return thread, err
+	}
+	out := core.Thread{ID: thread.ID}
+	for _, m := range thread.Messages {
+		if !slices.Contains(answers, m.ID) {
+			out.Messages = append(out.Messages, m)
+		}
+	}
+	return out, nil
 }
 
 // loggedDates reports a difference between the counted days and the dates in the tasks.

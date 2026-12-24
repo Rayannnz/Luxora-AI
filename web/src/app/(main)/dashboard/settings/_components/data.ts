@@ -92,6 +92,13 @@ export const settingsSchema = z.object({
 
 export type Settings = z.infer<typeof settingsSchema>;
 
+/** The models a provider offers, for the picker beside the model's name. `group` is the model's maker, or empty. */
+export const aiModelsSchema = z.object({
+  models: z.array(z.object({ id: z.string(), name: z.string(), group: z.string(), contextTokens: z.number() })),
+});
+
+export type AiModel = z.infer<typeof aiModelsSchema>["models"][number];
+
 export async function getSettings(): Promise<Settings> {
   return apiGet("/v1/settings", settingsSchema);
 }

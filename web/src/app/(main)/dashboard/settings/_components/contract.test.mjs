@@ -8,7 +8,7 @@ import { dailyReportSchema } from "../../daily-report/_components/data.ts";
 import { failedJobsSchema } from "../../failed-jobs/_components/data.ts";
 import { reviewItemSchema, reviewItemsSchema } from "../../review/_components/data.ts";
 import { usersSchema } from "../../users/_components/data.ts";
-import { settingsSchema } from "./data.ts";
+import { aiModelsSchema, settingsSchema } from "./data.ts";
 import { aiProviderSchema, businessHoursSchema, clioSchema, emailFormatSchema, sendingSchema } from "./schema.ts";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -17,6 +17,7 @@ import { test } from "node:test";
 const contract = new URL("../../../../../../../backend/contract/", import.meta.url);
 
 const schemas = {
+  "ai-models.json": aiModelsSchema,
   "audit-events.json": auditEventsSchema,
   "authorization.json": authorizationSchema,
   "connections.json": connectionsSchema,
@@ -61,4 +62,5 @@ test("a new, missing or changed key is noticed", () => {
 
   assert.throws(() => assertMatches(dailyReportSchema, { ...report, reminders: [{ ...first, extra: 1 }, ...rest] }));
   assert.throws(() => assertMatches(dailyReportSchema, { ...report, reminders: [unlabelled, ...rest] }));
-  assert.throws(() => assertMatches(dailyReportSchema, { ..
+  assert.throws(() => assertMatches(dailyReportSchema, { ...report, reminders: [{ ...first, label: label.length }] }));
+});

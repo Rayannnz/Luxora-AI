@@ -150,7 +150,7 @@ func TestNoOtherMethodReturnsMessages(t *testing.T) {
 			for out.Kind() == reflect.Slice || out.Kind() == reflect.Pointer {
 				out = out.Elem()
 			}
-			if strings.HasSuffix(out.PkgPath(), "/core") && m.Name != "Thread" {
+			if strings.HasSuffix(out.PkgPath(), "/core") && m.Name != "Thread" && m.Name != "Draft" {
 				t.Errorf("%s returns %s: cover it in formerStaff", m.Name, out)
 			}
 		}

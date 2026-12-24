@@ -13,10 +13,12 @@ import (
 
 	"github.com/riverqueue/river"
 
+	"luxora/backend/internal/clio"
 	"luxora/backend/internal/core"
 	"luxora/backend/internal/followup"
 	"luxora/backend/internal/gmail"
 	"luxora/backend/internal/gmail/gmailfake"
+	"luxora/backend/internal/rules"
 	"luxora/backend/internal/testkit"
 )
 
@@ -27,8 +29,6 @@ type moments struct {
 	drafted func(mailbox gmail.Client, draft gmail.Draft, replyTo core.Message)
 	// sending runs in place of the sending.
 	sending func(mailbox gmail.Client, draftID string) (string, error)
-	// reading changes every conversation that is read.
-	reading func(*core.Thread)
 }
 
 type watched struct {
@@ -57,16 +57,6 @@ func (w watched) SendDraft(ctx context.Context, draftID string) (string, error) 
 		return run(w.Client, draftID)
 	}
 	return w.Client.SendDraft(ctx, draftID)
-}
-
-func (w watched) Thread(ctx context.Context, id string) (core.Thread, error) {
-	thread, err := w.Client.Thread(ctx, id)
-	w.m.mu.Lock()
-	defer w.m.mu.Unlock()
-	if w.m.reading != nil {
-		w.m.reading(&thread)
-	}
-	return thread, err
 }
 
 // newSender is a scene of a firm that sends its reminders.
@@ -190,31 +180,17 @@ var afterSending = map[string]func(*scene, *moments){
 	},
 }
 
-// Whatever happens after Gmail has sent, the reminder never goes out a second time.
-func TestAReminderIsNeverSentTwice(t *testing.T) {
-	for name, fault := range afterSending {
-		t.Run(name, func(t *testing.T) {
-			s, m := newSender(t, now)
-			s.asked("2026-12-18", "2026-12-21")
-			fault(s, m)
-			s.run(today)
-			s.sentBySystem(1, 0)
-			s.later(today)
-			s.sentBySystem(1, 0)
-		})
-	}
-}
-
 // PRD FR-08 and FR-09: the sent reminder gets its label and its place in the records and in the
 // report by the next attempt, when the first one was cut off.
 func TestASentReminderIsLabelledAndOnRecordAfterACutOff(t *testing.T) {
-	t.Skip("PRODUCT FAULT: when the answer to a sending is lost or its label fails, the next attempt takes the sent reminder for staff engagement: no label, no record, and the report says that staff wrote")
 	for name, fault := range afterSending {
 		t.Run(name, func(t *testing.T) {
 			s, m := newSender(t, now)
 			s.asked("2026-12-18", "2026-12-21")
 			fault(s, m)
 			s.onRecord(s.run(today))
+			s.onRecord(s.later(today))
+			s.sentBySystem(1, 0)
 		})
 	}
 }
@@ -244,8 +220,16 @@ func TestAPersonGetsToTheReminderFirst(t *testing.T) {
 		does   func(*scene, gmail.Client, gmail.Draft, core.Message) error
 		drafts int
 	}{
-		"changes the words":  {update(nil, nil, "Dear Counsel,\n\nPlease call me.\n\nRegards,\nExample Law Closing"), 1},
-		"adds a recipient":   {update([]core.Address{dana, other}, nil, ""), 1},
+		"changes the words": {update(nil, nil, "Dear Counsel,\n\nPlease call me.\n\nRegards,\nExample Law Closing"), 1},
+		"adds a recipient":  {update([]core.Address{dana, other}, nil, ""), 1},
+		"adds a blind copy": {func(s *scene, _ gmail.Client, d gmail.Draft, _ core.Message) error {
+			s.Mailbox.ChangeDraft(d.ID, map[string]string{"Bcc": "<kim@elsewhere.example>"})
+			return nil
+		}, 1},
+		"adds a file": {func(s *scene, _ gmail.Client, d gmail.Draft, _ core.Message) error {
+			s.Mailbox.ChangeDraft(d.ID, nil, core.Attachment{Filename: "rider.pdf", MimeType: "application/pdf", Size: 1000})
+			return nil
+		}, 1},
 		"changes the copies": {update(nil, []core.Address{other}, ""), 1},
 		"deletes it":         {func(_ *scene, m gmail.Client, d gmail.Draft, _ core.Message) error { return m.DeleteDraft(ctx, d.ID) }, 0},
 		"writes a second one": {func(_ *scene, m gmail.Client, _ gmail.Draft, r core.Message) error {
@@ -296,22 +280,6 @@ func TestAPersonSendsTheReminderFirst(t *testing.T) {
 	}
 }
 
-// A file that a person added is a change too. The stand-in Gmail has no draft with a file, so the
-// file is shown when the conversation is read.
-func TestAReminderWithAPersonsFileIsNotSent(t *testing.T) {
-	s, m := newSender(t, now)
-	s.asked("2026-12-18", "2026-12-21")
-	m.reading = func(thread *core.Thread) {
-		for i := range thread.Messages {
-			if thread.Messages[i].IsDraft {
-				thread.Messages[i].Attachments = []core.Attachment{{Filename: "rider.pdf", MimeType: "application/pdf", Size: 1000}}
-			}
-		}
-	}
-	s.run(today)
-	s.sentBySystem(0, 1)
-}
-
 // The answer arrives in the second between the draft and its sending. Nothing is sent, the draft is
 // taken back, and the report has the answer.
 func TestAReplyBetweenTheDraftAndTheSending(t *testing.T) {
@@ -331,7 +299,6 @@ func TestAReplyBetweenTheDraftAndTheSending(t *testing.T) {
 // An administrator switches sending off while the reminder is being written: the AI can take
 // minutes. From that moment nothing may go out.
 func TestReminderSendingIsSwitchedOffBeforeTheSending(t *testing.T) {
-	t.Skip("PRODUCT FAULT: the switch is read once, before the AI writes, so a reminder still goes out after an administrator switched sending off")
 	s, m := newSender(t, now)
 	s.asked("2026-12-18", "2026-12-21")
 	m.drafted = func(gmail.Client, gmail.Draft, core.Message) { s.exec("update firms set send_reminders = false") }
@@ -359,7 +326,6 @@ func TestTheFirmClosesBetweenTheDraftAndTheSending(t *testing.T) {
 // PRD FR-09: "A draft of the system that staff left unsent and unchanged is sent at the next look."
 // What kept it from going out on the day it was written does not matter.
 func TestADraftThatCouldNotBeSentGoesOutTheNextDay(t *testing.T) {
-	t.Skip("PRODUCT FAULT: a reminder draft whose sending failed is not remembered the next day: a second draft is made beside it, and then neither is ever sent")
 	for name, prevent := range map[string]func(*scene, *moments){
 		"the firm closed": func(s *scene, m *moments) {
 			m.drafted = func(gmail.Client, gmail.Draft, core.Message) { s.Clock.Advance(2 * time.Minute) }
@@ -393,9 +359,9 @@ func TestADraftThatCouldNotBeSentGoesOutTheNextDay(t *testing.T) {
 }
 
 // The job died right after Gmail made the draft, before the monitor noted which draft is its own.
-// The ledger knows it, and the next look sends it.
-func TestADraftWhoseJobDiedIsStillSent(t *testing.T) {
-	t.Skip("PRODUCT FAULT: a draft whose job died before its id was saved in follow_up_groups is never sent, although the ledger holds its id")
+// Such a draft cannot be told from one that a person wrote, so it is not sent: not at the next look,
+// and not the day after.
+func TestADraftThatIsNotKnownAsOursIsNotSent(t *testing.T) {
 	s, _ := newSender(t, now)
 	s.exec("update firms set send_reminders = false")
 	s.asked("2026-12-18", "2026-12-21")
@@ -403,11 +369,50 @@ func TestADraftWhoseJobDiedIsStillSent(t *testing.T) {
 	s.sentBySystem(0, 1)
 	// The state such a crash leaves: the ledger's entry of the draft, and nothing else.
 	s.exec("delete from reminder_events")
-	s.exec("update follow_up_groups set status = 'waiting', outcome = null, looked_at = null, draft_id = null, draft_hash = null")
+	s.exec("update follow_up_groups set status = 'waiting', outcome = null, looked_at = null, draft_id = null, draft_hash = null, draft_to_send = false")
 	s.exec("update firms set send_reminders = true")
 	r := s.later(today)
-	s.sentBySystem(1, 0)
-	s.onRecord(r)
+	s.sentBySystem(0, 1)
+	if len(r.Reminders) != 1 || r.Reminders[0].Sent {
+		t.Errorf("the report: %+v", r.Reminders)
+	}
+	s.Clock.Advance(24 * time.Hour)
+	r = s.run(today.AddDays(1))
+	if n := len(s.Mailbox.Sent()); n != 0 || slices.ContainsFunc(r.Reminders, func(m core.ReportReminder) bool { return m.Sent }) {
+		t.Errorf("the next day: %d sent, report %+v", n, r.Reminders)
+	}
+}
+
+// Staff complete the task in Clio while the reminder is being written. The task is read again right
+// before the sending, and nobody is chased for what is done.
+func TestTheTaskIsCompletedBeforeTheSending(t *testing.T) {
+	s, m := newSender(t, now)
+	_, matterID := s.asked("2026-12-18", "2026-12-21")
+	task := ""
+	m.drafted = func(gmail.Client, gmail.Draft, core.Message) {
+		due := today
+		s.Clio.AddTask(core.Task{ProviderID: task, MatterProviderID: matterID, Name: "Follow up with seller attorney re: signed contract",
+			Complete: true, ProviderStatus: "complete", DueDate: &due, AssigneeID: "5", AssigneeName: "Jordan Lee"})
+	}
+	tasks, err := s.clio().OpenTasksNamed(s.ctx, matterID, "Follow up with seller attorney re: signed contract")
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("%d tasks, %v", len(tasks), err)
+	}
+	task = tasks[0].ProviderID
+	s.run(today)
+	s.sentBySystem(0, 1)
+	if s.sendings() != 0 {
+		t.Error("a sending is on record")
+	}
+}
+
+func (s *scene) clio() clio.Client {
+	s.t.Helper()
+	client, err := s.Connectors.Clio(s.ctx, s.FirmID)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return client
 }
 
 // A day on which the firm does not work: nothing is written and nothing is sent until Monday.
@@ -426,6 +431,63 @@ func TestNoReminderIsSentOnAClosedDay(t *testing.T) {
 	r := s.run(core.MustDate("2026-12-28"))
 	s.sentBySystem(1, 0)
 	s.onRecord(r)
+}
+
+// The draft vanishes in the last moment, when the system has looked at it and asks Gmail to send it.
+// Nothing went out, and the report must not say so.
+func TestAReminderThatVanishesAtTheLastMoment(t *testing.T) {
+	s, m := newSender(t, now)
+	s.asked("2026-12-18", "2026-12-21")
+	m.sending = func(mailbox gmail.Client, id string) (string, error) {
+		if err := mailbox.DeleteDraft(context.Background(), id); err != nil {
+			t.Error(err)
+		}
+		return mailbox.SendDraft(context.Background(), id)
+	}
+	r := s.run(today)
+	s.sentBySystem(0, 0)
+	if s.sendings() != 0 || slices.ContainsFunc(r.Reminders, func(m core.ReportReminder) bool { return m.Sent }) {
+		t.Errorf("the reminder is on record as sent: %+v", r.Reminders)
+	}
+}
+
+// Each day has a draft of its own in the same conversation, and each day's is the one that is sent.
+func TestTheReminderOfTheSecondDayIsSentToo(t *testing.T) {
+	s, _ := newSender(t, now)
+	s.asked("2026-12-18", "2026-12-21")
+	s.run(today)
+	s.sentBySystem(1, 0)
+	s.Clock.Advance(24 * time.Hour)
+	r := s.run(today.AddDays(1))
+	s.sentBySystem(2, 0)
+	if len(r.Reminders) != 1 || !r.Reminders[0].Sent || r.Reminders[0].ReminderDay != 3 {
+		t.Errorf("the report: %+v", r)
+	}
+}
+
+// A draft of an earlier day is sent under the key of the day it was written, so that whoever asks
+// for that draft asks for the same sending.
+func TestAWaitingDraftIsSentUnderTheKeyOfItsDay(t *testing.T) {
+	s, _ := newSender(t, now)
+	s.exec("update firms set send_reminders = false")
+	thread, _ := s.asked("2026-12-18", "2026-12-21")
+	s.run(today)
+	s.exec("update firms set send_reminders = true")
+	s.exec("update follow_up_groups set draft_to_send = true where draft_id is not null") // as if its job had died before the sending
+	s.Clock.Advance(24 * time.Hour)
+	s.run(today.AddDays(1))
+	s.sentBySystem(1, 0)
+	draftKey, err := rules.ReminderDraftKey(s.FirmID, thread, today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := rules.SendKey(s.FirmID, draftKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := s.count("select count(*) from action_executions where action_type = 'gmail.send_reminder' and idempotency_key = $1", key); n != 1 {
+		t.Error("the sending has another key than its draft gives it")
+	}
 }
 
 // Two follow-ups share one conversation. It gets one reminder that day, not one for each.
@@ -457,6 +519,7 @@ func TestAWaitingDraftIsNotSentAfterTheReply(t *testing.T) {
 	s.run(today)
 	s.received(thread, "2026-12-23", "Attached is the contract.", dana, true)
 	s.exec("update firms set send_reminders = true")
+	s.exec("update follow_up_groups set draft_to_send = true where draft_id is not null") // as if its job had died before the sending
 	s.Clock.Advance(24 * time.Hour)
 	r := s.run(today.AddDays(1))
 	s.sentBySystem(0, 0)

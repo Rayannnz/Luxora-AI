@@ -48,6 +48,12 @@ type Client interface {
 	// message id changes.
 	UpdateDraft(ctx context.Context, draftID string, replyTo core.Message, to, cc []core.Address, body string) (Draft, error)
 
+	// Draft returns one draft as it is in Gmail now: its text, its recipients, blind copies
+	// included, and its attachments. ErrNotFound means the draft is gone: a person sent or
+	// deleted it. Thread names a draft's message but not the draft, so this is how the draft
+	// that is about to be sent is looked at, and no other.
+	Draft(ctx context.Context, draftID string) (core.Message, error)
+
 	// DeleteDraft removes a draft. Deleting a draft that is already gone is not an error.
 	DeleteDraft(ctx context.Context, draftID string) error
 

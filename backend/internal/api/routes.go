@@ -25,8 +25,8 @@ type route struct {
 //   - A GET answers 200 with JSON in the shape of its file in backend/contract.
 //   - Every other request is an action. Its body, when it has one, is JSON, and is sent as
 //     Content-Type: application/json. It answers 204 with no body, and the web app then asks
-//     again for what it shows. The three that begin or finish a sign-in or begin a connection
-//     answer 200 with JSON in the shape of their contract file instead.
+//     again for what it shows. Those that begin or finish a sign-in, begin a connection or
+//     list a provider's models answer 200 with JSON in the shape of their contract file instead.
 //   - Only the web app's server calls the API, never a browser. It says who is asking with
 //     "Authorization: Bearer <session token>".
 //   - An error answers with errorBody: {"error": {"code", "message", "fields"}}. The message
@@ -112,6 +112,17 @@ func (s *Server) routes() []route {
 		// to a new address. A cloud provider then needs its key typed again (422 on apiKey),
 		// and a local one runs without a key.
 		{pattern: "PUT /v1/settings/ai", adminOnly: true, handler: s.act(s.saveAI)},
+		// The models of the provider in the form, for the administrator to choose from; group is
+		// the model's maker where a provider has several. Body: {"provider", "endpoint", "apiKey"}.
+		// An empty apiKey uses the saved key under the rule above. Nothing is saved, and no firm
+		// data is sent. 422 on apiKey when the provider wants a key first. 409 no_model_list: this
+		// provider has no list. 503 provider_unavailable.
+		{pattern: "POST /v1/settings/ai/models", stub: "ai-models.json", adminOnly: true, handler: s.answer(s.aiModels)},
+		// Asks the model in the form one small question, before anything is saved. Body: as PUT
+		// /v1/settings/ai. 204: the address, the key and the model work, and the model answers
+		// in the fixed form the product needs. 422 names the field at fault. 503
+		// provider_unavailable. No firm data is sent.
+		{pattern: "POST /v1/settings/ai/check", adminOnly: true, handler: s.act(s.checkAI)},
 		// Starts the evaluation set against the saved provider, as a background job. GET
 		// /v1/settings gives aiEvaluations: the latest run and the latest finished one, newest
 		// first. "current" is false once the provider, address or model is changed. 409:
@@ -126,8 +137,8 @@ func (s *Server) routes() []route {
 		{pattern: "PUT /v1/settings/email-format", adminOnly: true, handler: s.act(s.saveEmailFormat)},
 		// Automatic sending (PRD FR-09): whether the system sends the reminders and the answers
 		// it wrote, where it otherwise leaves a draft for staff to send. Both are off until an
-		// administrator switches them on. Body: {"reminders": true, "answers": false}; both
-		// are required.
+		// administrator switches them on. Body: {"reminders": true} or {"answers": false} or
+		// both; a switch that is left out keeps its value.
 		{pattern: "PUT /v1/settings/sending", adminOnly: true, handler: s.act(s.saveSending)},
 		// Saves the text as the next version. It is not active until it is activated.
 		// Body: {"text": "..."}

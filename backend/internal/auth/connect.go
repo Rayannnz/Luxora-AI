@@ -22,7 +22,8 @@ const connectCallback = "/connect/callback"
 
 // gmailScope is the one Gmail permission that covers the product: putting a label on a message
 // needs it, and it includes reading, drafts and creating labels. Google has none that allows
-// this and blocks sending. That nothing is sent is a rule of our code (PRD FR-01).
+// this and blocks sending. What is sent, and when, is a rule of our code (PRD FR-09): only
+// drafts.Send sends.
 const gmailScope = "https://www.googleapis.com/auth/gmail.modify"
 
 // What an administrator reads under "Access granted".
@@ -31,7 +32,8 @@ var (
 		"Read messages and threads",
 		"Create and update drafts",
 		"Create and apply labels",
-		"Google includes sending and moving to trash in this permission. The system does neither.",
+		"Send a draft that the system wrote, only while automatic sending is switched on in Settings",
+		"Google includes moving to trash in this permission. The system never does that.",
 	}
 	clioAccess = []string{
 		"Read tasks, matters, contacts and custom fields",

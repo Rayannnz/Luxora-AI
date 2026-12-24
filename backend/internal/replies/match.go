@@ -25,6 +25,8 @@ type found struct {
 	confidence float64
 	evidence   []string
 	settledBy  string
+	// clientNamed is true when the email names a client of the matter (rules.Match.ClientNamed).
+	clientNamed bool
 }
 
 func (f *found) settled(emailMessageID string) *store.EmailMatch {
@@ -107,7 +109,8 @@ func (r *reply) match(thread core.Thread, incoming core.Message) (*found, *outco
 
 func (r *reply) found(m rules.Match) *found {
 	i := slices.IndexFunc(r.matters, func(k store.KnownMatter) bool { return k.Matter.ProviderID == m.MatterID })
-	f := &found{matter: r.matters[i], method: string(m.Method), confidence: m.Confidence, evidence: m.Evidence, settledBy: store.MatchAccepted}
+	f := &found{matter: r.matters[i], method: string(m.Method), confidence: m.Confidence, evidence: m.Evidence, settledBy: store.MatchAccepted,
+		clientNamed: m.ClientNamed}
 	f.setTask(m.TaskID)
 	return f
 }

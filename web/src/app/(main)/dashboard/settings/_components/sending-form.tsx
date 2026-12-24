@@ -28,20 +28,30 @@ const SWITCHES = [
     label: "Send reminders",
     description:
       "A follow-up reminder is sent right after it is written, to the recipients of the firm's last message in the conversation. Off, it waits in Gmail as a draft for staff to send.",
-    question:
-      "Reminders will leave the firm's mailbox without a person reading them first. A reminder draft that still waits unchanged in Gmail can be sent too, the next time its follow-up is checked.",
+    question: [
+      "Reminders will leave the firm's mailbox without a person reading them first.",
+      "Only reminders written from now on are sent. A draft that is already waiting in Gmail stays a draft.",
+      "A reminder is left as a draft when the conversation names neither the matter nor the client, or when the AI was not sure about it.",
+    ],
   },
   {
     name: "answers",
     label: "Send answers",
     description:
-      "An answer to an incoming email is sent when it passed every check. One with any doubt stays a draft with an item in the review queue, and approving that item sends it. Off, every answer waits in Gmail as a draft for staff to send.",
-    question:
-      "Answers that pass every check will leave the firm's mailbox without a person reading them first. Approving a draft in the review queue will send it too.",
+      "An answer to an incoming email is sent when it passed every check. One with any doubt stays a draft with an item in the review queue, and approving that item sends it unless the conversation has moved on. Off, every answer waits in Gmail as a draft for staff to send.",
+    question: [
+      "Answers that pass every check will leave the firm's mailbox without a person reading them first.",
+      "An answer is held for a person whenever there is a doubt. It is also held when the email looks automatic, is more than two days old, has attachments, was not addressed to the firm, or mentions payments or bank details, and when the answer holds an amount or a long number.",
+      "It is held too when the matter was found by the sender's address alone or is a bank closing, and after three answers to one address in a day.",
+      "Approving a held answer in the review queue sends it, unless the conversation has moved on since the person opened it.",
+    ],
   },
 ] as const;
 
 type Name = (typeof SWITCHES)[number]["name"];
+
+const HOLIDAYS =
+  "The firm's business hours do not know public holidays. An email can go out on a holiday that is a working day in Settings.";
 
 /** The two switches of automatic sending (PRD FR-09). Each is saved at once, and asks first when it is switched on. */
 export function SendingForm({ saved }: { saved: SendingValues }) {
@@ -50,7 +60,7 @@ export function SendingForm({ saved }: { saved: SendingValues }) {
   const [asking, setAsking] = useState<Name | null>(null);
 
   const change = (name: Name, label: string, on: boolean) =>
-    save(() => saveSending({ ...saved, [name]: on }), `${label}: switched ${on ? "on" : "off"}`);
+    save(() => saveSending(name, on), `${label}: switched ${on ? "on" : "off"}`);
 
   return (
     <Card>
@@ -87,10 +97,19 @@ export function SendingForm({ saved }: { saved: SendingValues }) {
             />
             <AlertDialog open={asking === name} onOpenChange={(open) => setAsking(open ? name : null)}>
               {/* The question has no button of its own to go back to, so it is told to go back to the switch. */}
-              <AlertDialogContent onCloseAutoFocus={() => form.setFocus(name)}>
+              <AlertDialogContent
+                className="data-[size=default]:sm:max-w-lg"
+                onCloseAutoFocus={() => form.setFocus(name)}
+              >
                 <AlertDialogHeader>
                   <AlertDialogTitle>{label} automatically?</AlertDialogTitle>
-                  <AlertDialogDescription>{question} The change is recorded in the audit log.</AlertDialogDescription>
+                  <AlertDialogDescription asChild>
+                    <div className="space-y-2">
+                      {[...question, HOLIDAYS, "The change is recorded in the audit log."].map((text) => (
+                        <p key={text}>{text}</p>
+                      ))}
+                    </div>
+                  </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                   <AlertDialogCancel>Cancel</AlertDialogCancel>

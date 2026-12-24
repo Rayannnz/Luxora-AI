@@ -43,6 +43,8 @@ const (
 	AILocal   AIProvider = "local"
 	AIBedrock AIProvider = "bedrock"
 	AIOpenAI  AIProvider = "openai"
+	// AIOpenRouter passes a request on to the model's maker or another host of the model.
+	AIOpenRouter AIProvider = "openrouter"
 )
 
 // Firm is one law firm's settings. Everything here is stored per firm, not written into code
@@ -200,11 +202,14 @@ type Attachment struct {
 // Message is one email. Body is plain text. Every field that came from the email is
 // untrusted input.
 type Message struct {
-	ID              string // Gmail's message id
-	ThreadID        string
-	From            Address
-	To              []Address
-	Cc              []Address
+	ID       string // Gmail's message id
+	ThreadID string
+	From     Address
+	To       []Address
+	Cc       []Address
+	// Bcc is filled for a draft and for mail the mailbox sent: only the sender's copy says
+	// who got a blind copy.
+	Bcc             []Address
 	Subject         string
 	SentAt          time.Time
 	Body            string

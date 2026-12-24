@@ -28,20 +28,34 @@ func (s *Server) dailyReport(r *http.Request) (any, error) {
 		}
 		day = &d
 	}
-	var report string
+	var saved string
 	err := s.inFirm(r, func(ctx context.Context, tx pgx.Tx, _ core.User) error {
 		// The report of the day so far: the follow-up monitor writes it again whenever it
 		// learns something. A day whose first check has not ended has none yet.
 		err := tx.QueryRow(ctx, `
 			select report::text from daily_runs
 			where report <> '{}' and ($1::date is null or run_date = $1)
-			order by run_date desc limit 1`, day).Scan(&report)
+			order by run_date desc limit 1`, day).Scan(&saved)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return &apiError{status: http.StatusNotFound, code: "no_report", message: "There is no daily report for this day yet."}
 		}
 		return err
 	})
-	return json.RawMessage(report), err
+	if err != nil {
+		return nil, err
+	}
+	// A saved report was written by the version that ran on its day. It is read into the
+	// report of today, so that it is answered with every field that was added since ("sent"
+	// on a reminder, for one) and every list is a list. Passed on as it was saved, an older
+	// report lacks what the web app expects, and the screen fails.
+	report := core.DailyReport{
+		Errors: []core.ReportError{}, Responses: []core.ReportResponse{}, StaffEngaged: []core.ReportEngagement{},
+		Reminders: []core.ReportReminder{}, CallTasks: []core.ReportCallTask{}, Exceptions: []core.ReportException{},
+	}
+	if err := json.Unmarshal([]byte(saved), &report); err != nil {
+		return nil, fmt.Errorf("api: a saved daily report cannot be read: %w", err)
+	}
+	return report, nil
 }
 
 type connectionAnswer struct {

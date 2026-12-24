@@ -1,0 +1,8 @@
+# Used by scripts/dev only, on a development machine: publishes the installation's database on
+# this machine, so that the API and the worker can run as programs here and not in containers
+# (CLAUDE.md, rule 13).
+#
+# Never use it on a server. There the database stays reachable from the containers only.
+services:
+  db:
+    ports: ["127.0.0.1:${LUXORA_DEV_DB_PORT:-5433}:5432"]

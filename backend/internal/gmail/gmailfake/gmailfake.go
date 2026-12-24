@@ -94,6 +94,10 @@ type Failure struct {
 	Status     int
 	Reason     string // for example "userRateLimitExceeded"
 	RetryAfter time.Duration
+	// After makes the call happen and then loses its answer: the caller gets the error
+	// although Gmail did what was asked. Without it the call is refused before anything is
+	// done.
+	After bool
 }
 
 type message struct {
@@ -153,6 +157,7 @@ func New(address string, clock core.Clock) *Server {
 	handle("GET threads", "threads.list", s.listThreads)
 	handle("GET threads/{id}", "threads.get", s.getThread)
 	handle("POST drafts", "drafts.create", s.createDraft)
+	handle("GET drafts/{id}", "drafts.get", s.getDraft)
 	handle("PUT drafts/{id}", "drafts.update", s.updateDraft)
 	handle("DELETE drafts/{id}", "drafts.delete", s.deleteDraft)
 	handle("POST drafts/send", "drafts.send", s.sendDraft)
@@ -297,6 +302,43 @@ func (s *Server) Sent() []Draft {
 		}
 	}
 	return out
+}
+
+// ChangeDraft is a person editing a draft in Gmail without touching its words: each header is
+// set to the given value (an empty value removes it), and the attachments are added. As in
+// Gmail, the draft keeps its id and its message gets a new one.
+func (s *Server) ChangeDraft(draftID string, headers map[string]string, attachments ...core.Attachment) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old := s.message(s.drafts[draftID])
+	if old == nil {
+		return
+	}
+	m := &message{id: s.newID(), threadID: old.threadID, date: s.clock.Now(), labels: slices.Clone(old.labels), text: old.text}
+	var kept []*gmailapi.MessagePartHeader
+	for _, h := range old.payload.Headers {
+		_, replaced := headers[h.Name]
+		if !replaced && !strings.EqualFold(h.Name, "Content-Type") {
+			kept = append(kept, h)
+		}
+	}
+	for name, value := range headers {
+		if value != "" {
+			kept = append(kept, &gmailapi.MessagePartHeader{Name: name, Value: value})
+		}
+	}
+	body := textPart("text/plain", old.text)
+	if len(attachments) > 0 {
+		body = &gmailapi.MessagePart{MimeType: "multipart/mixed", Parts: []*gmailapi.MessagePart{body}}
+		for i, a := range attachments {
+			body.Parts = append(body.Parts, &gmailapi.MessagePart{Filename: a.Filename, MimeType: a.MimeType,
+				Body: &gmailapi.MessagePartBody{Size: a.Size, AttachmentId: fmt.Sprintf("attachment-%s-%d", m.id, i)}})
+		}
+	}
+	body.Headers = append(kept, body.Headers...)
+	m.payload = body
+	s.remove(old.id)
+	s.drafts[draftID] = s.add(m).id
 }
 
 // Labels returns the names of the user labels.
@@ -500,7 +542,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, method string, ha
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	answer, err := any(nil), s.refuse(r, method)
-	if err == nil {
+	var lost *lostAnswer
+	switch {
+	case errors.As(err, &lost):
+		if _, err = handler(r); err == nil {
+			err = lost.apiError
+		}
+	case err == nil:
 		answer, err = handler(r)
 	}
 	w.Header().Set("Content-Type", "application/json; charset=UTF-8")
@@ -530,11 +578,18 @@ func (s *Server) refuse(r *http.Request, method string) error {
 	for _, f := range s.failures {
 		if f.left > 0 && (f.Method == "" || f.Method == method) {
 			f.left--
-			return &apiError{status: f.Status, reason: f.Reason, message: "failure requested by the test", retryAfter: f.RetryAfter}
+			failure := &apiError{status: f.Status, reason: f.Reason, message: "failure requested by the test", retryAfter: f.RetryAfter}
+			if f.After {
+				return &lostAnswer{failure}
+			}
+			return failure
 		}
 	}
 	return nil
 }
+
+// lostAnswer is a failure that is reported only after the call was carried out.
+type lostAnswer struct{ *apiError }
 
 // page cuts one page out of a list. A page token is the offset of the next page.
 func page[T any](s *Server, r *http.Request, all []T) (part []T, next string, err error) {
@@ -692,6 +747,21 @@ func (s *Server) createDraft(r *http.Request) (any, error) {
 	id := fmt.Sprintf("r%016d", s.lastID)
 	s.drafts[id] = s.add(m).id
 	return &gmailapi.Draft{Id: id, Message: m.ref()}, nil
+}
+
+func (s *Server) getDraft(r *http.Request) (any, error) {
+	if r.FormValue("format") != "full" {
+		return nil, badRequest("the stand-in only knows format=full")
+	}
+	id := r.PathValue("id")
+	messageID, found := s.drafts[id]
+	if !found {
+		return nil, errNotFound
+	}
+	m := s.message(messageID)
+	full := m.ref()
+	full.InternalDate, full.Payload = m.date.UnixMilli(), m.payload
+	return &gmailapi.Draft{Id: id, Message: full}, nil
 }
 
 func (s *Server) updateDraft(r *http.Request) (any, error) {

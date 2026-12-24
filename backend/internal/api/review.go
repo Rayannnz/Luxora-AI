@@ -231,13 +231,20 @@ func (s *Server) decide(r *http.Request) error {
 		Action      string `json:"action"`
 		Draft       string `json:"draft"`
 		CandidateID string `json:"candidateId"`
+		// Sends says that the screen told the person that approving sends the email: the
+		// item's approvalSends as the screen had it.
+		Sends bool `json:"sends"`
+		// SeenMessageID is the id of the newest message of the conversation that the screen
+		// showed when the person decided. An approval that sends needs it.
+		SeenMessageID string `json:"seenMessageId"`
 	}
 	if err := readBody(r, &body); err != nil {
 		return err
 	}
 	err = s.inFirm(r, func(ctx context.Context, tx pgx.Tx, user core.User) error {
 		return review.Decide(ctx, tx, review.Decision{
-			Number: number, User: user, Action: body.Action, Draft: body.Draft, CandidateID: body.CandidateID, Now: s.Clock.Now(),
+			Number: number, User: user, Action: body.Action, Draft: body.Draft, CandidateID: body.CandidateID,
+			Sends: body.Sends, SeenMessageID: body.SeenMessageID, Now: s.Clock.Now(),
 		})
 	})
 	var wrong *review.InvalidError

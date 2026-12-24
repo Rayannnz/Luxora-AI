@@ -8,7 +8,7 @@ import { connectionsSchema, getConnections } from "../connections/_components/da
 import { dailyReportSchema, getDailyReport } from "../daily-report/_components/data.ts";
 import { failedJobsSchema, getFailedJobs } from "../failed-jobs/_components/data.ts";
 import { getReviewItem, getReviewItems, reviewItemSchema, reviewItemsSchema } from "../review/_components/data.ts";
-import { getSettings, settingsSchema } from "../settings/_components/data.ts";
+import { aiModelsSchema, getSettings, settingsSchema } from "../settings/_components/data.ts";
 import { getUsers, usersSchema } from "../users/_components/data.ts";
 import { getMe, meSchema } from "./me.ts";
 import assert from "node:assert/strict";
@@ -161,6 +161,7 @@ const inList = ({ nullable, closed }) => ({
 // `closed` a time, a date, an address or one of a fixed list of words. Anything else is text, a number or a list
 // that must be there.
 const allowed = {
+  "ai-models.json": [aiModelsSchema, {}],
   "authorization.json": [authorizationSchema, { closed: ["url"] }],
   "session.json": [sessionSchema, {}],
   "me.json": [meSchema, { closed: ["role"] }],
@@ -268,7 +269,7 @@ test("every status the API can give is one the screens know", () => {
   for (const status of ["running", "finished", "failed"]) {
     accepts("settings.json", (answer) => Object.assign(answer.aiEvaluations[0], { status, finishedAt: null }));
   }
-  for (const provider of ["local", "bedrock", "openai"]) {
+  for (const provider of ["local", "bedrock", "openai", "openrouter"]) {
     accepts("settings.json", (answer) => Object.assign(answer.ai, { provider }));
   }
 });

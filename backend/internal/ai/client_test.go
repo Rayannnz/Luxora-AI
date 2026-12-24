@@ -48,6 +48,8 @@ func TestNewChecksSettings(t *testing.T) {
 		{"openai default address", core.AISettings{Provider: core.AIOpenAI, Model: "m"}, "k", "https://api.openai.com/v1/chat/completions"},
 		{"local without a key", core.AISettings{Provider: core.AILocal, Model: "m", Endpoint: "http://ollama:11434/v1"}, "", "http://ollama:11434/v1/chat/completions"},
 		{"bedrock", core.AISettings{Provider: core.AIBedrock, Model: "m", Endpoint: "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1/"}, "k", "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1/chat/completions"},
+		{"openrouter default address", core.AISettings{Provider: core.AIOpenRouter, Model: "m"}, "k", "https://openrouter.ai/api/v1/chat/completions"},
+		{"openrouter without a key", core.AISettings{Provider: core.AIOpenRouter, Model: "m"}, "", ""},
 		{"openai without a key", core.AISettings{Provider: core.AIOpenAI, Model: "m"}, " ", ""},
 		{"no model", core.AISettings{Provider: core.AIOpenAI}, "k", ""},
 		{"local without an endpoint", core.AISettings{Provider: core.AILocal, Model: "m"}, "", ""},

@@ -20,14 +20,18 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Field, FieldContent, FieldDescription, FieldError, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-import { saveAiProvider } from "./actions";
+import { checkAiModel, saveAiProvider } from "./actions";
 import { FormField } from "./form-field";
+import { ModelPicker } from "./model-picker";
 import {
+  AI_ENDPOINTS,
   AI_PROVIDERS,
   type AiProvider,
   type AiProviderValues,
   aiProviderSchema,
+  endpointFor,
   isSameAiTarget,
   withSavedKeyRule,
 } from "./schema";
@@ -38,6 +42,17 @@ export const PROVIDERS: Record<AiProvider, { name: string; dataGoes: string }> =
   local: { name: "Local model (Ollama)", dataGoes: "Email and matter content stays on the firm's own machines." },
   bedrock: { name: "AWS Bedrock", dataGoes: "Email and matter content is sent to AWS." },
   openai: { name: "OpenAI API", dataGoes: "Email and matter content is sent to OpenAI." },
+  openrouter: {
+    name: "OpenRouter",
+    dataGoes: "Email and matter content is sent to OpenRouter and to the provider it chooses for the model.",
+  },
+};
+
+const ENDPOINT_HELP: Record<AiProvider, string> = {
+  local: "Where the local model is served. The list has the usual addresses of Ollama.",
+  bedrock: "The address of your AWS region. Pick the region from the list, or change it in the address.",
+  openai: "OpenAI's standard address. Change it only if your account is served somewhere else.",
+  openrouter: "OpenRouter's standard address. Change it only if yours differs.",
 };
 
 const checkForm = zodResolver(aiProviderSchema);
@@ -66,7 +81,8 @@ function numberInput(
 export function AiProviderForm({ saved }: { saved: AiProviderValues }) {
   const form = useForm<AiProviderValues>({
     resolver: (values, context, options) => checkForm(withSavedKeyRule(values, saved), context, options),
-    values: saved,
+    // A firm that has saved no address yet starts with its provider's standard one in the field.
+    values: { ...saved, endpoint: endpointFor(saved.provider, saved) },
   });
   const { pending: saving, save: send } = useSave(form);
   const provider = useWatch({ control: form.control, name: "provider" });
@@ -120,9 +136,14 @@ export function AiProviderForm({ saved }: { saved: AiProviderValues }) {
                   value={field.value}
                   onValueChange={(value) => {
                     field.onChange(value);
+                    // Each provider is served at another address, so the address follows the provider.
+                    form.setValue("endpoint", endpointFor(value as AiProvider, saved), {
+                      shouldDirty: true,
+                      shouldValidate: true,
+                    });
                   }}
                   aria-label="AI provider"
-                  className="grid gap-3 lg:grid-cols-3"
+                  className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
                 >
                   {AI_PROVIDERS.map((id) => (
                     <FieldLabel key={id} htmlFor={`provider-${id}`}>
@@ -146,21 +167,56 @@ export function AiProviderForm({ saved }: { saved: AiProviderValues }) {
               control={form.control}
               name="endpoint"
               label="Endpoint address"
-              description={
-                provider === "local"
-                  ? "Where the local model is served, for example http://ollama:11434/v1."
-                  : "Leave empty to use the provider's standard address."
-              }
+              description={ENDPOINT_HELP[provider]}
               render={(field, props) => (
-                <Input {...field} {...props} type="url" placeholder="https://" autoComplete="off" />
+                <div className="flex flex-wrap gap-2">
+                  <Input
+                    {...field}
+                    {...props}
+                    type="url"
+                    placeholder={AI_ENDPOINTS[provider][0].address}
+                    autoComplete="off"
+                    className="min-w-48 flex-1"
+                  />
+                  {/* Shows the place of the address in the field when it is one of the list, and its own name otherwise. */}
+                  <Select
+                    value={AI_ENDPOINTS[provider].some(({ address }) => address === field.value) ? field.value : ""}
+                    onValueChange={(address) =>
+                      form.setValue("endpoint", address, { shouldDirty: true, shouldValidate: true })
+                    }
+                  >
+                    <SelectTrigger aria-label="Standard addresses" className="max-w-full">
+                      <SelectValue placeholder="Standard addresses" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {AI_ENDPOINTS[provider].map(({ address, where }) => (
+                          <SelectItem key={address} value={address}>
+                            {where}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </div>
               )}
             />
             <FormField
               control={form.control}
               name="model"
               label="Model name"
-              description="Exactly as the provider names it."
-              render={(field, props) => <Input {...field} {...props} autoComplete="off" />}
+              description="Exactly as the provider names it. Choose it from the provider's list, or type it."
+              render={(field, props) => (
+                <div className="flex gap-2">
+                  <Input {...field} {...props} autoComplete="off" />
+                  <ModelPicker
+                    provider={PROVIDERS[provider].name}
+                    chosen={field.value}
+                    getTarget={() => form.getValues()}
+                    onChoose={(model) => form.setValue("model", model.id, { shouldDirty: true, shouldValidate: true })}
+                  />
+                </div>
+              )}
             />
           </div>
 
@@ -206,9 +262,20 @@ export function AiProviderForm({ saved }: { saved: AiProviderValues }) {
             />
           </div>
         </CardContent>
-        <CardFooter>
+        <CardFooter className="flex-wrap gap-2">
           <Button type="submit" disabled={saving}>
             Save AI settings
+          </Button>
+          {/* One small question to the model, with what is in the form now. Nothing is saved, and no firm data is sent. */}
+          <Button
+            type="button"
+            variant="outline"
+            disabled={saving}
+            onClick={form.handleSubmit((values) =>
+              send(() => checkAiModel(values), "The model answered. The key and model work."),
+            )}
+          >
+            Check model
           </Button>
         </CardFooter>
       </Card>

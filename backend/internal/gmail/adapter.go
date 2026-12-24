@@ -189,6 +189,21 @@ func readDraft(d *gmailapi.Draft) Draft {
 	return out
 }
 
+func (a *Adapter) Draft(ctx context.Context, draftID string) (core.Message, error) {
+	d, err := a.users.Drafts.Get(me, draftID).Format("full").Context(ctx).Do()
+	if err != nil {
+		return core.Message{}, wrap("read draft", err)
+	}
+	if d.Message == nil {
+		return core.Message{}, ErrNotFound
+	}
+	message, err := readMessage(d.Message)
+	if err != nil {
+		return core.Message{}, fmt.Errorf("gmail: draft %s: %w", draftID, err)
+	}
+	return message, nil
+}
+
 func (a *Adapter) DeleteDraft(ctx context.Context, draftID string) error {
 	err := wrap("delete draft", a.users.Drafts.Delete(me, draftID).Context(ctx).Do())
 	if errors.Is(err, ErrNotFound) {

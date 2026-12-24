@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -44,6 +46,9 @@ type reply struct {
 	chosen         *store.EmailMatch // set when a person chose the matter
 	draftKey       string
 	drafted        bool // an earlier run made the draft and died before it could finish
+	// own are Gmail's ids of the messages in this conversation that the system sent itself:
+	// reminders and answers.
+	own []string
 }
 
 func (w *worker) load(ctx context.Context, args Args) (*reply, error) {
@@ -91,8 +96,18 @@ func (w *worker) load(ctx context.Context, args Args) (*reply, error) {
 		if r.draftKey, err = rules.ReplyDraftKey(r.firm.ID, r.id); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, `select exists (select from action_executions
-			where idempotency_key = $1 and execution_status = 'succeeded')`, r.draftKey).Scan(&r.drafted)
+		if err := tx.QueryRow(ctx, `select exists (select from action_executions
+			where idempotency_key = $1 and execution_status = 'succeeded')`, r.draftKey).Scan(&r.drafted); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `select provider_response_reference from action_executions
+			where action_type in ($1, $2) and target_record_id = $3 and execution_status = 'succeeded'
+			  and provider_response_reference is not null`, drafts.Reminder, drafts.Answer, r.threadID)
+		if err != nil {
+			return err
+		}
+		r.own, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
 	})
 }
 
@@ -126,6 +141,10 @@ func (r *reply) process(ctx context.Context) (outcome, error) {
 		return skipped("An incoming email was no longer in the mailbox, so nothing was done."), nil
 	} else if err != nil {
 		return outcome{}, err
+	}
+	// First of all: an answer that Gmail sent without our hearing of it is put on record.
+	if done, err := r.settle(ctx, mailbox, thread); err != nil || done != nil {
+		return value(done), err
 	}
 	incoming, stale := r.current(thread)
 	if stale != "" {
@@ -186,6 +205,12 @@ func (r *reply) current(thread core.Thread) (incoming core.Message, stale string
 	for _, m := range thread.Messages[at+1:] {
 		switch {
 		case rules.SentOutsideByFirm(m, r.addresses):
+			// What the system sent itself answers one email: the one it replies to. Its answer
+			// to another email, or its reminder, says nothing about this one, which nobody
+			// has read yet.
+			if slices.Contains(r.own, m.ID) && lastReference(m) != incoming.MessageIDHeader {
+				continue
+			}
 			return incoming, "Someone at the firm had already answered an email, so nothing was done."
 		case !m.IsDraft && !rules.SentByFirm(m, r.addresses):
 			stale = "A newer email arrived in the conversation and is handled instead of this one."
@@ -200,6 +225,10 @@ func (r *reply) unanswered(thread core.Thread) []core.Message {
 	for _, m := range thread.Messages {
 		switch {
 		case rules.SentOutsideByFirm(m, r.addresses):
+			if slices.Contains(r.own, m.ID) { // the system's own message answers one email only
+				out = slices.DeleteFunc(out, func(x core.Message) bool { return x.MessageIDHeader == lastReference(m) })
+				continue
+			}
 			out = nil
 		case !m.IsDraft && !rules.SentByFirm(m, r.addresses):
 			out = append(out, m)
@@ -209,6 +238,13 @@ func (r *reply) unanswered(thread core.Thread) []core.Message {
 }
 
 func reliable(m core.Message) bool { return m.SenderAuthenticated && !m.BodyUncertain }
+
+func lastReference(m core.Message) string {
+	if len(m.References) == 0 {
+		return ""
+	}
+	return m.References[len(m.References)-1]
+}
 
 // unreliable says why this message may not be answered automatically, or "". DecideMatch does
 // not cover this for a conversation that already has a matter, or when a person chose one.
@@ -302,9 +338,12 @@ func (r *reply) answer(ctx context.Context, mailbox gmail.Client, thread core.Th
 	// Only to the sender: whoever else belongs on the answer is for staff to add. A copy to
 	// everyone on the email could tell the other side something meant for one person.
 	to := []core.Address{incoming.From}
+	summary := "Drafted an answer to an incoming email in Gmail for a person to send."
+	if r.firm.SendAnswers {
+		summary = "Drafted an answer to an incoming email in Gmail."
+	}
 	draft, already, err := drafts.Create(ctx, r.Pool, mailbox, r.firm.ID, drafts.Reply{
-		Key: r.draftKey, ReplyTo: incoming, To: to, Body: body, Label: label,
-		Summary: "Drafted an answer to an incoming email in Gmail for a person to send.",
+		Key: r.draftKey, ReplyTo: incoming, To: to, Body: body, Label: label, Summary: summary,
 	})
 	switch {
 	case errors.Is(err, drafts.ErrCannotReply):
@@ -331,12 +370,12 @@ func (r *reply) answer(ctx context.Context, mailbox gmail.Client, thread core.Th
 	if r.firm.SendAnswers && draft.ID != "" {
 		// An answer goes out by itself only when nothing speaks against it. Every doubt above
 		// keeps it a draft, and so do these.
-		held, err := r.held(ctx, mailbox, thread, incoming)
+		held, err := r.held(ctx, mailbox, thread, incoming, f, sentences)
 		if err != nil {
 			return outcome{}, err
 		}
 		if checks = append(checks, held...); len(checks) == 0 {
-			sent, err := r.send(ctx, mailbox, incoming, draft.ID, body, label)
+			sent, err := r.send(ctx, mailbox, incoming, draft.ID, body, to, label)
 			if err != nil {
 				return outcome{}, err
 			}
@@ -361,18 +400,99 @@ func (r *reply) answer(ctx context.Context, mailbox gmail.Client, thread core.Th
 	return out, nil
 }
 
-// held says why an answer that passed every other check must still not be sent by the system
-// itself. Each reason is one that staff read on the review item.
+// What keeps the system from sending many answers by itself in a short time, whatever the mail
+// it receives looks like. Both are counted over the last 24 hours.
 //
-// The two rules here keep the system from answering a program for ever (PRD FR-09): it never
-// answers automatic mail by itself, and it answers at most once a day by itself in one
-// conversation. The second holds also against a program that does not say what it is.
-func (r *reply) held(ctx context.Context, mailbox gmail.Client, thread core.Thread, incoming core.Message) ([]string, error) {
-	var reasons []string
-	if incoming.Automatic {
-		reasons = append(reasons, "The email looks automatic, such as an out-of-office answer or a mailing list, so the answer was not sent.")
+// ponytail: fixed numbers. Make them a firm's settings if one firm is held back by them.
+const (
+	maxAnswersPerSender = 3  // to one address
+	maxAnswersPerFirm   = 50 // for the whole firm
+	// answerWithin is how old an email may be for its answer to be sent by the system. An
+	// answer to older mail, after a mailbox was away for a while, would surprise its reader.
+	answerWithin = 48 * time.Hour
+)
+
+var (
+	// moneyTalk are the words of payments and bank details. An answer about them is where a
+	// wrong or forged word costs most, so a person sends it.
+	moneyTalk = regexp.MustCompile(`(?i)\b(wire|wired|wiring|bank|account|routing|iban|swift|payment|payments)\b`)
+	amount    = regexp.MustCompile(`(?i)[$€£]\s*\d|\b\d[\d,.]*\s*(dollars|usd)\b`)
+	dates     = regexp.MustCompile(`\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{1,2}/\d{1,2}/\d{2,4}\b`)
+)
+
+// longNumber reports whether the text holds a number of seven digits or more, written with or
+// without spaces, dashes, dots or brackets between them: a telephone or an account number.
+// Dates are not such a number.
+func longNumber(text string) bool {
+	digits := 0
+	for _, c := range dates.ReplaceAllString(text, " | ") {
+		switch {
+		case c >= '0' && c <= '9':
+			if digits++; digits >= 7 {
+				return true
+			}
+		case strings.ContainsRune(" -.()", c):
+		default:
+			digits = 0
+		}
 	}
+	return false
+}
+
+// held says why an answer that passed every other check must still not be sent by the system
+// itself (PRD FR-09). Each reason is a sentence that staff read on the review item, and the
+// answer then waits there as a draft: a person who approves it sends it.
+//
+// These rules exist only for sending. They are about what a person would have noticed when
+// reading the draft before pressing send: who wrote, about which matter, whether the email is
+// what it seems, and what the answer says.
+func (r *reply) held(ctx context.Context, mailbox gmail.Client, thread core.Thread, incoming core.Message, f *found, sentences string) ([]string, error) {
+	var reasons []string
+	hold := func(reason string) { reasons = append(reasons, reason) }
+
+	// Two programs must not answer each other for ever.
+	if incoming.Automatic {
+		hold("The email looks automatic, such as an out-of-office answer or a mailing list, so the answer was not sent.")
+	}
+	// The sender's address alone says who wrote, not what about: one person can have several
+	// matters, also ones this system does not know. What says more: a conversation the firm
+	// tied to the matter, the matter's number, or the client's name in an email that somebody
+	// else wrote. A client's own name under their own email says nothing.
+	telling := []string{string(rules.MatchThreadMapping), string(rules.MatchMatterNumber)}
+	fromClient := slices.ContainsFunc(f.matter.Contacts, func(c core.Contact) bool {
+		return c.IsClient && strings.EqualFold(strings.TrimSpace(c.Email), strings.TrimSpace(incoming.From.Email))
+	})
+	if r.chosen == nil && !slices.Contains(telling, f.method) && !(f.clientNamed && !fromClient) {
+		hold("The matter was found by the sender's address alone, so the answer was not sent.")
+	}
+	if aside := rules.MatterExclusion(r.firm, f.matter.Matter); aside == rules.ExcludedBankClosing || aside == rules.ExcludedUnclear || aside == rules.ExcludedNoMatter {
+		hold("The matter is set aside in Clio as a bank closing, or its fields are not clear, so the answer was not sent.")
+	}
+	if r.Clock.Now().Sub(incoming.SentAt) > answerWithin {
+		hold("The email is more than two days old, so the answer was not sent.")
+	}
+	if len(incoming.Attachments) > 0 {
+		hold("The email has attachments, which nobody has opened, so the answer was not sent.")
+	}
+	if !slices.ContainsFunc(incoming.To, func(a core.Address) bool {
+		return slices.ContainsFunc(r.addresses, func(own string) bool { return strings.EqualFold(strings.TrimSpace(own), strings.TrimSpace(a.Email)) })
+	}) {
+		hold("The email was not addressed to the firm itself, so the answer was not sent.")
+	}
+	// The matter's own number is no account number: an answer may quote it.
+	said := sentences
+	if number := strings.TrimSpace(f.matter.Matter.DisplayNumber); number != "" {
+		said = strings.ReplaceAll(said, number, " ")
+	}
+	if moneyTalk.MatchString(incoming.Subject) || moneyTalk.MatchString(incoming.Body) || moneyTalk.MatchString(sentences) ||
+		amount.MatchString(said) || longNumber(said) {
+		hold("The email or the answer is about payments or bank details, or the answer holds an amount or a long number, so it was not sent.")
+	}
+
 	var sent []string
+	var toSender, byFirm int
+	var unsettled bool
+	sender := strings.ToLower(strings.TrimSpace(incoming.From.Email))
 	err := r.inFirm(ctx, r.firm.ID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `select provider_response_reference from action_executions
 			where action_type = $1 and target_record_id = $2 and execution_status = 'succeeded'
@@ -380,12 +500,32 @@ func (r *reply) held(ctx context.Context, mailbox gmail.Client, thread core.Thre
 		if err != nil {
 			return err
 		}
-		sent, err = pgx.CollectRows(rows, pgx.RowTo[string])
-		return err
+		if sent, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+			return err
+		}
+		// A sending for which Gmail was asked and whose outcome is not on record: the answer
+		// may be in the conversation already.
+		return tx.QueryRow(ctx, `select
+				count(*) filter (where execution_status = 'succeeded' and sent_to = $2),
+				count(*) filter (where execution_status = 'succeeded'),
+				coalesce(bool_or(execution_status <> 'succeeded' and send_mark is not null and target_record_id = $3), false)
+			from action_executions
+			where action_type = $1 and coalesce(executed_at, started_at, created_at) > now() - interval '24 hours'`,
+			drafts.Answer, sender, thread.ID).Scan(&toSender, &byFirm, &unsettled)
 	})
 	if err != nil {
 		return nil, err
 	}
+	switch {
+	case toSender >= maxAnswersPerSender:
+		hold(fmt.Sprintf("The system has sent %d answers to this address in the last 24 hours, so this one was not sent.", toSender))
+	case byFirm >= maxAnswersPerFirm:
+		hold(fmt.Sprintf("The system has sent %d answers in the last 24 hours, which is its limit, so this one was not sent.", byFirm))
+	}
+	if unsettled {
+		hold("An earlier answer in this conversation may have been sent, and that is not settled yet, so this one was not sent.")
+	}
+
 	location, err := r.firm.Location()
 	if err != nil {
 		return nil, settingError("The firm's business hours or timezone are not valid. Correct them in Settings.")
@@ -399,35 +539,75 @@ func (r *reply) held(ctx context.Context, mailbox gmail.Client, thread core.Thre
 	if slices.ContainsFunc(fresh.Messages, func(m core.Message) bool {
 		return slices.Contains(sent, m.ID) && core.On(m.SentAt, location) == today
 	}) {
-		reasons = append(reasons, "The system already sent an answer in this conversation today, so this one was not sent.")
+		hold("The system already sent an answer in this conversation today, so this one was not sent.")
 	}
 	if !slices.Equal(received(fresh), received(thread)) {
-		reasons = append(reasons, "A message arrived in the conversation while the answer was written, so it was not sent.")
+		hold("A message arrived in the conversation while the answer was written, so it was not sent.")
 	}
 	return reasons, nil
 }
 
+// sentSummary is the audit log's sentence for an answer that the system sent. Which
+// instructions and which model wrote the text is part of the record (PRD FR-06, FR-09).
+func (r *reply) sentSummary() string {
+	return fmt.Sprintf("Sent an answer to an incoming email from Gmail. Instructions version %d, model %s.",
+		r.instructions.Version, oneLine(r.firm.AI.Model))
+}
+
 // send sends the answer that was just drafted (PRD FR-09). It returns the id of the sent
-// message, or "" when a person got to the draft first.
-func (r *reply) send(ctx context.Context, mailbox gmail.Client, incoming core.Message, draftID, body string, label core.GmailLabel) (string, error) {
+// message, or "" when it was not sent: a person got to the draft first, the firm closed or
+// switched sending off meanwhile, or another mailbox of the firm had answered the same email.
+// The draft then stays where it is.
+func (r *reply) send(ctx context.Context, mailbox gmail.Client, incoming core.Message, draftID, body string, to []core.Address, label core.GmailLabel) (string, error) {
 	if err := r.open(); err != nil {
 		return "", err
 	}
-	key, err := rules.SendKey(r.firm.ID, r.draftKey)
+	key, err := rules.AnswerSendKey(r.firm.ID, incoming.MessageIDHeader)
 	if err != nil {
 		return "", err
 	}
 	sent, _, err := drafts.Send(ctx, r.Pool, mailbox, r.firm.ID, drafts.Sending{
-		Type: drafts.Answer, Key: key, DraftID: draftID, ReplyTo: incoming, Body: body, Label: label,
-		Summary: "Sent an answer to an incoming email from Gmail.",
+		Type: drafts.Answer, Key: key, DraftID: draftID, ReplyTo: incoming, To: to, Body: body, Label: label,
+		Summary: r.sentSummary(), Clock: r.Clock,
 	})
 	switch {
-	case errors.Is(err, drafts.ErrNotOurs):
+	case errors.Is(err, drafts.ErrNotOurs), errors.Is(err, drafts.ErrSwitchedOff), errors.Is(err, drafts.ErrClosed), errors.Is(err, drafts.ErrSentElsewhere):
 		return "", nil
 	case err != nil:
 		return "", &toolError{"Gmail", err}
 	}
 	return sent, nil
+}
+
+// settle finishes the record of an answer to this email that Gmail sent without this system
+// hearing of it, or that another mailbox of the firm sent (drafts.Confirm; nothing is sent
+// here). It returns the outcome when the email has its answer.
+func (r *reply) settle(ctx context.Context, mailbox gmail.Client, thread core.Thread) (*outcome, error) {
+	at := slices.IndexFunc(thread.Messages, func(m core.Message) bool { return m.ID == r.messageID && !m.IsDraft })
+	if at < 0 || thread.Messages[at].MessageIDHeader == "" {
+		return nil, nil
+	}
+	key, err := rules.AnswerSendKey(r.firm.ID, thread.Messages[at].MessageIDHeader)
+	if err != nil {
+		return nil, err
+	}
+	sent, err := drafts.Confirm(ctx, r.Pool, mailbox, r.firm.ID, drafts.Sending{
+		Type: drafts.Answer, Key: key, ReplyTo: core.Message{ThreadID: r.threadID}, Label: core.LabelEmailReplies, Summary: r.sentSummary(),
+	})
+	if errors.Is(err, drafts.ErrSentElsewhere) {
+		return &outcome{status: "processed", note: "An answer to this email was already sent from another mailbox of the firm.", detail: map[string]any{}}, nil
+	}
+	if err != nil {
+		return nil, &toolError{"Gmail", err}
+	}
+	if sent == "" {
+		return nil, nil
+	}
+	if !slices.ContainsFunc(thread.Messages, func(m core.Message) bool { return m.ID == sent }) {
+		return &outcome{status: "processed", note: "An answer to this email was already sent from another mailbox of the firm.", detail: map[string]any{"sent": sent}}, nil
+	}
+	r.own = append(r.own, sent)
+	return &outcome{status: "processed", note: "Sent an answer to an incoming email.", detail: map[string]any{"sent": sent}}, nil
 }
 
 // received lists the messages that were really sent or received.
@@ -507,6 +687,9 @@ func (r *reply) askAI(ctx context.Context, thread core.Thread, incoming core.Mes
 	in := ai.ReplyInput{
 		Instructions: r.instructions, Thread: conversation, IncomingID: incoming.ID, FirmMessageIDs: firmIDs,
 		Task: f.task, DueStatus: f.due, Matter: &f.matter.Matter, SignOffLine: r.firm.SignOffLine, Footer: r.firm.Footer,
+		// Where answers are sent without a person reading them first, the firm's own words
+		// about its work stay out of what the AI is given.
+		Unread: r.firm.SendAnswers,
 	}
 	f.fields = r.relevantFields(f.matter.Matter, incoming)
 	in.CustomFields = f.fields

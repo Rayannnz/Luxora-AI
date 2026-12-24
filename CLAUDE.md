@@ -25,7 +25,8 @@ Before you change how something works, read its entry in [DECISIONS.md](DECISION
 - **Go 1.27 is installed** (since 24 December 2026). Run every Go command through `scripts/go` from the repository root all the same, not `go` directly: the script sets the test database's addresses and reads `backend/.env`. On a machine without Go it runs Go in Docker.
 - **There is no C compiler,** so the race detector runs in Docker: `LUXORA_GO=docker scripts/go test -race ./...`.
 - **The web app uses port 3100.** Windows reserves port 3000 here.
-- **A server started as a background shell job dies.** Use Docker (`scripts/dev-api`, `docker compose`), or start it detached.
+- **A server started as a background shell job dies.** `scripts/dev` starts the API, the worker and the web app detached, through PowerShell (rule 13). Start anything else that must stay up the same way.
+- **Nothing starts those three again after the PC restarts.** Docker brings the database container back by itself. Run `scripts/dev up` for the rest.
 - **The container `luxora-dev-db` is the test database server.** Never stop, remove or reset it. Stop only programs you started yourself.
 - The shell is Git Bash on Windows. Line endings are LF (`.gitattributes`).
 
@@ -43,7 +44,12 @@ scripts/go test ./internal/followup/...
 scripts/go fmt ./...
 LUXORA_GO=docker scripts/go test -race ./...   # with the race detector, in Docker
 
-# The API for web development
+# The installation of this folder, as rule 13 asks: programs on Windows, the database in a container
+scripts/dev up                        # the web app at http://127.0.0.1:3100, the API at http://127.0.0.1:8080
+scripts/dev restart                   # after a backend change; the web app reloads by itself
+scripts/dev status                    # and: scripts/dev logs [api|worker|web], scripts/dev down
+
+# A stub API in a container, for web work without a database
 scripts/dev-api up                    # answers from backend/contract/*.json, no database
 scripts/dev-api up real               # the real API on a development database, as the sample administrator
 scripts/dev-api down
@@ -87,10 +93,15 @@ Before you call backend work done: `scripts/go vet ./...` and `scripts/go test .
 8. **Migrations** are numbered SQL files in `backend/migrations/`, applied by the program (`luxora migrate`). Never edit a file that has been released: add a new one. Do not apply schema changes with a database command-line tool.
 9. **The web app keeps the admin template's default design.** No custom colour theme, gradients or glass effects.
 10. **The API and the web app agree through `backend/internal/api/routes.go` and `backend/contract/*.json`.** Change both sides and the contract file together.
+11. **Git is read-only for Claude.** Never run a git command that writes, in any session or subagent: `add`, `commit`, `push`, `pull`, `fetch`, `merge`, `rebase`, `cherry-pick`, `revert`, `checkout`, `switch`, `restore`, `reset`, `stash`, `clean`, `rm`, `mv`, `init`, `config`, `remote add`, `worktree add`, or making or deleting a branch or tag. The same holds for `gh` commands that write. Only commands that read are allowed: `status`, `diff`, `log`, `show`, `blame`, `ls-files`, `grep`, and `branch` or `remote` to list. The owner runs git writes. When a task needs one, say which command and stop there. (The owner's rule, 25 December 2026.)
+12. **The graphify watcher runs before the first edit.** Every session checks for the watcher and starts it if none is running, before it edits any file. The command is under [Graphify](#graphify). One watcher serves every session: do not start a second.
+13. **On this machine the backend and the web app run on Windows itself. Only the database runs in a container.** `scripts/dev up` starts the API, the worker and the web app as Windows programs on the installation's own database container. A change to the web app then shows at once, and a change to the backend after `scripts/dev restart`, which takes seconds. Do not build an image or run `docker compose up --build` to look at a change, and do not put the API, the worker or the web app back into containers here. Containers are for PostgreSQL, and for what must be a sealed copy: the demo, the browser tests (`web/e2e/stack`) and the race detector. (The owner's rule, 25 December 2026: no waiting for a build to see a change.)
 
 ## Git
 
-**There is no git repository.** The owner had the history deleted on 25 December 2026; the folder is a plain folder, and the files in it are the only copy of the code. Do not run `git init`, commit, or add a remote unless the owner asks. Do not discard or overwrite work: nothing can be restored from history. See [TASKS.md](TASKS.md), section 2.
+**The repository is new and holds one commit.** The owner had the old history deleted on 25 December 2026 and made a new repository the same day, with the commit "Initial Commit". Everything since then is uncommitted. Claude does not write with git at all (rule 11): no commit, no push, no remote. The owner does those. Do not discard uncommitted work: `git checkout`, `git restore`, `git stash`, `git reset` and `git clean` would lose it. See [TASKS.md](TASKS.md), section 2.
+
+**More than one session can be working in this folder.** On 25 December two did, on automatic sending and on the OpenRouter provider. Before you replace a whole file, look at `git status` and `git diff` for it: another session's uncommitted change may be in it. Change a file that someone else also works on with small edits, and read it again before you write. Give a new migration the next free number at the moment you add it. A build that fails in a package you did not touch may be the other session's work in progress: look before you fix it.
 
 The folders in `.claude/worktrees/` are old copies of the code from 23–24 December 2026, kept at the owner's request. They are not the current code, and git commands inside them fail.
 
@@ -98,7 +109,7 @@ The folders in `.claude/worktrees/` are old copies of the code from 23–24 Dece
 
 `graphify-out/` holds a knowledge graph of the whole repository: `graph.json`, `GRAPH_REPORT.md` and `graph.html`. Git ignores it. The owner asked on 25 December 2026 that its watcher runs in every session.
 
-**At the start of every session, before other work:**
+**At the start of every session, before other work and before any edit (rule 12):**
 
 1. Start the watcher if none is running. A background shell job dies on this machine, so start it detached, from the repository root, in PowerShell:
 
@@ -121,7 +132,7 @@ The folders in `.claude/worktrees/` are old copies of the code from 23–24 Dece
 ## Working with several agents
 
 - Give each agent paths of its own. Two agents must not edit the same file.
-- Agents work in the main folder. There is no git repository, so there are no git worktrees to give them.
+- Agents work in the main folder. Most of the code is uncommitted, so a git worktree would not have it.
 - An agent that shares the folder checks its own packages (`scripts/go test ./internal/<package>/...`), formats only its own packages, and does not run `npm run build` while others use `web/`.
 - New workers are wired in `backend/internal/app/app.go`, and the program's commands in `backend/cmd/luxora/main.go`. One person does the wiring.
 
@@ -129,4 +140,4 @@ The folders in `.claude/worktrees/` are old copies of the code from 23–24 Dece
 
 Everything about Google, Gmail, Clio and the AI was built from their documentation and tested against the stand-ins in `backend/internal/*/…fake` packages. On 23 and 24 December 2026 the product ran once with real accounts: Google sign-in, one Gmail mailbox, a Clio trial account with invented matters, and a small local model. The main path worked, and the test found faults that no stand-in could show. Much is still untried: custom fields, creating a task in Clio, withdrawn access, Bedrock and OpenAI, and the quality of any model. [TASKS.md](TASKS.md), section 3, has the list line by line. Say which of the two a feature is when you describe its state: seen with the real service, or only against a stand-in.
 
-That installation is still running on this machine as the containers `luxora-api-1`, `luxora-worker-1`, `luxora-web-1` and `luxora-db-1`, with the owner's real accounts in its `.env`. Do not stop, rebuild or reset it unless the owner asks. The browser tests use a copy of their own (`web/e2e/stack`).
+That installation is still running on this machine, with the owner's real accounts in the root `.env`. Since 25 December 2026 it runs as rule 13 says: the API, the worker and the web app are Windows programs started by `scripts/dev`, and only its database is a container (`luxora-db-1`, published on this machine at `127.0.0.1:5433`). Its `luxora-api-1`, `luxora-worker-1` and `luxora-web-1` containers are stopped and stay stopped. After a backend change run `scripts/dev restart`; do not reset its database or stop it for longer than a restart unless the owner asks. The web app there is the development server, which names its session cookie differently from a built web app: whoever was signed in to the container signs in once more. The browser tests use a copy of their own (`web/e2e/stack`).

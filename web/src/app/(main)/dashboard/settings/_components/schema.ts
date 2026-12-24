@@ -2,9 +2,31 @@
 // These rules help the person filling in the form; the backend must still check everything it receives.
 import { z } from "zod";
 
-/** The same three values as `firms.ai_provider` in the PRD data model. */
-export const AI_PROVIDERS = ["local", "bedrock", "openai"] as const;
+/** The same four values as `firms.ai_provider` in the PRD data model. */
+export const AI_PROVIDERS = ["local", "bedrock", "openai", "openrouter"] as const;
 export type AiProvider = (typeof AI_PROVIDERS)[number];
+
+/**
+ * The addresses each provider is usually served at. The first is filled in when the provider is chosen, and all of
+ * them are offered beside the address field. An administrator can still type another address.
+ *
+ * The addresses of OpenAI and OpenRouter are the ones the API itself uses for an empty address
+ * (`backend/internal/ai/client.go`); a test keeps them the same. AWS Bedrock has one address per region.
+ */
+export const AI_ENDPOINTS: Record<AiProvider, readonly { address: string; where: string }[]> = {
+  local: [
+    { address: "http://ollama:11434/v1", where: "Ollama as a container of this installation" },
+    { address: "http://host.docker.internal:11434/v1", where: "Ollama installed on this computer" },
+    { address: "http://localhost:11434/v1", where: "Ollama beside Luxora, without Docker" },
+  ],
+  bedrock: [
+    { address: "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1", where: "US East (N. Virginia)" },
+    { address: "https://bedrock-runtime.us-east-2.amazonaws.com/openai/v1", where: "US East (Ohio)" },
+    { address: "https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1", where: "US West (Oregon)" },
+  ],
+  openai: [{ address: "https://api.openai.com/v1", where: "OpenAI" }],
+  openrouter: [{ address: "https://openrouter.ai/api/v1", where: "OpenRouter" }],
+};
 
 const isHttpUrl = (value: string) => {
   try {
@@ -50,6 +72,20 @@ export const aiProviderSchema = z
 export type AiProviderValues = z.infer<typeof aiProviderSchema>;
 
 type AiTarget = Pick<AiProviderValues, "provider" | "endpoint">;
+
+/**
+ * What the address field holds when `provider` is chosen. Another provider than the saved one gets its standard
+ * address: the address of the provider before must not stay, or the key and the list of models would be asked of the
+ * wrong place. The saved provider gets its saved address back.
+ *
+ * A saved cloud provider with a key and no address keeps the empty field. The API takes an empty address and the
+ * typed standard address for two places, and does not use a saved key for another place than it was saved for.
+ */
+export const endpointFor = (provider: AiProvider, saved: AiTarget & Pick<AiProviderValues, "hasSavedKey">) => {
+  const standard = AI_ENDPOINTS[provider][0].address;
+  if (provider !== saved.provider) return standard;
+  return saved.endpoint || (saved.hasSavedKey ? "" : standard);
+};
 
 const trimEndpoint = (endpoint: string) => endpoint.trim().replace(/\/+$/, "");
 
@@ -106,7 +142,7 @@ export const emailFormatSchema = z.object({
 
 export type EmailFormatValues = z.infer<typeof emailFormatSchema>;
 
-/** What the system may send without a person (PRD FR-09). Both are required: a value left out must not switch anything. */
+/** What the system may send without a person (PRD FR-09), as the Settings screen shows it. A change is saved one switch at a time (`saveSending`). */
 export const sendingSchema = z.object({
   reminders: z.boolean("Choose on or off."),
   answers: z.boolean("Choose on or off."),

@@ -56,7 +56,21 @@ func (s *Server) Requests() []Request {
 	return slices.Clone(s.requests)
 }
 
+// Models is what the stand-in answers to GET .../models, in the shape of OpenRouter's list:
+// two makers, and one model that cannot answer in a fixed form. OpenAI's own list has only the id.
+const Models = `{"data": [
+	{"id": "stand-in", "name": "Stand-in", "context_length": 16384},
+	{"id": "northwind/large", "name": "Northwind: Large", "context_length": 200000, "supported_parameters": ["max_tokens", "structured_outputs"]},
+	{"id": "northwind/free-form", "name": "Northwind: Free-form", "context_length": 8192, "supported_parameters": ["max_tokens"]},
+	{"id": "alder/small", "name": "Alder: Small", "context_length": 32768, "supported_parameters": ["structured_outputs"]}
+]}`
+
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/models") {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, Models)
+		return
+	}
 	if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/chat/completions") {
 		http.NotFound(w, r)
 		return
@@ -147,6 +161,9 @@ var messageLine = regexp.MustCompile(`(?m)^<<<DATA ([0-9a-f]{32}) message id="([
 // builtin answers from the structure of the conversation alone. It does not read the emails,
 // so it calls any later message a reply.
 func builtin(r Request) string {
+	if r.SchemaName == "model_check" {
+		return `{"ok": true}`
+	}
 	var ids, sides []string
 	boundary := ""
 	for _, m := range messageLine.FindAllStringSubmatch(r.User, -1) {

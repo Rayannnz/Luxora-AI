@@ -6,8 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"luxora/backend/internal/ai/aifake"
 	"luxora/backend/internal/core"
 	"luxora/backend/internal/drafts"
+	"luxora/backend/internal/gmail/gmailfake"
 )
 
 // sendings counts the ledger's finished entries for reminders that were sent.
@@ -48,6 +50,9 @@ func TestAReminderIsSentWhenSendingIsOn(t *testing.T) {
 		and summary like 'Sent a follow-up reminder from Gmail. Instructions version %'`, drafts.Reminder); n != 1 {
 		t.Errorf("%d audit records of the sending", n)
 	}
+	if n := s.count("select count(*) from audit_events where event_type = 'gmail.create_draft' and summary like 'Drafted a follow-up reminder in Gmail to be sent.%'"); n != 1 {
+		t.Errorf("%d records of a draft that was written to be sent", n)
+	}
 
 	// The monitor looks again when the sent message shows up in the mailbox. It sends nothing
 	// more, and the day's line goes on saying that the reminder was sent.
@@ -80,9 +85,30 @@ func TestNothingIsSentUnlessTheFirmSwitchedItOn(t *testing.T) {
 	}
 }
 
-// A draft that waits from an earlier day is sent at the next look once sending is on, when it
-// still reads as the system wrote it. One that a person changed is theirs.
-func TestADraftThatWaitsIsSentUnlessAPersonChangedIt(t *testing.T) {
+// A draft that the system wrote for staff to send stays theirs, also after the switch is turned
+// on. Only a reminder that was written to be sent is ever sent.
+func TestADraftWrittenForStaffIsNeverSent(t *testing.T) {
+	s := newScene(t, now)
+	s.asked("2026-12-18", "2026-12-21")
+	s.run(today)
+	if len(s.Mailbox.Drafts()) != 1 {
+		t.Fatalf("%d drafts", len(s.Mailbox.Drafts()))
+	}
+	s.exec("update firms set send_reminders = true")
+	s.Clock.Advance(24 * time.Hour)
+	r := s.run(core.MustDate("2026-12-24"))
+	if len(s.Mailbox.Sent()) != 0 || len(s.Mailbox.Drafts()) != 1 || s.sendings() != 0 {
+		t.Fatalf("%d sent, %d drafts", len(s.Mailbox.Sent()), len(s.Mailbox.Drafts()))
+	}
+	if len(r.Reminders) != 1 || r.Reminders[0].Sent || !strings.Contains(r.Reminders[0].Reason, "is still waiting in Gmail") {
+		t.Errorf("report: %+v", r.Reminders)
+	}
+}
+
+// A reminder that was written to be sent and was not, because the job died in between, is sent
+// at the next look when it still reads as the system wrote it. One that a person changed since
+// is theirs.
+func TestAReminderLeftUnsentIsSentAtTheNextLookUnlessAPersonChangedIt(t *testing.T) {
 	for name, changed := range map[string]bool{"as it was written": false, "changed by a person": true} {
 		t.Run(name, func(t *testing.T) {
 			s := newScene(t, now)
@@ -92,31 +118,19 @@ func TestADraftThatWaitsIsSentUnlessAPersonChangedIt(t *testing.T) {
 			if len(waiting) != 1 {
 				t.Fatalf("%d drafts", len(waiting))
 			}
-			if changed {
-				read, err := s.mailbox().Thread(s.ctx, thread)
-				if err != nil {
-					t.Fatal(err)
-				}
-				var last core.Message
-				for _, m := range read.Messages {
-					if !m.IsDraft {
-						last = m
-					}
-				}
-				if _, err := s.mailbox().UpdateDraft(s.ctx, waiting[0].ID, last, waiting[0].To, waiting[0].Cc,
-					"Dear Counsel,\n\nPlease call me about the contract before Friday.\n\nRegards,\nExample Law Closing"); err != nil {
-					t.Fatal(err)
-				}
-			}
-
+			// The state the job leaves when it dies after the draft and before the sending.
 			s.exec("update firms set send_reminders = true")
+			s.exec("update follow_up_groups set draft_to_send = true where draft_id is not null")
+			if changed {
+				s.Mailbox.ChangeDraft(waiting[0].ID, map[string]string{"Cc": "<kim@elsewhere.example>"})
+			}
 			s.Clock.Advance(24 * time.Hour)
 			r := s.run(core.MustDate("2026-12-24"))
 			if changed {
 				if len(s.Mailbox.Sent()) != 0 || len(s.Mailbox.Drafts()) != 1 || s.sendings() != 0 {
 					t.Fatalf("%d sent, %d drafts", len(s.Mailbox.Sent()), len(s.Mailbox.Drafts()))
 				}
-				if len(r.Reminders) != 1 || r.Reminders[0].Sent || !strings.Contains(r.Reminders[0].Reason, "is still waiting in Gmail") {
+				if len(r.Reminders) != 1 || r.Reminders[0].Sent {
 					t.Errorf("report: %+v", r.Reminders)
 				}
 				return
@@ -129,5 +143,139 @@ func TestADraftThatWaitsIsSentUnlessAPersonChangedIt(t *testing.T) {
 				t.Errorf("report: %+v", r.Reminders)
 			}
 		})
+	}
+}
+
+// A look that wrote its draft and then could not finish, because its job failed or the firm
+// closed, left no record of a reminder. The next day must still know the draft: it is sent, and
+// no second draft is written beside it.
+func TestADraftOfALookThatCouldNotFinishIsNotWrittenTwice(t *testing.T) {
+	s := newScene(t, now)
+	thread, _ := s.asked("2026-12-18", "2026-12-21")
+	s.run(today)
+	waiting := s.Mailbox.Drafts()
+	if len(waiting) != 1 {
+		t.Fatalf("%d drafts", len(waiting))
+	}
+	// What such a look leaves: the draft and its mark, and nothing else.
+	s.exec("delete from reminder_events where event_type = 'reminder_drafted'")
+	s.exec("update firms set send_reminders = true")
+	s.exec("update follow_up_groups set draft_to_send = true where draft_id is not null")
+	s.Clock.Advance(24 * time.Hour)
+	r := s.run(core.MustDate("2026-12-24"))
+
+	sent := s.Mailbox.Sent()
+	if len(sent) != 1 || sent[0].ThreadID != thread || sent[0].Body != waiting[0].Body || len(s.Mailbox.Drafts()) != 0 {
+		t.Fatalf("sent %+v, %d drafts left", sent, len(s.Mailbox.Drafts()))
+	}
+	if len(r.Reminders) != 1 || !r.Reminders[0].Sent {
+		t.Errorf("report: %+v", r.Reminders)
+	}
+}
+
+// The only conversation with a person is not proof that it is about this matter. A reminder
+// goes out by itself only into a conversation that names the matter or the client.
+func TestAReminderIsNotSentIntoAConversationThatDoesNotNameTheMatter(t *testing.T) {
+	s := newScene(t, now)
+	s.exec("update firms set send_reminders = true")
+	matterID := s.matter("2026-0412")
+	s.task(matterID, "Follow up with seller attorney re: signed contract")
+	thread := s.Mailbox.AddThread()
+	s.Mailbox.AddMessage(thread, gmailfake.Message{From: office, To: []core.Address{dana, {Email: "kim@elsewhere.example"}},
+		Subject: "Bar association lunch", Text: "Are you both coming on Thursday?", Labels: []string{"SENT"}, SentAt: at("2026-12-21")})
+	r := s.run(today)
+	if len(s.Mailbox.Sent()) != 0 || s.sendings() != 0 {
+		t.Fatalf("%d sent into a conversation about lunch", len(s.Mailbox.Sent()))
+	}
+	if len(r.Reminders) != 1 || r.Reminders[0].Sent || !strings.Contains(r.Reminders[0].Reason, "names neither the matter nor the client") {
+		t.Errorf("report: %+v", r.Reminders)
+	}
+}
+
+// Where the AI was not sure how to read the conversation, the reminder waits for a person, as
+// an answer with a doubt does.
+func TestAReminderTheAIWasNotSureOfIsNotSent(t *testing.T) {
+	for name, change := range map[string][2]string{
+		"low confidence":       {`"confidence":0.9`, `"confidence":0.4`},
+		"something is unclear": {`"missing_or_conflicting":[]`, `"missing_or_conflicting":["whether the contract was attached"]`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newScene(t, now)
+			s.exec("update firms set send_reminders = true")
+			thread, _ := s.asked("2026-12-18", "2026-12-21")
+			reply := s.received(thread, "2026-12-22", "Here it is, see attached.", dana, true)
+			s.script(swap(answer("unrelated", reply, "", "We are still waiting for the signed contract."), change[0], change[1]))
+			r := s.run(today)
+			if len(s.Mailbox.Sent()) != 0 || len(s.Mailbox.Drafts()) != 1 || s.sendings() != 0 {
+				t.Fatalf("%d sent, %d drafts", len(s.Mailbox.Sent()), len(s.Mailbox.Drafts()))
+			}
+			if len(r.Reminders) != 1 || r.Reminders[0].Sent || !strings.Contains(r.Reminders[0].Reason, "the AI was not sure") {
+				t.Errorf("report: %+v", r.Reminders)
+			}
+			if n := s.count("select count(*) from review_items where status = 'pending' and title = 'Check a reminder before it is sent'"); n != 1 {
+				t.Errorf("%d items for a person", n)
+			}
+			// The draft was written for a person. It is not sent later either.
+			s.Clock.Advance(24 * time.Hour)
+			s.run(core.MustDate("2026-12-24"))
+			if len(s.Mailbox.Sent()) != 0 {
+				t.Errorf("%d sent the next day", len(s.Mailbox.Sent()))
+			}
+		})
+	}
+}
+
+func swap(a aifake.Answer, from, to string) aifake.Answer {
+	a.Content = strings.Replace(a.Content, from, to, 1)
+	return a
+}
+
+// Gmail sends the reminder and its answer is lost. The next attempt sends nothing more, and
+// what was sent is on record once, labelled, and in the report as the reminder it is.
+func TestALostAnswerFromGmailStillLeavesARecordOfTheReminder(t *testing.T) {
+	s := newScene(t, now)
+	s.exec("update firms set send_reminders = true")
+	thread, _ := s.asked("2026-12-18", "2026-12-21")
+	s.Mailbox.FailNext(1, gmailfake.Failure{Method: "drafts.send", Status: 500, Reason: "backendError", After: true})
+	r := s.run(today)
+
+	sent := s.Mailbox.Sent()
+	if len(sent) != 1 || sent[0].ThreadID != thread || len(s.Mailbox.Drafts()) != 0 {
+		t.Fatalf("sent %+v, %d drafts", sent, len(s.Mailbox.Drafts()))
+	}
+	if s.sendings() != 1 {
+		t.Errorf("%d finished ledger entries for the sending", s.sendings())
+	}
+	if n := s.count("select count(*) from audit_events where event_type = $1", drafts.Reminder); n != 1 {
+		t.Errorf("%d audit records of the sending", n)
+	}
+	if !slices.Contains(s.Mailbox.MessageLabels(sent[0].MessageID), string(core.LabelTaskDraft)) {
+		t.Error("the sent reminder has no label")
+	}
+	if len(r.Reminders) != 1 || !r.Reminders[0].Sent || len(r.StaffEngaged) != 0 {
+		t.Errorf("the report calls the system's own reminder something else: reminders %+v, staff engaged %+v", r.Reminders, r.StaffEngaged)
+	}
+}
+
+// An answer that the system sent to a reply is not the firm asking again. The reply it answers
+// stays the person's answer, and no reminder follows.
+func TestTheSystemsOwnAnswerIsNotAReminder(t *testing.T) {
+	s := newScene(t, now)
+	s.exec("update firms set send_reminders = true")
+	thread, _ := s.asked("2026-12-18", "2026-12-21")
+	reply := s.received(thread, "2026-12-22", "The signed contract is attached.", dana, true)
+	// What the reply workflow leaves when it has answered by itself: a sent message, and its
+	// entry in the ledger.
+	thanks := s.Mailbox.AddMessage(thread, gmailfake.Message{From: office, To: []core.Address{dana}, Subject: "Re: 2026-0412 closing",
+		Text: "Dear Counsel,\n\nThank you for your email.\n\nRegards,\nExample Law Closing", Labels: []string{"SENT"}, SentAt: at("2026-12-22").Add(2 * time.Hour)})
+	s.exec(`insert into action_executions (firm_id, action_type, target_provider, target_record_id, idempotency_key, execution_status, provider_response_reference, executed_at)
+		values ($1, $2, 'gmail', $3, 'an-answer', 'succeeded', $4, now())`, s.FirmID, drafts.Answer, thread, thanks)
+	s.script(answer("replied", reply, "The signed contract is attached.", ""))
+	r := s.run(today)
+	if len(r.Responses) != 1 || len(r.Reminders) != 0 || len(r.StaffEngaged) != 0 {
+		t.Fatalf("report: responses %+v, reminders %+v, staff engaged %+v", r.Responses, r.Reminders, r.StaffEngaged)
+	}
+	if len(s.Mailbox.Sent()) != 0 || len(s.Mailbox.Drafts()) != 0 {
+		t.Errorf("%d sent, %d drafts although the person had replied", len(s.Mailbox.Sent()), len(s.Mailbox.Drafts()))
 	}
 }

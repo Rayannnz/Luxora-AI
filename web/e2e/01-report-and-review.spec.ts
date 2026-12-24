@@ -34,7 +34,7 @@ test("the daily report shows what the monitor found in the demo's scenario", asy
   await expect(card(page, "Follow-up tasks kept")).toHaveText("Follow-up tasks kept51 skipped · 0 not processed");
   await expect(card(page, "Responses received").first()).toHaveText("Responses received11 need staff attention");
   await expect(card(page, "Reminders").first()).toHaveText(
-    "Reminders10 sent · 1 drafts in Gmail · 1 held back: staff engaged today",
+    "Reminders10 sent · 1 drafted · 1 held back: staff engaged today",
   );
   await expect(card(page, "Call tasks").first()).toHaveText("Call tasks11 proposed · 0 created · 0 already open");
   await expect(card(page, "Exceptions").first()).toHaveText("Exceptions20 from a failed integration");
@@ -226,4 +226,5 @@ test("approving the call task creates it once in Clio, and the report and the au
   await expect(approval).toHaveCount(1);
   await expect(approval).toContainText("Alex Morgan");
   await expect(await auditRow(page, "clio.create_task")).toHaveCount(1);
-  await expect(await auditRow(page, "clio.create_
+  await expect(await auditRow(page, "clio.create_task")).toContainText(id);
+});

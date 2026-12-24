@@ -116,4 +116,5 @@ test("a mailbox is added without an account, and removed again after a question"
   await expect(notice(page, "Removed Surveys mailbox")).toBeVisible();
   await page.reload();
   await expect(card(page, "Closings mailbox")).toBeVisible();
-  await expect(added).toHav
+  await expect(added).toHaveCount(0);
+});

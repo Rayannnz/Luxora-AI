@@ -88,7 +88,8 @@ func TestASendingThatFailedIsDoneByTheNextAttempt(t *testing.T) {
 			return errors.As(err, &limit) && limit.RetryAfter == 40*time.Second
 		}},
 		"the access is withdrawn":              {gmailfake.Failure{Method: "drafts.send", Status: 401}, false, func(err error) bool { return errors.Is(err, gmail.ErrNeedsReconnect) }},
-		"the conversation cannot be read":      {gmailfake.Failure{Method: "threads.get", Status: 500}, false, nil},
+		"the draft cannot be read":             {gmailfake.Failure{Method: "drafts.get", Status: 500}, false, nil},
+		"the answer to the sending is lost":    {gmailfake.Failure{Method: "drafts.send", Status: 500, After: true}, true, nil},
 		"the labels cannot be read":            {gmailfake.Failure{Method: "labels.list", Status: 500}, false, nil},
 		"the label fails after the sending":    {gmailfake.Failure{Method: "messages.modify", Status: 500}, true, nil},
 		"too many requests at the label":       {gmailfake.Failure{Method: "messages.modify", Status: 429}, true, nil},
@@ -98,9 +99,9 @@ func TestASendingThatFailedIsDoneByTheNextAttempt(t *testing.T) {
 			f := setup(t)
 			s := f.sending(t)
 			f.Mailbox.FailNext(1, tc.fail)
-			id, _, err := f.send(s)
-			if err == nil || id != "" || tc.is != nil && !tc.is(err) {
-				t.Fatalf("the failure was told as %q, %v", id, err)
+			_, _, err := f.send(s)
+			if err == nil || tc.is != nil && !tc.is(err) {
+				t.Fatalf("the failure was told as %v", err)
 			}
 			if !tc.sent {
 				f.notSent(t, 1)
@@ -194,65 +195,6 @@ func TestWhichDraftIsSent(t *testing.T) {
 	}
 }
 
-// addressed is the mailbox after a person added something to the draft without touching its text.
-type addressed struct {
-	gmail.Client
-	change func(*core.Message)
-}
-
-func (a addressed) Thread(ctx context.Context, id string) (core.Thread, error) {
-	thread, err := a.Client.Thread(ctx, id)
-	for i := range thread.Messages {
-		if thread.Messages[i].IsDraft {
-			a.change(&thread.Messages[i])
-		}
-	}
-	return thread, err
-}
-
-// PRD FR-09: "A draft that a person changed, sent or deleted is left to that person." Another
-// recipient or a file is a change as much as another word.
-func TestADraftWithSomethingAddedIsNotSent(t *testing.T) {
-	t.Skip("PRODUCT FAULT: drafts.Send compares only the text, so a draft to which a person added a recipient or a file is sent")
-	other := core.Address{Email: "robin@vale.example"}
-	for name, change := range map[string]func(*core.Message){
-		"another recipient": func(m *core.Message) { m.To = append(m.To, other) },
-		"a copy":            func(m *core.Message) { m.Cc = append(m.Cc, other) },
-		"another person":    func(m *core.Message) { m.To = []core.Address{other} },
-		"a file":            func(m *core.Message) { m.Attachments = []core.Attachment{{Filename: "deed.pdf", Size: 900}} },
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := setup(t)
-			s := f.sending(t)
-			f.mailbox = addressed{f.mailbox, change}
-			if _, _, err := f.send(s); !errors.Is(err, drafts.ErrNotOurs) {
-				t.Errorf("error %v", err)
-			}
-			f.notSent(t, 1)
-		})
-	}
-}
-
-// The draft that is read must be the draft that is sent. A person took a copy of the system's
-// draft and then changed the draft itself: the copy still reads as written, and is not the one
-// that would go out.
-func TestAnotherDraftDoesNotVouchForAChangedOne(t *testing.T) {
-	t.Skip("PRODUCT FAULT: drafts.Send accepts any draft of the conversation with the right text, and then sends the draft with the given id")
-	f := setup(t)
-	s := f.sending(t)
-	ctx := context.Background()
-	if _, err := f.mailbox.CreateReplyDraft(ctx, f.reply.ReplyTo, f.reply.To, nil, f.reply.Body); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.mailbox.UpdateDraft(ctx, s.DraftID, f.reply.ReplyTo, f.reply.To, nil, "Dear Pat Example,\n\nNever.\n\nRegards,\nExample Law Closing"); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := f.send(s); !errors.Is(err, drafts.ErrNotOurs) {
-		t.Errorf("error %v", err)
-	}
-	f.notSent(t, 2)
-}
-
 // A draft with the same text that answers another message of the conversation is not this one.
 func TestADraftOfAnotherMessageIsNotSent(t *testing.T) {
 	f := setup(t)
@@ -315,4 +257,95 @@ func TestASendingIsGivenUpBeforeAnotherWorkerMayTakeOver(t *testing.T) {
 	if left <= 0 || left > 5*time.Minute {
 		t.Errorf("a sending may take %s", left)
 	}
+}
+
+// vanishing is a mailbox in which a person deletes the draft right after the last look at it.
+type vanishing struct{ gmail.Client }
+
+func (v vanishing) SendDraft(ctx context.Context, id string) (string, error) {
+	if err := v.Client.DeleteDraft(ctx, id); err != nil {
+		return "", err
+	}
+	return v.Client.SendDraft(ctx, id)
+}
+
+func TestADraftThatVanishesAtTheLastMoment(t *testing.T) {
+	f := setup(t)
+	s := f.sending(t)
+	f.mailbox = vanishing{f.mailbox}
+	if _, _, err := f.send(s); !errors.Is(err, drafts.ErrNotOurs) {
+		t.Errorf("error %v, want the one that says a person got to it", err)
+	}
+	f.notSent(t, 0)
+}
+
+// Someone put another person in the place of the one the system wrote to, and touched nothing else.
+func TestADraftToAnotherPersonIsNotSent(t *testing.T) {
+	for name, to := range map[string]string{"another person": "<robin@vale.example>", "one more person": "<pat@other.example>, <robin@vale.example>"} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			s := f.sending(t)
+			f.Mailbox.ChangeDraft(s.DraftID, map[string]string{"To": to})
+			if _, _, err := f.send(s); !errors.Is(err, drafts.ErrNotOurs) {
+				t.Errorf("error %v", err)
+			}
+			f.notSent(t, 1)
+		})
+	}
+}
+
+// moved is a mailbox that says the draft is in another conversation.
+type moved struct{ gmail.Client }
+
+func (m moved) Draft(ctx context.Context, id string) (core.Message, error) {
+	d, err := m.Client.Draft(ctx, id)
+	d.ThreadID = "elsewhere"
+	return d, err
+}
+
+func TestADraftInAnotherConversationIsNotSent(t *testing.T) {
+	f := setup(t)
+	s := f.sending(t)
+	f.mailbox = moved{f.mailbox}
+	if _, _, err := f.send(s); !errors.Is(err, drafts.ErrNotOurs) {
+		t.Errorf("error %v", err)
+	}
+	f.notSent(t, 1)
+}
+
+// The same words went out in the conversation as the answer to another message. They do not stand
+// for this answer, whose first attempt failed.
+func TestTheSameWordsToAnotherMessageAreAnotherEmail(t *testing.T) {
+	f := setup(t)
+	s := f.sending(t)
+	f.Mailbox.FailNext(1, gmailfake.Failure{Method: "drafts.send", Status: 500})
+	if _, _, err := f.send(s); err == nil {
+		t.Fatal("no error")
+	}
+	f.Mailbox.AddMessage(f.reply.ReplyTo.ThreadID, gmailfake.Message{From: core.Address{Email: testkit.MailboxAddress}, To: f.reply.To, Subject: "Keys",
+		Text: f.reply.Body, Labels: []string{"SENT"}, References: []string{"<earlier@other.example>"}})
+	if _, already, err := f.send(s); err != nil || already {
+		t.Errorf("already %t, %v", already, err)
+	}
+	f.sentOnce(t)
+}
+
+// strange is a mailbox that does not hold the message that was sent: it went out from another one.
+type strange struct{ gmail.Client }
+
+func (strange) AddLabel(context.Context, string, string) error { return gmail.ErrNotFound }
+
+// Two mailboxes of the firm got one email and its key is the same in both. The second finds the
+// sending done, sends nothing, and is told where the answer went.
+func TestWhatAnotherMailboxSentIsNotSentAgain(t *testing.T) {
+	f := setup(t)
+	s := f.sending(t)
+	if _, _, err := f.send(s); err != nil {
+		t.Fatal(err)
+	}
+	f.mailbox = strange{f.mailbox}
+	if _, _, err := f.send(s); !errors.Is(err, drafts.ErrSentElsewhere) {
+		t.Errorf("error %v", err)
+	}
+	f.sentOnce(t)
 }

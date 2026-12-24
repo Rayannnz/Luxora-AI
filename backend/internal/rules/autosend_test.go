@@ -28,3 +28,40 @@ func TestSendKey(t *testing.T) {
 		}
 	}
 }
+
+// An answer is sent once per incoming email. Its key is made of the email's own Message-ID header,
+// which is the same in every mailbox the email reached: nothing in the key names a mailbox.
+func TestAnswerSendKey(t *testing.T) {
+	key := func(firm, header string) string {
+		t.Helper()
+		k, err := AnswerSendKey(firm, header)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	const email = "<one@harlow.example>"
+	one := key("firm-1", email)
+	if one != key("firm-1", email) {
+		t.Error("one email has two keys")
+	}
+	reminder, err := SendKey("firm-1", email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft, err := ReplyDraftKey("firm-1", email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, other := range map[string]string{"another email": key("firm-1", "<two@harlow.example>"), "another firm": key("firm-2", email),
+		"a reminder": reminder, "the draft of the answer": draft} {
+		if one == other {
+			t.Errorf("the answer shares its key with %s", what)
+		}
+	}
+	for _, missing := range [][2]string{{"", email}, {"firm-1", ""}} {
+		if _, err := AnswerSendKey(missing[0], missing[1]); err == nil {
+			t.Errorf("a key was made from %q", missing)
+		}
+	}
+}

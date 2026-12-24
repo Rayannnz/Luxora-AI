@@ -25,7 +25,7 @@ The product is built. It has not been used with a real account yet.
 |---|---|
 | A Google Cloud OAuth client | Sign-in and the Gmail connection. Without it nobody can sign in to a real installation. |
 | A Clio developer application | The Clio connection. |
-| An AI provider: a local model with Ollama, AWS Bedrock or OpenAI | Judging replies and writing the sentences in the drafts. |
+| An AI provider: a local model with Ollama, AWS Bedrock, OpenAI or OpenRouter | Judging replies and writing the sentences in the drafts. |
 
 The real services may answer differently from the stand-ins. A first test with real accounts was done on 23 and 24 December 2026: sign-in, a Gmail mailbox, a Clio trial account and a local model. The main path worked, and the test found faults that the stand-ins could not show. Much is still untried, so test with real accounts before a firm relies on the product. [`TASKS.md`](TASKS.md), section 3, lists what was seen to work and what is left.
 

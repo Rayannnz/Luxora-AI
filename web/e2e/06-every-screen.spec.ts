@@ -162,4 +162,5 @@ test("without sign-in the app answers only at this machine's own name", async ({
   // As a website does that points its own name at this machine.
   const answer = await request.get("/dashboard/daily-report", { headers: { Host: "firm-files.example" } });
   expect(answer.status()).toBe(403);
-  expect(await answer.text()).not.toContai
+  expect(await answer.text()).not.toContain("Harlow");
+});

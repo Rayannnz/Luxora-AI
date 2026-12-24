@@ -41,4 +41,16 @@ case "${1:-}" in
   up) compose up -d --build --wait ;;
   reset)
     compose down -v --remove-orphans
-    compose up -d --build --wait # builds to
+    compose up -d --build --wait # builds too, so that a run never tests yesterday's code
+    ;;
+  idle)
+    compose down -v --remove-orphans
+    compose up -d --build --wait --scale worker=0
+    compose create worker
+    ;;
+  down) compose down -v --remove-orphans ;;
+  *)
+    echo "usage: web/e2e/stack up | reset | idle | down" >&2
+    exit 2
+    ;;
+esac

@@ -40,6 +40,8 @@ func TestAColleaguesTaskIsNotTakenForOurs(t *testing.T) {
 func TestEditedDraftsKeepTheirRecipientsAndAreEachWritten(t *testing.T) {
 	s := newScene(t, morning)
 	robin := core.Address{Name: "Robin Vale", Email: "robin@pike-law.example"}
+	// The draft as the system wrote it: to Dana Pike, with Robin Vale in copy.
+	s.Mailbox.ChangeDraft(s.draftID, map[string]string{"Cc": "Robin Vale <robin@pike-law.example>"})
 	s.exec(t, `update review_items set payload = jsonb_set(payload, '{draftCc}', '[{"name":"Robin Vale","email":"robin@pike-law.example"}]') where kind = 'draft_check'`)
 	s.mustDecide(t, s.check, review.Decision{Action: review.ActionApprove, Draft: rewrite})
 	s.WaitForJobs(t)
@@ -52,7 +54,7 @@ func TestEditedDraftsKeepTheirRecipientsAndAreEachWritten(t *testing.T) {
 	s.InFirm(t, func(tx pgx.Tx) (err error) {
 		second, _, err = store.AddReviewItem(s.ctx, tx, store.ReviewItem{Kind: review.KindDraftCheck, Title: "Again", Reason: "Again.",
 			IntegrationID: s.MailboxID, ProviderThreadID: s.thread, Payload: core.ReviewPayload{Draft: rewrite, GmailDraftID: s.draftID,
-				ReplyToMessageID: s.request, DraftTo: []core.Address{dana}}})
+				ReplyToMessageID: s.request, DraftTo: []core.Address{dana}, DraftCc: []core.Address{robin}}})
 		return err
 	})
 	const third = "Dear Counsel,\n\nIs the survey ready?" + ending

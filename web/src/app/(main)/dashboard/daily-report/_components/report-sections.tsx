@@ -87,7 +87,7 @@ export function ReportSections({ report }: { report: DailyReport }) {
     <div className="flex flex-col gap-4">
       <Section
         title="Responses received"
-        description="The other party replied about the outstanding items, so no reminder was written."
+        description="The other party replied about the outstanding items, so no further reminder is written."
         headings={["Matter", "From", "What they said", "Staff action"]}
         isEmpty={report.responses.length === 0}
       >

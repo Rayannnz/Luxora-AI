@@ -45,14 +45,40 @@ func TestSendingIsSwitchedOnByAnAdministrator(t *testing.T) {
 	}
 }
 
-// A body that leaves a switch out, or does not say on or off, changes nothing: sending must
-// never be switched on by a form that was sent half filled.
-func TestSendingNeedsBothAnswers(t *testing.T) {
+// Each switch is saved by itself. A page that has been open since before a colleague switched
+// the answers off must not switch them on again when its reminders switch is used.
+func TestOneSwitchIsSavedWithoutTouchingTheOther(t *testing.T) {
+	s := newSite(t)
+	setting := func() string {
+		return s.one(t, "select send_reminders::text || ' ' || send_answers::text from firms where id = $1", s.FirmID)
+	}
+	s.want(t, 204, "", testkit.AdminEmail, "PUT", "/v1/settings/sending", `{"answers":true}`)
+	if setting() != "false true" {
+		t.Fatalf("after answers on: %s", setting())
+	}
+	s.want(t, 204, "", testkit.AdminEmail, "PUT", "/v1/settings/sending", `{"reminders":true}`)
+	if setting() != "true true" {
+		t.Fatalf("after reminders on: %s", setting())
+	}
+	s.want(t, 204, "", testkit.AdminEmail, "PUT", "/v1/settings/sending", `{"answers":false}`)
+	if setting() != "true false" {
+		t.Fatalf("after answers off: %s", setting())
+	}
+	// The record says what both are now, not only what was asked.
+	line := read[[]auditLine](t, s, testkit.AdminEmail, "/v1/audit-events")[0]
+	if line.Event != "settings.sending_changed" || !strings.Contains(line.Details, "reminders on, answers off") {
+		t.Errorf("audit record: %+v", line)
+	}
+}
+
+// A body that names no switch, or does not say on or off, changes nothing: sending must never
+// be switched on by a form that was sent half filled.
+func TestSendingNeedsAClearAnswer(t *testing.T) {
 	s := newSite(t)
 	for body, field := range map[string]string{
-		`{"reminders":true}`:                     `"answers":"Choose on or off."`,
-		`{"answers":true}`:                       `"reminders":"Choose on or off."`,
-		`{"reminders":null,"answers":true}`:      `"reminders":"Choose on or off."`,
+		`{}`:                                     `"answers":"Choose on or off."`,
+		`{"reminders":null}`:                     `"reminders":"Choose on or off."`,
+		`{"reminders":null,"answers":null}`:      `"reminders":"Choose on or off."`,
 		`{"reminders":"yes","answers":"always"}`: "",
 		`{"reminders":1,"answers":1}`:            "",
 	} {

@@ -27,9 +27,12 @@ Everything in the PRD's first release is built. It runs end to end against stand
 
 **On 24 and 25 December the rest of the product was tested, the AI's quality apart.** Seven AI agents wrote tests for every backend package, for flows through the whole product, for the web app's logic and for every screen in a browser. An eighth, which had written none of them, broke the backend on purpose 324 times to see whether the tests notice: they noticed 271 breaks at once, and the 43 holes that showed are closed. The tests found ten faults in the product, all fixed. [TESTING.md](TESTING.md), sections 9 and 10, has the numbers and the faults.
 
+**On 25 December automatic sending was built (PRD 1.4).** A firm's administrator can switch on the sending of reminders and of answers that passed every check. It is off for every firm. Its first version was read by an independent reviewer the same day, who found twelve faults that had to be fixed before any firm switched it on. They are fixed, each with a test ([DECISIONS.md](DECISIONS.md), section 14). **Sending has only run against the stand-in Gmail.** No email has been sent from a real mailbox yet (section 3).
+
 | Part | State |
 |---|---|
 | Web app, every screen of FR-15 | Done. Reads and acts through the API. |
+| Automatic sending (PRD 1.4, FR-09) | Built, off by default. Seen only against a stand-in. |
 | Go backend: database, firm separation, job queue | Done. |
 | Gmail, Clio and AI connectors | Done. Each was used once with a real service (section 3). Bedrock and OpenAI were not. |
 | Follow-up monitor (PRD section 6A) | Done. Changed on 24 December from a run at 9:00 AM to a monitor that works all day. |
@@ -41,12 +44,12 @@ Everything in the PRD's first release is built. It runs end to end against stand
 | AI evaluation from the Settings screen | Done. The cases are invented by us. |
 | Alerts | Done. The webhook was only run in tests. |
 | Deployment: images, Compose, demo, backup and restore | Done on one machine. |
-| Tests | 648 backend test functions (40 of them end to end through the real wiring), 89 unit tests of the web app and 52 browser tests of its screens, all passing. See [TESTING.md](TESTING.md). |
+| Tests | 795 backend test functions (52 of them end to end through the real wiring), 96 unit tests of the web app and 60 browser tests of its screens, all passing. See [TESTING.md](TESTING.md). |
 | The eight documents | Done. |
 | A trial with a real Gmail mailbox and a stand-in Clio | Its setup was run once with invented addresses. The owner went straight to the next row instead. |
-| An installation on one PC with the real Gmail and Clio (`deploy/make-env local`) | Running since 23 December at `http://127.0.0.1:3100`. It came back by itself after the PC was switched off overnight. |
+| An installation on one PC with the real Gmail and Clio (`deploy/make-env local`) | Running since 23 December at `http://127.0.0.1:3100`, on the code with automatic sending since 25 December. Since then the API, the worker and the web app run as Windows programs (`scripts/dev`) and only the database is a container, so that a change shows without a build ([CLAUDE.md](CLAUDE.md), rule 13). As containers it came back by itself after the PC was switched off overnight. As programs it does not: run `scripts/dev up` after a restart. |
 
-**Git:** there is no git repository. It was local and never pushed; the owner asked on 23 December to stop committing, and on 25 December had the history deleted (49 commits). The folder is a plain folder and its files are the only copy of the code. The folders in `.claude/worktrees/` are old copies from 23–24 December, kept at the owner's request; they are not the current code.
+**Git:** the repository is new. The old one was local and never pushed; the owner asked on 23 December to stop committing, and on 25 December had the history deleted (49 commits). The owner made a new repository the same day with one commit, "Initial Commit". The work after it is uncommitted: the fixes to automatic sending, their tests and screens, and the OpenRouter provider. The folders in `.claude/worktrees/` are old copies from 23–24 December, kept at the owner's request; they are not the current code.
 
 **See it working:** [README.md](README.md) has the demo commands.
 
@@ -57,7 +60,7 @@ Everything in the PRD's first release is built. It runs end to end against stand
 | # | What | Why |
 |---|---|---|
 | 1 | **Which AI writes the drafts.** | The local model on this PC is not it. `qwen3.5:4b` needs about 130 seconds of full processor load for one answer, and the owner had it stopped three times. Its answers have the right form since the fixes of 24 December, but it called a real reply "no reply" twice and wrote an answer that ignored what the reply said (section 3, AI). The choices: a cloud provider (OpenAI or AWS Bedrock, with the key typed into Settings), or a stronger local model on a machine with a suitable graphics card. Whatever is chosen, run "Run evaluation" in Settings first. The owner said on 24 December that the AI comes later. |
-| 2 | **Whether to commit.** | A large amount of work exists only in the working folder. One commit would protect it. |
+| 2 | **Whether to commit again.** | The owner's commit of 25 December holds the first version of automatic sending. The fixes after the safety review, their tests and the OpenRouter provider exist only in the working folder. One commit would protect them. |
 | 3 | **Google's review for a hosted version.** | The Google Cloud project, its OAuth client and a test mailbox exist since 23 December. The app is in Google's "Testing" state, where saved access ends after 7 days and the mailbox must be connected again. Google's review takes weeks and should start early. |
 | 4 | **Clio's review of the trial account.** | The Clio account is a 7-day trial from 23 December with one Clio application in it. To keep it, apply at Clio's developer intake ([deploy/README.md](deploy/README.md), "With the real Clio too"). |
 | 5 | **Whether a missing or failed AI evaluation must block a provider.** | Today it only warns ([DECISIONS.md](DECISIONS.md) 7.6). |
@@ -79,6 +82,8 @@ Everything about Google, Gmail, Clio and the AI was built from the providers' do
 - [ ] **How much genuine mail is held back as "sender not verified".** One genuine reply from another Gmail account passed the check. That is one message. Measure it on a week of real mail.
 - [ ] **How often real mail is marked as holding hidden text.** Newsletters and some Gmail features are expected to be marked. The 19 unrelated messages that arrived in the test mailbox were skipped; why each was skipped was not looked at.
 - [ ] The label stays where it is after the draft is sent. Nothing was sent in the test.
+- [ ] **Sending a draft through the API** (PRD 1.4). Untried: that `gmail.modify` covers Gmail's "send this draft" call, that the sent message stays in the conversation under a new id, and that the label can then be put on it.
+- [ ] **Reading one draft by its id.** The check before a sending relies on Gmail returning a draft's blind copies and attachments the way the stand-in does. If Gmail left the Bcc header out, a blind copy that a person added to the system's draft would be sent. Try it with the test mailbox before a firm switches sending on.
 - [ ] The full resynchronisation after Google refuses a saved position.
 - [ ] Whether the narrower Gmail permissions for drafts can be used instead of `gmail.modify`.
 - [ ] What Google returns when access is withdrawn, and the reconnect after Google ends the access of an app in its "Testing" state (after 7 days).
@@ -103,6 +108,9 @@ Everything about Google, Gmail, Clio and the AI was built from the providers' do
 - [x] Two faults of our own that only a real model could show, both fixed with tests: the model wrote a message's id as `id="..."`, which the check refused; and the sample instructions told it to write the greeting and "Regards,", which the program adds itself and refuses in an answer. The report now names the rule an answer broke.
 - [ ] **Quality.** With `qwen3.5:4b` it is not good enough. Asked about a conversation that held a real reply, it said twice that nobody had replied (the backend knew better, refused the answer and passed the case to a person). Its answer to that reply asked when to expect the contract, although the reply said "by Monday". No stronger model was tried.
 - [ ] AWS Bedrock and OpenAI were never called.
+- [x] OpenRouter's public list of models, read through the product's "Choose a model" on 25 December 2026, without a key: it came grouped by maker, with only the models that support structured outputs.
+- [ ] OpenRouter with a key: "Check model", the evaluation and a real answer. The provider "OpenRouter", the list and the check are otherwise tested against the stand-in only.
+- [ ] OpenAI's list of models. Which of its models are for chat is guessed from their names (`ai/models.go`).
 - [ ] Ollama's context length is at least the firm's "context tokens". Ollama cuts a longer prompt without saying so, and its default is 4,096 tokens on a small graphics card. The prompts of the test were 1,250 to 1,530 tokens.
 - [ ] Proper AWS sign-in for Bedrock. Today a long-lived key is used.
 
@@ -147,6 +155,18 @@ Found by a line-by-line check of the build against PRD version 1.2 on 23 Decembe
 - [x] The AI evaluation can be started from the Settings screen, and its result is saved and shown.
 - [x] The audit record of each reminder draft names the instructions version and the model.
 - [x] A proposed call task is withdrawn when the person replies.
+
+**Open in automatic sending (PRD 1.4)**
+
+- [ ] **Not tried with a real mailbox.** Whether Google's `gmail.modify` permission really sends a draft, what Gmail does with the label, and how a hosted model's answers fare against the checks, is unknown until the test with the two test mailboxes (section 3).
+- [ ] **The system's email is not marked as automatic.** An `Auto-Submitted` header would tell other programs not to answer it. It would also stop out-of-office replies to reminders, which staff want to see. The owner or the firm decides. Until then the system's own limits are what stops an exchange with a program ([DECISIONS.md](DECISIONS.md) 14.5).
+- [ ] **No waiting period** between a draft and its sending, as a chance to stop it. Not asked for, not built.
+- [ ] **Public holidays are unknown.** The business hours are days of the week and hours. An email can go out on a holiday that is a working day in Settings.
+- [ ] **The words that hold an answer back are a short English list** (wire, bank, account, routing, IBAN, SWIFT, payment), and the limits are fixed numbers: one answer a day in a conversation, three a day to one address, fifty a day for a firm. They hold back many harmless answers. A firm cannot change them.
+- [ ] **A conversation can end up with both labels.** An answer the system sent carries "Email Replies"; a later reminder in the same conversation labels it "Task Draft (Clio)" as well. FR-08 asks for exactly one.
+- [ ] **A reminder draft whose job died before its draft was written down is not sent** and is not known as the system's. It stays in Gmail for staff. This errs on the safe side.
+- [ ] **An answer whose sending fails** (Gmail refuses, or the firm closes at that moment) **is not tried again by itself.** It becomes a review item, and approving it sends it.
+- [ ] **Clio is not read again between the AI's answer and the sending of an answer.** It is for a reminder.
 
 **Still open, most important first**
 
@@ -288,6 +308,7 @@ Tokens used by the AI agents that built and reviewed the product. The integratin
 | 9: tests of the backend, package by package | 4 | 1,550,249 |
 | 10: whole-product, web and browser tests, and a checker that broke the code on purpose | 4 | 1,637,489 |
 | 11: the knowledge graph (graphify) brought up to date: two readers of the changed documents | 2 | 418,144 |
-| **Total** | **34** | **9,631,354** |
+| 12: automatic sending: a safety review (352,014), the screens with their tests (290,291), and tests with deliberate breaks, written against the first version (438,472) and brought in line with the fixed one (570,118) | 3 | 1,650,895 |
+| **Total** | **39** | **11,700,393** |
 
 A first attempt at the end-to-end tests was stopped on 24 December, when the daily run was replaced by the monitor. Its use was not reported and is not in the table.

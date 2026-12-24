@@ -247,12 +247,16 @@ Anyone can write any address in the From line. An email can also hold text that 
 - The Gmail permission is `gmail.modify`. Google includes sending in it. Google has no permission that allows labels and blocks sending (comment on `gmailScope` in `auth/connect.go`). So only our code decides what is sent.
 - By default nothing is sent. Each firm has two switches, for reminders and for answers, both off until its administrator switches them on. The change is in the audit log (`settings.sending_changed`).
 - One function sends: `drafts.Send`. It sends an existing draft that `drafts.Create` made, and nothing else. `TestOnlyThisPackageSends` in `drafts/send_test.go` fails when any other code calls `SendDraft`. `TestOnlyAnExistingDraftCanBeSent` in `gmail/adapter_test.go` fails when the Gmail adapter gains another call that sends, inserts or imports a message.
-- It sends once: through the ledger, under a key of the draft, after reading the conversation again for a message already sent.
-- It sends only what the system wrote. A draft that a person changed, sent or deleted is left alone.
-- It sends inside business hours only, checked again right before.
+- It sends once: through the ledger, under a key of its own. An answer's key is built from the incoming email's Message-ID header, so two mailboxes that received the same email answer it once.
+- It checks at the moment of sending, whatever its caller checked: the firm's switch is on now, the firm is open now, and the draft with this id is exactly what the system wrote. A draft whose words, recipients, blind copies or attachments a person changed is left alone, and so is one that a person sent or deleted.
+- It sends only what was written to be sent. A draft that was waiting when a switch was turned on, or that was held back because of a doubt, is never sent by the system later.
+- A sending whose outcome is unknown is settled, not repeated. A mark of the text is saved before Gmail is asked. If Gmail's answer is lost, the next attempt finds the sent message by the mark, records and labels it, and sends nothing (`drafts.Confirm`). So no email of the system is missing from the audit log.
 - An answer is sent by the system only when no check raised a doubt. An unverified sender or a message with hidden text never reaches that point (section 6). An answer goes to the sender only, and a reminder to the recipients of the firm's own last message.
-- It does not answer a program: automatic mail is recognised by its headers and by no-reply senders, and the system sends at most one answer a day by itself in one conversation.
-- **What remains:** where sending is on, an email reaches the other side without a person reading it. A verified, known contact can write an email that leads the AI to a wrong or unwise answer, within the two sentences the AI writes and the matter data it is shown. The checks lower that risk. They do not remove it.
+- More holds an answer back where answers are sent (`replies.held`; DECISIONS.md, 14.4): a matter found by the sender's address alone, a bank closing, an email that is old, has attachments or was not addressed to the firm, and anything about payments or bank details, an amount or a long number in the answer. Where answers are sent, the AI is not given the task's name and dates or the matter's description.
+- A reminder is sent only into a conversation that names the matter or the client, and only when the AI had no doubt about its reading.
+- It does not answer a program: automatic mail is recognised by its headers and by no-reply senders. The system sends at most one answer a day by itself in one conversation, three in 24 hours to one address, and fifty in 24 hours for a firm.
+- An approval sends only what the person was asked and saw: the screen said that approving sends, the draft is as the item showed it, and no message arrived after the newest one on that screen.
+- **What remains:** where sending is on, an email reaches the other side without a person reading it. A verified, known contact can write an email that leads the AI to a wrong or unwise answer, within the two sentences the AI writes and the matter data it is shown. The checks lower that risk. They do not remove it. The business hours do not know public holidays. Between the last look at a draft and the send call, one request long, a person's change in Gmail would still be sent.
 - A stolen Gmail token could be used to send mail, as before.
 
 **Every action the features take**
@@ -418,7 +422,7 @@ A firm can go through this list before go-live.
 - [ ] Decide how long data may be kept.
 
 **Accept or work around**
-- [ ] **Sending.** The Gmail permission allows it. Only our code prevents it.
+- [ ] **Sending.** The Gmail permission allows it. Only our code decides what is sent (section 7).
 - [ ] **Clio access after disconnecting.** The system erases its tokens and asks Clio to end the access token. Clio has no way for us to end the refresh token (comment on `Withdraw` in `auth/connect.go`). It stays valid until a person removes the app in Clio.
 - [ ] **Plain text.** Only tokens and AI keys are encrypted by the application.
 - [ ] **No retention period.** No job deletes firm data. The queue's own finished jobs are the exception: failed ones go after 30 days.

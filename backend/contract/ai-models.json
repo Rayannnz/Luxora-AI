@@ -1,0 +1,22 @@
+{
+  "models": [
+    {
+      "id": "stand-in",
+      "name": "Stand-in",
+      "group": "",
+      "contextTokens": 16384
+    },
+    {
+      "id": "alder/small",
+      "name": "Small",
+      "group": "Alder",
+      "contextTokens": 32768
+    },
+    {
+      "id": "northwind/large",
+      "name": "Large",
+      "group": "Northwind",
+      "contextTokens": 200000
+    }
+  ]
+}

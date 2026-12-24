@@ -124,7 +124,9 @@ func isWebAddress(s string) bool {
 	return err == nil && u.Host != "" && (u.Scheme == "http" || u.Scheme == "https")
 }
 
-func (s *Server) saveAI(r *http.Request) error {
+// readAI reads the AI provider form and checks each field by itself. fields names what is
+// wrong. Saving, listing the models and checking a model all read the same form.
+func readAI(r *http.Request) (next core.AISettings, typed core.Secret, fields map[string]string, err error) {
 	var body struct {
 		Provider       core.AIProvider `json:"provider"`
 		Endpoint       string          `json:"endpoint"`
@@ -135,15 +137,15 @@ func (s *Server) saveAI(r *http.Request) error {
 		ConcurrentJobs *float64        `json:"concurrentJobs"`
 	}
 	if err := readBody(r, &body); err != nil {
-		return err
+		return next, typed, nil, err
 	}
-	typed := core.NewSecret(strings.TrimSpace(body.APIKey))
-	next := core.AISettings{Provider: body.Provider, Endpoint: strings.TrimSpace(body.Endpoint), Model: strings.TrimSpace(body.Model)}
-	fields := map[string]string{}
+	typed = core.NewSecret(strings.TrimSpace(body.APIKey))
+	next = core.AISettings{Provider: body.Provider, Endpoint: strings.TrimSpace(body.Endpoint), Model: strings.TrimSpace(body.Model)}
+	fields = map[string]string{}
 	next.TimeoutSeconds = wholeNumber(fields, "timeoutSeconds", "the timeout", body.TimeoutSeconds, 5, 600)
 	next.ContextTokens = wholeNumber(fields, "contextTokens", "the context size", body.ContextTokens, 1024, 1_000_000)
 	next.ConcurrentJobs = wholeNumber(fields, "concurrentJobs", "the number of jobs", body.ConcurrentJobs, 1, 32)
-	if !slices.Contains([]core.AIProvider{core.AILocal, core.AIBedrock, core.AIOpenAI}, next.Provider) {
+	if !slices.Contains([]core.AIProvider{core.AILocal, core.AIBedrock, core.AIOpenAI, core.AIOpenRouter}, next.Provider) {
 		fields["provider"] = "Choose one of the providers."
 	}
 	switch {
@@ -163,6 +165,138 @@ func (s *Server) saveAI(r *http.Request) error {
 	// The key goes into a request header, which cannot hold a space or a line break.
 	if strings.ContainsFunc(typed.Reveal(), func(c rune) bool { return c <= ' ' || c > '~' }) {
 		fields["apiKey"] = "This key has a character that a key cannot have. Paste it again."
+	}
+	return next, typed, fields, nil
+}
+
+// aiProblem turns what the ai package reports into an answer for the person at the form. Each
+// sentence is our own: a provider's message can repeat the key.
+func aiProblem(err error) error {
+	field := func(name, message string) error { return invalid(map[string]string{name: message}) }
+	unavailable := func(message string) error {
+		return &apiError{status: http.StatusServiceUnavailable, code: "provider_unavailable", message: message}
+	}
+	var status ai.StatusError
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, ai.ErrNotConfigured):
+		// These errors are fixed sentences and never quote a setting. The callers checked
+		// everything else, so what is left to refuse is the address.
+		if reason, known := strings.CutPrefix(err.Error(), ai.ErrNotConfigured.Error()+": "); known {
+			return field("endpoint", sentence(reason)+".")
+		}
+	case errors.As(err, &status):
+		switch status.Code {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return field("apiKey", "The provider refused this key. Check it and paste it again.")
+		case http.StatusPaymentRequired:
+			return field("apiKey", "The provider says the account of this key has no credit.")
+		case http.StatusTooManyRequests:
+			return unavailable("The provider is busy. Try again in a moment.")
+		}
+		return field("model", "The provider does not offer this model, or the model cannot answer in the form Luxora needs. Choose another model.")
+	case errors.Is(err, ai.ErrRefused), errors.Is(err, ai.ErrTruncated), errors.Is(err, ai.ErrBadAnswer):
+		return field("model", "The model answered, but not in the form Luxora needs. Choose another model.")
+	case errors.Is(err, ai.ErrTimeout):
+		return unavailable("The provider did not answer in time. Try again, or choose a faster model.")
+	case errors.Is(err, ai.ErrUnavailable):
+		return unavailable("The provider cannot be reached. Check the address and try again in a moment.")
+	}
+	return err
+}
+
+// aiKey is the key that a request to the address in the form may carry: the typed one, or the
+// saved one while provider and address are as saved. So a saved key never goes to a new address.
+func (s *Server) aiKey(r *http.Request, next core.AISettings, typed core.Secret) (core.Secret, error) {
+	if !typed.IsEmpty() {
+		return typed, nil
+	}
+	var key core.Secret
+	err := s.inFirm(r, func(ctx context.Context, tx pgx.Tx, _ core.User) error {
+		firm, err := db.LoadFirm(ctx, tx)
+		if err != nil || !firm.AI.HasKey || !ai.SameTarget(next, firm.AI) {
+			return err
+		}
+		var sealed []byte
+		if err := tx.QueryRow(ctx, "select ai_key_encrypted from firms where id = current_firm()").Scan(&sealed); err != nil {
+			return err
+		}
+		key, err = connect.UnsealAIKey(s.Box, firm.ID, sealed)
+		return err
+	})
+	return key, err
+}
+
+// aiModels lists the models of the provider in the form, for the administrator to choose from.
+// Only provider, endpoint and apiKey are read. Nothing is saved and no firm data is sent.
+func (s *Server) aiModels(r *http.Request) (any, error) {
+	next, typed, fields, err := readAI(r)
+	if err != nil {
+		return nil, err
+	}
+	for name := range fields {
+		if name != "provider" && name != "endpoint" && name != "apiKey" {
+			delete(fields, name)
+		}
+	}
+	if len(fields) > 0 {
+		return nil, invalid(fields)
+	}
+	key, err := s.aiKey(r, next, typed)
+	if err != nil {
+		return nil, err
+	}
+	models, err := ai.ListModels(r.Context(), next, key, s.AIOptions)
+	var status ai.StatusError
+	if errors.As(err, &status) {
+		switch status.Code {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			if key.IsEmpty() {
+				return nil, invalid(map[string]string{"apiKey": "This provider lists its models only with a key. Paste the key first."})
+			}
+		case http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed:
+			return nil, &apiError{status: http.StatusConflict, code: "no_model_list", message: "This provider gave no list of models. Type the model's name."}
+		}
+	}
+	if err != nil {
+		return nil, aiProblem(err)
+	}
+	return map[string]any{"models": models}, nil
+}
+
+// checkAI asks the model in the form one small question, before anything is saved: do the
+// address, the key and the model work together? No firm data is sent.
+func (s *Server) checkAI(r *http.Request) error {
+	next, typed, fields, err := readAI(r)
+	if err != nil {
+		return err
+	}
+	key, err := s.aiKey(r, next, typed)
+	if err != nil {
+		return err
+	}
+	if next.Provider != core.AILocal && key.IsEmpty() && fields["provider"] == "" && fields["apiKey"] == "" {
+		fields["apiKey"] = "A cloud provider needs a key."
+	}
+	if len(fields) > 0 {
+		return invalid(fields)
+	}
+	// ponytail: the web app gives up on an action after 30 seconds, so the check waits 20 at
+	// most, whatever the firm's timeout. A slow local model fails it and can still pass the
+	// evaluation, which runs as a background job.
+	next.TimeoutSeconds = min(next.TimeoutSeconds, 20)
+	client, err := ai.New(next, key, s.AIOptions)
+	if err != nil {
+		return aiProblem(err)
+	}
+	return aiProblem(ai.Check(r.Context(), client))
+}
+
+func (s *Server) saveAI(r *http.Request) error {
+	next, typed, fields, err := readAI(r)
+	if err != nil {
+		return err
 	}
 
 	return s.inFirm(r, func(ctx context.Context, tx pgx.Tx, user core.User) error {
@@ -188,13 +322,7 @@ func (s *Server) saveAI(r *http.Request) error {
 			key = core.NewSecret("saved") // only whether there is a key matters to the check
 		}
 		if _, err := ai.New(next, key, s.AIOptions); err != nil {
-			// Everything else was checked above, so what is left to refuse is the address.
-			// These errors are fixed sentences and never quote a setting.
-			reason, known := strings.CutPrefix(err.Error(), ai.ErrNotConfigured.Error()+": ")
-			if !known {
-				return err
-			}
-			return invalid(map[string]string{"endpoint": sentence(reason) + "."})
+			return aiProblem(err)
 		}
 
 		var sealed []byte
@@ -338,8 +466,9 @@ func (s *Server) saveEmailFormat(r *http.Request) error {
 }
 
 // saveSending switches automatic sending on or off (PRD FR-09). It is the firm's own decision
-// that the system may send what it wrote, so both values must be given: a body that leaves
-// one out switches nothing on by accident.
+// that the system may send what it wrote. A body names the switch it changes, or both; a
+// switch it leaves out keeps its value, so a page that has been open since yesterday cannot
+// put the other one back on.
 func (s *Server) saveSending(r *http.Request) error {
 	var body struct {
 		Reminders *bool `json:"reminders"`
@@ -348,15 +477,10 @@ func (s *Server) saveSending(r *http.Request) error {
 	if err := readBody(r, &body); err != nil {
 		return err
 	}
-	fields := map[string]string{}
-	if body.Reminders == nil {
-		fields["reminders"] = "Choose on or off."
-	}
-	if body.Answers == nil {
-		fields["answers"] = "Choose on or off."
-	}
-	if len(fields) > 0 {
-		return invalid(fields)
+	// Each switch is saved by itself. A request names the one it changes; the other keeps
+	// what it has, whatever the page that sent the request believed about it.
+	if body.Reminders == nil && body.Answers == nil {
+		return invalid(map[string]string{"reminders": "Choose on or off.", "answers": "Choose on or off."})
 	}
 	onOff := func(on bool) string {
 		if on {
@@ -365,13 +489,14 @@ func (s *Server) saveSending(r *http.Request) error {
 		return "off"
 	}
 	return s.inFirm(r, func(ctx context.Context, tx pgx.Tx, user core.User) error {
-		if _, err := tx.Exec(ctx, "update firms set send_reminders = $1, send_answers = $2 where id = current_firm()",
-			*body.Reminders, *body.Answers); err != nil {
+		var reminders, answers bool
+		if err := tx.QueryRow(ctx, `update firms set send_reminders = coalesce($1, send_reminders), send_answers = coalesce($2, send_answers)
+			where id = current_firm() returning send_reminders, send_answers`, body.Reminders, body.Answers).Scan(&reminders, &answers); err != nil {
 			return err
 		}
 		return recordSettings(ctx, tx, user, audit.Event{Type: "settings.sending_changed",
-			Summary:  fmt.Sprintf("Automatic sending set: reminders %s, answers %s.", onOff(*body.Reminders), onOff(*body.Answers)),
-			Metadata: map[string]any{"reminders": *body.Reminders, "answers": *body.Answers}})
+			Summary:  fmt.Sprintf("Automatic sending set: reminders %s, answers %s.", onOff(reminders), onOff(answers)),
+			Metadata: map[string]any{"reminders": reminders, "answers": answers}})
 	})
 }
 

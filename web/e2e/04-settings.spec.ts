@@ -18,6 +18,38 @@ test.describe("AI provider", () => {
   const key = (page: Page) => page.getByRole("textbox", { name: "Key", exact: true });
   const saveButton = (page: Page) => page.getByRole("button", { name: "Save AI settings" });
 
+  test("choosing a provider fills in its standard address, and the list beside it offers the others", async ({
+    page,
+  }) => {
+    await open(page, "AI provider");
+    const saved = await address(page).inputValue();
+    const standard = page.getByRole("combobox", { name: "Standard addresses" });
+
+    // The address of the provider before never stays: a key or a list of models would be asked of the wrong place.
+    await page.getByRole("radio", { name: /OpenRouter/ }).click();
+    await expect(address(page)).toHaveValue("https://openrouter.ai/api/v1");
+    await page.getByRole("radio", { name: /OpenAI API/ }).click();
+    await expect(address(page)).toHaveValue("https://api.openai.com/v1");
+    await page.getByRole("radio", { name: /AWS Bedrock/ }).click();
+    await expect(address(page)).toHaveValue("https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1");
+    await expect(standard).toContainText("US East (N. Virginia)");
+
+    await standard.click();
+    await expect(page.getByRole("option")).toHaveText(["US East (N. Virginia)", "US East (Ohio)", "US West (Oregon)"]);
+    await page.getByRole("option", { name: "US West (Oregon)" }).click();
+    await expect(address(page)).toHaveValue("https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1");
+
+    // It stays a field: an address typed by hand is kept, and the list then names none of its own.
+    await address(page).fill("https://ai.example/v1");
+    await expect(standard).toContainText("Standard addresses");
+
+    // The saved provider brings its saved address back, and nothing was saved meanwhile.
+    await page.getByRole("radio", { name: /Local model/ }).click();
+    await expect(address(page)).toHaveValue(saved);
+    await page.reload();
+    await expect(address(page)).toHaveValue(saved);
+  });
+
   test("refuses values that cannot work and names each wrong field", async ({ page }) => {
     await open(page, "AI provider");
     await page.getByRole("textbox", { name: "Model name" }).fill(" ");
@@ -42,6 +74,45 @@ test.describe("AI provider", () => {
     await page.reload();
     await expect(page.getByRole("textbox", { name: "Model name" })).toHaveValue("stand-in");
     await expect(address(page)).toHaveValue("http://standins:8080/v1");
+  });
+
+  // The list and the check ask the stand-in, and save nothing. OpenRouter's own list is never opened here: a test
+  // calls no real service.
+  test("lists the provider's models by maker, fills in the chosen one and checks it before saving", async ({
+    page,
+  }) => {
+    await open(page, "AI provider");
+    const model = page.getByRole("textbox", { name: "Model name" });
+    await page.getByRole("button", { name: "Choose a model" }).click();
+    const list = page.getByRole("dialog");
+    for (const maker of ["Local model (Ollama)", "Alder", "Northwind"]) {
+      await expect(list.getByText(maker, { exact: true })).toBeVisible();
+    }
+    await expect(list.getByRole("option")).toHaveCount(3);
+    // The stand-in has a fourth model, which cannot answer in a fixed form.
+    await expect(list.getByRole("option", { name: /Free-form/ })).toHaveCount(0);
+    await list.getByRole("combobox", { name: "Search the models" }).fill("larg");
+    await expect(list.getByRole("option")).toHaveCount(1);
+    await list.getByRole("option", { name: /Large/ }).click();
+    await expect(list).toBeHidden();
+    await expect(model).toHaveValue("northwind/large");
+
+    await page.getByRole("button", { name: "Check model" }).click();
+    await expect(notice(page, "The model answered. The key and model work.")).toBeVisible();
+    await model.fill(" ");
+    await page.getByRole("button", { name: "Check model" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Enter the model name." })).toBeVisible();
+
+    // OpenRouter is a provider of its own, and a cloud provider: nothing is asked of it without a key.
+    await page.getByRole("radio", { name: /OpenRouter/ }).click();
+    await expect(page.getByText(/sent to OpenRouter and to the provider it chooses/)).toBeVisible();
+    await model.fill("northwind/large");
+    await page.getByRole("button", { name: "Check model" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "A cloud provider needs a key." })).toBeVisible();
+
+    await page.reload();
+    await expect(model).toHaveValue("stand-in");
+    await expect(page.getByRole("radio", { name: /Local model/ })).toBeChecked();
   });
 
   test("saves a limit without a question, and keeps it", async ({ page }) => {
@@ -269,6 +340,8 @@ test.describe("Automatic sending", () => {
     await reminders(page).click();
     const question = page.getByRole("alertdialog", { name: "Send reminders automatically?" });
     await expect(question).toContainText("without a person reading them first");
+    await expect(question).toContainText("do not know public holidays");
+    await expect(question).toContainText("A draft that is already waiting in Gmail stays a draft.");
     await question.getByRole("button", { name: "Cancel" }).click();
     await expect(question).toBeHidden();
     await expect(reminders(page)).not.toBeChecked();
@@ -278,6 +351,10 @@ test.describe("Automatic sending", () => {
     await page.keyboard.press("Space");
     const second = page.getByRole("alertdialog", { name: "Send answers automatically?" });
     await expect(second).toContainText("without a person reading them first");
+    await expect(second).toContainText("do not know public holidays");
+    await expect(second).toContainText(
+      "looks automatic, is more than two days old, has attachments, was not addressed to the firm, or mentions payments or bank details",
+    );
     await expect(second.getByRole("button", { name: "Cancel" })).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(second).toBeHidden();
@@ -293,4 +370,76 @@ test.describe("Automatic sending", () => {
     await open(page, "Automatic sending");
     await answers(page).click();
     await page
-      .g
+      .getByRole("alertdialog", { name: "Send answers automatically?" })
+      .getByRole("button", { name: "Switch on" })
+      .click();
+    await expect(notice(page, "Send answers: switched on")).toBeVisible();
+    await expect(answers(page)).toBeChecked();
+    // Only the switch that was asked about went on.
+    await open(page, "Automatic sending");
+    await expect(answers(page)).toBeChecked();
+    await expect(reminders(page)).not.toBeChecked();
+
+    // With the keyboard, which keeps its place while the change is saved.
+    await reminders(page).focus();
+    await page.keyboard.press("Space");
+    await page.getByRole("button", { name: "Switch on" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(notice(page, "Send reminders: switched on")).toBeVisible();
+    await expect(reminders(page)).toBeChecked();
+    await expect(reminders(page)).toBeFocused();
+
+    await reminders(page).click();
+    await expect(notice(page, "Send reminders: switched off")).toBeVisible();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await expect(reminders(page)).not.toBeChecked();
+    await answers(page).click();
+    await expect(notice(page, "Send answers: switched off")).toBeVisible();
+    await open(page, "Automatic sending");
+    await expect(reminders(page)).not.toBeChecked();
+    await expect(answers(page)).not.toBeChecked();
+
+    // Who switched what, each time.
+    const log = await auditRow(page, "Automatic sending set:");
+    await expect(log).toHaveCount(4);
+    await expect(log.filter({ hasText: "Alex Morgan" })).toHaveCount(4);
+    await expect(log.filter({ hasText: "settings.sending_changed" })).toHaveCount(4);
+    await expect(log.filter({ hasText: "reminders on, answers on." })).toHaveCount(1);
+    await expect(log.filter({ hasText: "reminders off, answers off." })).toHaveCount(1);
+  });
+});
+
+test("Instructions: a new version is saved but not used until it is made active", async ({ page }) => {
+  await open(page, "Instructions");
+  const versions = page.getByRole("tabpanel").getByRole("listitem");
+  const active = versions.filter({ has: page.getByText("Active", { exact: true }) });
+  const text = page.getByRole("textbox", { name: "Instructions text" });
+  const save = page.getByRole("button", { name: "Save as new version" });
+  await expect(versions).toHaveCount(3);
+  await expect(active).toContainText("v4");
+  // An unchanged or empty text is not a new version.
+  await expect(save).toBeDisabled();
+  await text.fill("  ");
+  await expect(save).toBeDisabled();
+  const invented = "Write one short sentence. Name the document that is missing.";
+  await text.fill(invented);
+  await save.click();
+  await expect(notice(page, "Saved the instructions as a new version")).toBeVisible();
+
+  await open(page, "Instructions");
+  await expect(versions).toHaveCount(4);
+  await expect(versions.first()).toContainText(/v5.*Alex Morgan/);
+  await expect(active).toContainText("v4");
+  await versions.first().getByText("Show the text").click();
+  await expect(versions.first().getByText(invented)).toBeVisible();
+
+  await versions.first().getByRole("button", { name: "Make active" }).click();
+  const question = page.getByRole("alertdialog", { name: "Make v5 the active instructions?" });
+  await question.getByRole("button", { name: "Make active" }).click();
+  await expect(notice(page, "Made v5 the active instructions")).toBeVisible();
+  await open(page, "Instructions");
+  await expect(active).toHaveCount(1);
+  await expect(active).toContainText("v5");
+  await expect(text).toHaveValue(invented);
+  await expect(await auditRow(page, "v5 replaced v4 as the active version.")).toContainText("Alex Morgan");
+});

@@ -28,19 +28,19 @@ func read[T any](t *testing.T, s *site, email, path string) (value T) {
 
 func TestWhichDailyReportIsShown(t *testing.T) {
 	s := newSite(t)
-	for day, report := range map[string]string{"2026-12-21": `{"marker":"monday"}`, "2026-12-22": `{"marker":"tuesday"}`, "2026-12-23": `{}`} {
+	for day, report := range map[string]string{"2026-12-21": `{"checking":21}`, "2026-12-22": `{"checking":22}`, "2026-12-23": `{}`} {
 		s.exec(t, "insert into daily_runs (firm_id, run_date, report) values ($1, $2, $3)", s.FirmID, day, report)
 	}
-	s.exec(t, `insert into daily_runs (firm_id, run_date, report) values ($1, '2026-12-22', '{"marker":"theirs"}')`, s.otherID)
+	s.exec(t, `insert into daily_runs (firm_id, run_date, report) values ($1, '2026-12-22', '{"checking":99}')`, s.otherID)
 	const path = "/v1/daily-report"
 	for query, c := range map[string]struct {
 		status int
 		part   string
 	}{
-		"":                 {200, `"tuesday"`}, // today's first look has not ended
-		"?date=":           {200, `"tuesday"`},
-		"?date=2026-12-21": {200, `"monday"`},
-		"?date=2026-12-22": {200, `"tuesday"`},
+		"":                 {200, `"checking":22`}, // today's first look has not ended
+		"?date=":           {200, `"checking":22`},
+		"?date=2026-12-21": {200, `"checking":21`},
+		"?date=2026-12-22": {200, `"checking":22`},
 		"?date=2026-12-23": {404, `"no_report"`},
 		"?date=2026-12-20": {404, `"no_report"`},
 		"?date=2026-02-30": {400, `"bad_request"`},
@@ -48,8 +48,27 @@ func TestWhichDailyReportIsShown(t *testing.T) {
 	} {
 		s.want(t, c.status, c.part, testkit.StaffEmail, "GET", path+query, nil)
 	}
-	s.want(t, 200, `"theirs"`, otherAdmin, "GET", path, nil)
+	s.want(t, 200, `"checking":99`, otherAdmin, "GET", path, nil)
 	s.want(t, 404, `"no_report"`, otherAdmin, "GET", path+"?date=2026-12-21", nil)
+}
+
+// A report that was saved before a field existed is answered with that field all the same. The
+// installation that was updated to version 1.4 held such reports: their reminders had no "sent",
+// and the Daily report screen failed on them.
+func TestAReportSavedByAnOlderVersionHasTodaysShape(t *testing.T) {
+	s := newSite(t)
+	s.exec(t, `insert into daily_runs (firm_id, run_date, report) values ($1, '2026-12-22', $2)`, s.FirmID,
+		`{"date":"2026-12-22","counts":{"tasksRetrieved":3},"errors":[],
+		  "reminders":[{"id":"rem-1","person":"Dana Pike (Seller Attorney)","matter":"2026-0412","reason":"signed contract","reminderDay":2,"label":"Task Draft (Clio)"}]}`)
+	answer := s.want(t, 200, `"sent":false`, testkit.StaffEmail, "GET", "/v1/daily-report?date=2026-12-22", nil)
+	for _, part := range []string{`"reminderDay":2`, `"tasksRetrieved":3`, `"callTasks":[]`, `"responses":[]`, `"staffEngaged":[]`, `"exceptions":[]`} {
+		if !strings.Contains(answer, part) {
+			t.Errorf("the answer lacks %s:\n%s", part, answer)
+		}
+	}
+	if strings.Contains(answer, "null") {
+		t.Errorf("a list or a field is null:\n%s", answer)
+	}
 }
 
 // The queue shows what waits, newest first. A decided item leaves it and can still be opened.

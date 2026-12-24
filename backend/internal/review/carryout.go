@@ -81,13 +81,18 @@ type approval struct {
 	taskID, mailboxID, threadID, emailID string // taskID is Clio's id, emailID is ours
 	payload                              core.ReviewPayload
 	label                                core.GmailLabel // of the item's draft; empty when it has none
-	firm                                 core.Firm
+	// agreed is true when the person was told that approving sends the email. seenMessageID
+	// is the newest message of the conversation they had on the screen then.
+	agreed        bool
+	seenMessageID string
+	firm          core.Firm
 }
 
-// sends reports whether carrying this approval out sends an email: an approved draft, for a
-// firm whose administrator switched the sending of answers on (PRD FR-09).
+// sends reports whether carrying this approval out sends an email: an approved draft, where
+// the person was told so when they approved (PRD FR-09). What the firm's setting is today
+// does not make an approval into one that sends.
 func (a approval) sends() bool {
-	return a.kind == KindDraftCheck && a.decision == ActionApprove && a.firm.SendAnswers && a.payload.GmailDraftID != ""
+	return a.kind == KindDraftCheck && a.decision == ActionApprove && a.agreed && a.payload.GmailDraftID != ""
 }
 
 // superseded means the records changed since the approval, so it is not carried out. The text is
@@ -137,7 +142,7 @@ func (w *worker) load(ctx context.Context, args Args) (approval, error) {
 			       a.reviewed_at, a.completed_at is not null, u.id::text, u.name, u.email, u.role,
 			       coalesce(t.provider_task_id, ''), coalesce(i.integration_id::text, ''),
 			       coalesce(i.provider_thread_id, ''), coalesce(i.email_message_id::text, ''), i.payload,
-			       coalesce(i.gmail_label, '')
+			       coalesce(i.gmail_label, ''), a.sends, coalesce(a.seen_message_id, '')
 			from approvals a
 			join review_items i on i.id = a.review_item_id
 			join users u on u.id = a.reviewer_id
@@ -145,7 +150,7 @@ func (w *worker) load(ctx context.Context, args Args) (approval, error) {
 			where a.id = $1`, args.ApprovalID).Scan(
 			&a.itemID, &number, &a.kind, &a.decision, &a.edited, &a.candidateID,
 			&a.decidedAt, &a.done, &a.user.ID, &a.user.Name, &a.user.Email, &a.user.Role,
-			&a.taskID, &a.mailboxID, &a.threadID, &a.emailID, &raw, &a.label)
+			&a.taskID, &a.mailboxID, &a.threadID, &a.emailID, &raw, &a.label, &a.agreed, &a.seenMessageID)
 		if err != nil {
 			return err
 		}
@@ -189,6 +194,13 @@ func (w *worker) carryOut(ctx context.Context, a approval) error {
 		if a.kind == KindClioChange && a.decision == ActionApprove {
 			also = w.taskCreated(ctx, a)
 		}
+		// The email is out and on record. Its label may still be missing: the label call comes
+		// after the sending and can fail by itself.
+		if a.sends() {
+			if err := w.labelSent(ctx, a); err != nil {
+				return err
+			}
+		}
 		return w.complete(ctx, a, also)
 	}
 
@@ -210,6 +222,31 @@ func (w *worker) carryOut(ctx context.Context, a approval) error {
 		return w.match(ctx, a)
 	}
 	return w.complete(ctx, a, nil)
+}
+
+// labelSent puts the label on an approved email that was sent by an earlier run of this job
+// (PRD FR-08). It sends nothing: drafts.Confirm only finishes what the sending left undone.
+func (w *worker) labelSent(ctx context.Context, a approval) error {
+	var key string
+	err := db.WithFirm(ctx, w.Pool, a.firm.ID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `select idempotency_key from action_executions
+			where approval_id = $1 and action_type = $2 and execution_status = 'succeeded'`, a.id, drafts.Answer).Scan(&key)
+	})
+	if err != nil || a.label == "" {
+		return err
+	}
+	client, err := w.Connectors.Gmail(ctx, a.firm.ID, a.mailboxID)
+	if err != nil {
+		return err
+	}
+	_, err = drafts.Confirm(ctx, w.Pool, client, a.firm.ID, drafts.Sending{
+		Type: drafts.Answer, Key: key, ReplyTo: core.Message{ThreadID: a.threadID}, Label: a.label,
+		Summary: "Sent the answer approved in " + a.reviewID + " from Gmail.",
+	})
+	if errors.Is(err, drafts.ErrSentElsewhere) {
+		return nil // it is another mailbox's message, and that mailbox labelled it
+	}
+	return err
 }
 
 // open snoozes the job to the next opening when the firm is closed (PRD FR-10).
@@ -343,13 +380,22 @@ func (w *worker) taskCreated(ctx context.Context, a approval) func(tx pgx.Tx) er
 	}
 }
 
-// approveDraft writes an edited text back to the draft. For a firm whose administrator switched
-// the sending of answers on, it then sends the draft: the approval is the look by a person
-// that the draft was waiting for (PRD FR-09).
+// approveDraft writes an edited text back to the draft. When the person was told that approving
+// sends the email, it then sends the draft: the approval is the look by a person that the
+// draft was waiting for (PRD FR-09).
+//
+// Nothing is written or sent unless the draft in Gmail still is the one this item showed: the
+// same words, the same recipients, no blind copy and no attachment. A person's own work in
+// Gmail is never overwritten, and never sent for them.
 func (w *worker) approveDraft(ctx context.Context, a approval) error {
 	left := "the draft was not updated"
 	if a.sends() {
 		left = "nothing was sent"
+		// What the person agreed to was an email that leaves at once. When the firm has
+		// switched sending off since, that is no longer theirs to decide alone.
+		if !a.firm.SendAnswers {
+			return returned("Automatic sending was switched off after this was approved, so nothing was sent. Send the draft from Gmail, or decide again.")
+		}
 	}
 	client, err := w.Connectors.Gmail(ctx, a.firm.ID, a.mailboxID)
 	if err != nil {
@@ -363,31 +409,67 @@ func (w *worker) approveDraft(ctx context.Context, a approval) error {
 		return err
 	}
 	var replyTo *core.Message
-	count, ours, newer := 0, false, false
+	newest, newer := "", false
 	for i, m := range thread.Messages {
-		switch {
-		case m.IsDraft:
-			count++
-			ours = ours || sameWords(m.Body, a.payload.Draft) || sameWords(m.Body, a.edited)
+		if m.IsDraft {
 			continue
-		case m.ID == a.payload.ReplyToMessageID:
+		}
+		if m.ID == a.payload.ReplyToMessageID {
 			replyTo = &thread.Messages[i]
 		}
+		newest = m.ID
 		newer = newer || m.SentAt.After(a.decidedAt)
 	}
-	switch {
-	case count == 0:
-		return superseded("The draft is no longer in Gmail: it was sent or deleted.")
-	case !ours:
-		// A person's own work in Gmail is never overwritten, and never sent for them.
-		return superseded("The draft was changed in Gmail after this item was raised, so it was left as it is.")
-	case replyTo == nil:
+	if replyTo == nil {
 		return superseded("The message this draft replies to is no longer in Gmail, so " + left + ".")
-	case newer:
-		return returned("A new message arrived in the conversation after the draft was approved, so " + left + ". Read it and decide again.")
 	}
 
 	by := ledger.Action{ApprovalID: a.id, ReviewItemID: a.itemID, ActorID: a.user.ID, ActorName: a.user.Name}
+	sending := drafts.Sending{
+		Type: drafts.Answer, ReplyTo: *replyTo, To: a.payload.DraftTo, Cc: a.payload.DraftCc, Label: a.label,
+		Summary: "Sent the answer approved in " + a.reviewID + " from Gmail.", Approval: by, Clock: w.Clock,
+	}
+	if a.sends() {
+		if a.label == "" || replyTo.MessageIDHeader == "" {
+			return errors.New("review: the item does not say which email its draft answers")
+		}
+		// The key of the answer itself, so that it goes out once whoever sends it: this
+		// approval, or the job that wrote the draft.
+		if sending.Key, err = rules.AnswerSendKey(a.firm.ID, replyTo.MessageIDHeader); err != nil {
+			return err
+		}
+		// An earlier run of this job may have sent it without being able to say so.
+		sent, err := drafts.Confirm(ctx, w.Pool, client, a.firm.ID, sending)
+		switch {
+		case errors.Is(err, drafts.ErrSentElsewhere):
+			return superseded("This email was already answered from another mailbox of the firm, so nothing was sent.")
+		case err != nil:
+			return err
+		case sent != "":
+			return w.complete(ctx, a, nil)
+		}
+	}
+
+	draft, err := client.Draft(ctx, a.payload.GmailDraftID)
+	if errors.Is(err, gmail.ErrNotFound) {
+		return superseded("The draft is no longer in Gmail: it was sent or deleted.")
+	}
+	if err != nil {
+		return err
+	}
+	asShown := sameWords(draft.Body, a.payload.Draft) || a.edited != "" && sameWords(draft.Body, a.edited)
+	if !asShown || draft.ThreadID != a.threadID || !sameRecipients(draft.To, a.payload.DraftTo) || !sameRecipients(draft.Cc, a.payload.DraftCc) ||
+		len(draft.Bcc) > 0 || len(draft.Attachments) > 0 {
+		return superseded("The draft was changed in Gmail after this item was raised, so it was left as it is.")
+	}
+	switch {
+	case a.sends() && newest != a.seenMessageID:
+		// Whatever came since the person looked, they have not read it.
+		return returned("A message arrived in the conversation after you looked at it, so nothing was sent. Read it and decide again.")
+	case !a.sends() && newer:
+		return returned("A new message arrived in the conversation after the draft was approved, so " + left + ". Read it and decide again.")
+	}
+
 	text := a.payload.Draft
 	if a.edited != "" {
 		text = a.edited
@@ -416,33 +498,40 @@ func (w *worker) approveDraft(ctx context.Context, a approval) error {
 		return w.complete(ctx, a, nil)
 	}
 
-	if a.label == "" || a.emailID == "" {
-		return errors.New("review: the item does not say which email its draft answers")
-	}
-	// The key of the answer itself, so that it goes out once whoever sends it: this approval,
-	// or the job that wrote the draft.
-	draftKey, err := rules.ReplyDraftKey(a.firm.ID, a.emailID)
-	if err != nil {
-		return err
-	}
-	key, err := rules.SendKey(a.firm.ID, draftKey)
-	if err != nil {
-		return err
-	}
 	if err := w.open(a); err != nil {
 		return err
 	}
-	_, _, err = drafts.Send(ctx, w.Pool, client, a.firm.ID, drafts.Sending{
-		Type: drafts.Answer, Key: key, DraftID: a.payload.GmailDraftID, ReplyTo: *replyTo, Body: text, Label: a.label,
-		Summary: "Sent the answer approved in " + a.reviewID + " from Gmail.", Approval: by,
-	})
-	if errors.Is(err, drafts.ErrNotOurs) {
+	sending.DraftID, sending.Body = a.payload.GmailDraftID, text
+	_, _, err = drafts.Send(ctx, w.Pool, client, a.firm.ID, sending)
+	switch {
+	case errors.Is(err, drafts.ErrNotOurs):
 		return superseded("The draft was changed, sent or deleted in Gmail after it was approved, so nothing was sent.")
-	}
-	if err != nil {
+	case errors.Is(err, drafts.ErrSentElsewhere):
+		return superseded("This email was already answered from another mailbox of the firm, so nothing was sent.")
+	case errors.Is(err, drafts.ErrSwitchedOff):
+		return returned("Automatic sending was switched off after this was approved, so nothing was sent. Send the draft from Gmail, or decide again.")
+	case errors.Is(err, drafts.ErrClosed):
+		if wait := w.open(a); wait != nil {
+			return wait
+		}
+		return err
+	case err != nil:
 		return err
 	}
 	return w.complete(ctx, a, nil)
+}
+
+// sameRecipients compares two lists of recipients as sets of addresses.
+func sameRecipients(a, b []core.Address) bool {
+	set := func(list []core.Address) []string {
+		var out []string
+		for _, x := range list {
+			out = append(out, strings.ToLower(strings.TrimSpace(x.Email)))
+		}
+		slices.Sort(out)
+		return slices.Compact(out)
+	}
+	return slices.Equal(set(a), set(b))
 }
 
 func (w *worker) deleteDraft(ctx context.Context, a approval) error {

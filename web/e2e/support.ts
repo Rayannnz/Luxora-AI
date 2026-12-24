@@ -138,4 +138,9 @@ export async function auditRow(page: Page, search: string): Promise<Locator> {
 }
 
 /** Opens a screen again and again until what is expected is there. For work that the product does in the background. */
-export async function eventually(page: Page, path: string, timeout: 
+export async function eventually(page: Page, path: string, timeout: number, check: () => Promise<void>) {
+  await expect(async () => {
+    await page.goto(path);
+    await check();
+  }).toPass({ timeout, intervals: [2_000] });
+}

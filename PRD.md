@@ -41,7 +41,7 @@ Version 1.2 replaces the earlier n8n, Node.js, Redis, and BullMQ design.
 -   **Next.js web app:** settings, review, the daily report, and logs. Users sign in with Google.
 -   **Gmail API:** mailbox change checks, message/thread retrieval, draft creation, and Gmail label application.
 -   **Clio Manage API:** task, matter, and relevant custom-field retrieval; authorized task updates.
--   **AI provider, chosen per firm:** a local Qwen model (through Ollama), AWS Bedrock, or the OpenAI API. There is no automatic fallback from a local model to a cloud provider.
+-   **AI provider, chosen per firm:** a local Qwen model (through Ollama), AWS Bedrock, the OpenAI API, or OpenRouter. There is no automatic fallback from a local model to a cloud provider.
 
 Business rules and audit data live in the backend and the database, not in a workflow tool.
 
@@ -384,12 +384,15 @@ The MVP shall: - Create a reviewable recommendation. - Allow authorized users to
 **Automatic sending (version 1.4).** The firm asked for sending after the review period, and it is built as a setting of each firm. The rules:
 
 -   **The firm decides.** Two switches in Settings, "Send reminders" and "Send answers", both off for every firm until its administrator switches them on. Only an administrator can, the screen asks before a switch is turned on, and the audit log records who did it.
--   **Only a draft that the system itself made is sent,** by sending that draft in Gmail. The system never writes a message into the mailbox as sent and never sends a message that was not first a labeled draft in the conversation. A draft that a person changed, sent or deleted is left to that person.
--   **Once.** Each sending has an idempotency key of its own. Before sending, the conversation is read again; a message already sent is found there and is not sent again.
--   **Inside business hours,** checked again immediately before the sending (FR-10).
--   **Reminders:** a follow-up reminder is sent as soon as its draft exists, to the recipients of the firm's most recent message in the conversation. A draft of the system that staff left unsent and unchanged is sent at the next look. A sent reminder counts as that day's reminder day (section 6A).
--   **Answers:** an answer to an incoming email is sent only when every check passed. Any doubt keeps it a draft with an item in the review interface: the AI was not confident or noted missing or conflicting information, the sender's address is not one that Clio holds for the matter, the matter is closed or dead, or the work was interrupted. When a person approves that item, the system sends the draft, after it has checked again that the draft is unchanged and that no newer message arrived.
--   **No exchange with a program.** The system never sends an answer by itself to automatic mail: an out-of-office answer, a mailing list, a bounce, a no-reply sender. And it sends at most one answer a day by itself in one conversation; a further answer that day waits for a person.
+-   **Only a draft that the system itself made is sent,** by sending that draft in Gmail. The system never writes a message into the mailbox as sent and never sends a message that was not first a labeled draft in the conversation. A draft that a person changed, sent or deleted is left to that person. Changed means its words, its recipients, a blind copy or an attachment.
+-   **Only what was written to be sent.** A draft that was waiting when a switch was turned on, or that was held back because of a doubt, is never sent by the system later.
+-   **Once.** Each sending has an idempotency key of its own. An email that two of the firm's mailboxes received is answered once. When Gmail's answer to a sending is lost, the system finds the sent message afterwards, records it, and does not send again.
+-   **Inside business hours, and only while the switch is on,** both checked again immediately before the sending (FR-10). The business hours do not know public holidays.
+-   **Reminders:** a follow-up reminder is sent as soon as its draft exists, to the recipients of the firm's most recent message in the conversation, when the conversation names the matter or the client and the AI had no doubt about its reading of the conversation. Otherwise it stays a draft, and the report says why. A sent reminder counts as that day's reminder day (section 6A). An answer that the system sent is not a reminder and does not count as the firm asking again.
+-   **Answers:** an answer to an incoming email is sent only when every check passed. Any doubt keeps it a draft with an item in the review interface: the AI was not confident or noted missing or conflicting information, the sender's address is not one that Clio holds for the matter, the matter is closed or dead, or the work was interrupted.
+-   **More keeps an answer a draft where answers are sent:** the matter was found by the sender's address alone; the matter is a bank closing; the email is more than two days old, has attachments, or was not addressed to the firm; the email or the answer is about payments or bank details, or the answer holds an amount or a long number.
+-   **Approval sends a held answer.** When a person approves the item of a held answer, the system sends the draft. The screen says so before the person approves. Nothing is sent when the draft was changed in Gmail, when a message arrived after the person looked, or when the sending setting changed in between.
+-   **No exchange with a program.** The system never sends an answer by itself to automatic mail: an out-of-office answer, a mailing list, a bounce, a no-reply sender. It sends at most one answer a day by itself in one conversation, three in 24 hours to one address, and fifty in 24 hours for a firm; a further answer waits for a person.
 -   **Labels and records.** The sent message carries the same label as its draft (FR-08). Each sending is in the audit log with the instruction version and the model, and the daily report says whether a reminder was sent or is a draft.
 
 Still required before a firm relies on it: a pilot with that firm's own mail, and a person who reads what was sent during the pilot.
@@ -443,9 +446,9 @@ Billing and payments are not part of the first release.
 
 ### FR-14: AI provider choice
 
-The system shall: - Let each firm's administrator choose one AI provider: a local Qwen model served by Ollama, AWS Bedrock, or the OpenAI API. - Store per firm the endpoint address, the model name, and the key, with the key encrypted. Model names are settings, not code. - Never fall back automatically from a local model to a cloud provider. Changing provider is an administrator action and is written to the audit log. - Apply the same output check (FR-07) to every provider: one retry on invalid output, then human review. - Provide per-firm settings for timeout, context size, and the number of AI jobs run at once, because local hardware differs. - Run the same firm-reviewed evaluation set against a provider before a firm turns it on.
+The system shall: - Let each firm's administrator choose one AI provider: a local Qwen model served by Ollama, AWS Bedrock, the OpenAI API, or OpenRouter (added on 25 December 2026 at the owner's request, with a list of the provider's models to choose from and a check of the key and model before saving). - Store per firm the endpoint address, the model name, and the key, with the key encrypted. Model names are settings, not code. - Never fall back automatically from a local model to a cloud provider. Changing provider is an administrator action and is written to the audit log. - Apply the same output check (FR-07) to every provider: one retry on invalid output, then human review. - Provide per-firm settings for timeout, context size, and the number of AI jobs run at once, because local hardware differs. - Run the same firm-reviewed evaluation set against a provider before a firm turns it on.
 
-Ollama, OpenAI, and AWS Bedrock all accept the same OpenAI-style chat request, so one code path serves all three; only the address, model name, and key differ. Still to test: that each chosen model returns output in the required schema.
+Ollama, OpenAI, AWS Bedrock, and OpenRouter all accept the same OpenAI-style chat request, so one code path serves all four; only the address, model name, and key differ. Still to test: that each chosen model returns output in the required schema.
 
 ### FR-15: Web app
 
@@ -598,7 +601,7 @@ Suggested core tables. Every table below except `firms` also has a `firm_id` col
 -   `name`
 -   `timezone`, `business_hours`
 -   `sign_off_line`, `footer`
--   `ai_provider` (`local`, `bedrock`, `openai`)
+-   `ai_provider` (`local`, `bedrock`, `openai`, `openrouter`)
 -   `ai_endpoint`, `ai_model`, `ai_key_encrypted`
 -   `created_at`
 
@@ -773,7 +776,7 @@ Before production: 1. Obtain written approval from the firm for the integrations
 
 For the hosted version, Google must verify the product's Gmail access, including a security assessment, before launch. This has a long lead time and should be started first.
 
-Where the AI runs changes where firm data goes. With a local model, email and matter content stays on the firm's own machines. With AWS Bedrock or OpenAI, it is sent to that provider. The firm's administrator makes this choice, and it is recorded in the audit log.
+Where the AI runs changes where firm data goes. With a local model, email and matter content stays on the firm's own machines. With AWS Bedrock or OpenAI, it is sent to that provider. With OpenRouter, it is sent to OpenRouter and to the provider it chooses for the model. The firm's administrator makes this choice, and it is recorded in the audit log.
 
 This product is an administrative assistant, not a legal decision-maker. A licensed professional remains responsible for legal judgment, deadlines, filings, and client advice.
 

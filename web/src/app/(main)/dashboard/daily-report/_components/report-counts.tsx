@@ -49,7 +49,7 @@ export function ReportCounts({ report }: { report: DailyReport }) {
     {
       label: "Reminders",
       value: report.reminders.length,
-      note: `${sent} sent · ${report.reminders.length - sent} drafts in Gmail · ${report.staffEngaged.length} held back: staff engaged today`,
+      note: `${sent} sent · ${report.reminders.length - sent} drafted · ${report.staffEngaged.length} held back: staff engaged today`,
       icon: PencilLine,
     },
     {

@@ -253,10 +253,10 @@ The requirements are in [PRD.md](PRD.md). How the code is put together is in [AR
 
 ## 7. AI providers
 
-### 7.1 One HTTP client for all three providers
+### 7.1 One HTTP client for every provider
 
-- **Decision:** a local model through Ollama, AWS Bedrock and OpenAI are all called with the same OpenAI-style chat request. Only the address, the model name and the key differ.
-- **Why:** PRD FR-14. All three accept that request.
+- **Decision:** a local model through Ollama, AWS Bedrock, OpenAI and OpenRouter are all called with the same OpenAI-style chat request. Only the address, the model name and the key differ.
+- **Why:** PRD FR-14. All four accept that request.
 - **Limits:** Ollama's context size cannot be set per request, so it is set on the Ollama server. For Bedrock the product uses a long-lived key, which AWS describes as for exploration only. Proper AWS sign-in is a later task. No HTTP proxy is supported.
 
 ### 7.2 The AI writes two sentences, the code writes the email
@@ -288,9 +288,18 @@ The requirements are in [PRD.md](PRD.md). How the code is put together is in [AR
 
 ### 7.8 A request to OpenRouter asks for a provider that keeps the schema
 
-- **Decision:** a firm can use OpenRouter as the provider "OpenAI API" with the address `https://openrouter.ai/api/v1`. For that address, and no other, each request carries `provider: {"require_parameters": true}`.
+- **Decision:** OpenRouter is a provider of its own, "OpenRouter", whose standard address is `https://openrouter.ai/api/v1`. A firm that set it up earlier as "OpenAI API" with that address typed in keeps working unchanged. For an address at `openrouter.ai`, whichever of the two providers it is saved under, and for no other address, each request carries `provider: {"require_parameters": true}`.
 - **Why:** OpenRouter passes a request on to one of several providers, and some drop the answer's schema without saying so. With the field, OpenRouter uses only a provider that takes every parameter, or refuses. OpenAI itself refuses a request with a field it does not know, so the field is sent to OpenRouter only.
-- **Detail:** the checks of `ai/check.go` hold either way. This only saves answers that would be refused. Written from OpenRouter's documentation on 25 December 2026.
+- **Detail:** the checks of `ai/check.go` hold either way. This only saves answers that would be refused. Written from OpenRouter's documentation on 25 December 2026. The provider of its own came the same day, with migration `0720_openrouter.sql`, because nobody should have to know the address. Choosing a provider in the form puts its standard address into the address field (`AI_ENDPOINTS` in the web app's `schema.ts`, kept the same as `ai/client.go` by a test), since the first try on the real installation kept the local model's address under "OpenRouter" and was refused. An empty address still means the standard one in the API.
+
+### 7.9 The provider's own list of models, and a check before saving
+
+- **Decision:** beside the model's name, the AI provider form has "Choose a model". It asks the provider in the form for its models (`GET <address>/models`, which OpenAI, OpenRouter and Ollama all answer) and shows them grouped by maker. "Check model" sends the model one small question with the address, key and model that are in the form, before anything is saved. The name can still be typed by hand, which Bedrock needs.
+- **What is sent:** no firm data, in either. The typed key goes with the request. An empty key field means the saved key, but only while the provider and the address are as saved (7.4), so neither button can carry a saved key to a new address. The address is checked as for any AI request (7.3). Neither is written to the audit log: nothing changes.
+- **Which models are listed:** a model that OpenRouter says does not support structured outputs is left out, because every request of ours asks for an answer in a fixed form. OpenAI's list says nothing about what a model can do, so its speech, image and embedding models are left out by their names. That is a guess from the name: a model can be listed that still fails the check, and a new kind of name can be missing until `ai/models.go` is changed.
+- **What the check proves:** that the key is accepted, the model exists and it answers with the JSON that was asked for. It says nothing about how well the model writes: that is the evaluation (7.6). It waits 20 seconds at most, so a slow local model can fail it and still pass the evaluation.
+- **Not done:** choosing a model does not change the firm's "context size". A model that reads a million tokens would otherwise be sent whole conversations at its price.
+- **Verified:** against the stand-in, and OpenRouter's public list was read once through the product on 25 December 2026, without a key. No check has run against a real key, and OpenAI's list has not been read.
 
 ### 7.6 The evaluation warns, it does not block
 
@@ -492,48 +501,75 @@ The requirements are in [PRD.md](PRD.md). How the code is put together is in [AR
 
 ## 14. Automatic sending
 
-Added on 25 December 2026 with PRD 1.4. Read this before you change anything that sends.
+Added on 25 December 2026 with PRD 1.4. An independent review of the first version found twelve faults the same day, and the rules below are the version after them (TESTING.md lists the review). Read this before you change anything that sends.
 
 ### 14.1 Sending is a firm's own setting, and it is off
 
 - **Decision:** each firm has two switches, "Send reminders" and "Send answers" (`firms.send_reminders`, `firms.send_answers`). Both are off for every firm, old and new. Only an administrator can change them (`PUT /v1/settings/sending`), the screen asks before a switch is turned on, and the audit log records who set what.
 - **Why:** PRD 1.3 named explicit firm authorization as the condition for sending. A firm that has not decided gets exactly the product of before: with both switches off, every earlier test passes unchanged.
-- **Detail:** the form needs both values. A body that leaves one out is refused, so a half-sent form cannot switch sending on.
+- **Detail:** each switch is saved by itself. A request names the switch it changes, and the other keeps its value. So a page that has been open since a colleague switched the answers off cannot switch them on again. A body that names no switch, or does not say true or false, is refused.
 
 ### 14.2 One function sends, and what it sends is a draft
 
 - **Decision:** `drafts.Send` sends an existing Gmail draft with Gmail's own "send this draft" call. It is the only caller of `gmail.Client.SendDraft`, and the adapter has no other send, insert or import call. Two tests keep both true.
 - **Why:** every check that guards a draft then guards a sent email, because the email is the draft. Nothing is composed and sent in one step, so there is no second path to keep as safe as the first. The Gmail permission the product already has covers it.
-- **Detail:** the sending goes through the ledger under `rules.SendKey`, which is built from the key of the draft. So one draft is sent once, whoever asks: the job that wrote it, a later look, or a person's approval. Before sending, the conversation is read again: a sent message that reads like the draft means it is done. The ledger types are `gmail.send_reminder` and `gmail.send_answer`. The sent message gets the same label as its draft, after the ledger and at every attempt, so a failed label call is caught up.
-- **Limit:** between the last look at the draft and the send call, a person could still save a change in Gmail, and the change would be sent. The gap is one request long. Gmail has no "send only if unchanged".
+- **What it checks itself, at the moment of sending:** whatever its caller checked, `drafts.Send` reads the firm again and looks at the draft again, immediately before it asks Gmail.
+  - The firm's switch for this kind of email is on now (`ErrSwitchedOff`), and the firm is open now (`ErrClosed`). The job that asks read the firm when it started, which can be many minutes earlier.
+  - The draft with this id (`gmail.Client.Draft`) is what the system wrote: the same words, the same recipients, no blind copy, no attachment, in the same conversation and answering the same message (`ErrNotOurs`). A conversation shows a draft's message but not which draft it is, so the draft is read by its id and no other is looked at.
+- **Once:** the sending goes through the ledger under a key of its own. For a reminder it is `rules.SendKey`, built from the key of the draft. For an answer it is `rules.AnswerSendKey`, built from the incoming email's own Message-ID header. That header is the same in every mailbox the email reached, so an email that two connected mailboxes received is answered once. It is also the same for the job that wrote the answer and for the person who approves it. The ledger types are `gmail.send_reminder` and `gmail.send_answer`.
+- **When Gmail's answer is lost:** just before the send call, the ledger entry gets a mark of the text and of the message it answers (`action_executions.send_mark`). If the answer to the send call never arrives, the label call fails or the worker dies, the email may be out without the system knowing. The next attempt finds the sent message by that mark, records it, labels it and sends nothing. `drafts.Confirm` does the same without ever sending, and every job that may send calls it before it reads the conversation. An entry without a mark is one for which Gmail was never asked. An answer that a person wrote in the firm's usual form is not taken for the sending, because the mark is of the exact text.
+- **Limit:** between the look at the draft and the send call, a person could still save a change in Gmail, and the change would be sent. The gap is one request long. Gmail has no "send only if unchanged".
 
-### 14.3 Only what the system wrote is sent, and only as it wrote it
+### 14.3 Only what the system wrote to be sent is sent, and only as it wrote it
 
-- **Decision:** a draft is sent only when it still reads as the system wrote it. For a reminder that also means the same recipients and no attachment (`draftMark`). A draft that a person changed, sent or deleted is not touched (`drafts.ErrNotOurs`).
-- **Why:** what a person touched is theirs. Sending someone's half-finished edit would be worse than sending nothing.
+- **Decision:** a draft is sent only when the system wrote it in order to send it, and it still is exactly what the system wrote. A reminder draft that was written while sending was off, or that was held back because of a doubt, is never sent later (`follow_up_groups.draft_to_send`), and neither is an answer draft that was already waiting. A draft that a person changed, sent or deleted is not touched (`drafts.ErrNotOurs`). Changed means its words, its recipients, a blind copy or an attachment.
+- **Why:** what a person touched is theirs, and so is what was written for a person. Switching sending on must not send a pile of old drafts that staff had decided to leave.
 
 ### 14.4 An answer is sent only without a doubt, and approval sends the rest
 
-- **Decision:** the system sends an answer to an incoming email by itself only when no check raised a doubt. Every doubt that puts a draft on the review screen keeps it a draft: the AI was not confident or noted missing or conflicting information, the sender's address is not one Clio holds for the matter, the matter is closed or dead, the work was interrupted. When a person approves that item, the approval sends the draft, edited or not, after the checks of every approval: the draft is unchanged, and no newer message arrived.
+- **Decision:** the system sends an answer to an incoming email by itself only when no check raised a doubt. An answer with a doubt stays a draft with an item in the review queue, and the person who approves that item sends it.
+- **The doubts of every draft:** the AI was not confident or noted missing or conflicting information, the sender's address is not one Clio holds for the matter, the matter is closed or dead, the work was interrupted.
+- **What holds an answer back only where answers are sent** (`replies.held`). Each is something a person would have noticed when reading the draft before pressing send, and each is a sentence on the item.
+  - The email looks automatic, or the system already sent an answer in this conversation today (14.5).
+  - A message arrived in the conversation while the answer was written.
+  - The matter was found by the sender's address alone. The address says who wrote, not what about. Needed is one of: a conversation the firm already tied to the matter, the matter's number in the email, the client's name in an email that somebody other than the client wrote, or a person's choice. A client's own name under their own email says nothing more than the address did.
+  - The matter is a bank closing, or its DEAD or BANK CLOSING field is not clear.
+  - The email is more than 48 hours old, has attachments, or was not addressed to the firm itself.
+  - The email or the answer is about payments or bank details (wire, bank, account, routing, IBAN, SWIFT, payment), or the answer holds an amount of money or a number of seven or more digits. Dates and the matter's own number do not count as such a number.
+  - Three answers went to this address in the last 24 hours, or fifty went out for the whole firm.
+  - An earlier sending in this conversation is not settled yet.
+- **What the AI is given:** where nobody reads an answer before it leaves, the task's name and dates and the matter's description and status are left out of the request (`ai.ReplyInput.Unread`). They are the firm's own words about its work, and the other side could simply ask for them.
+- **An approval sends only what the person was asked and saw.** The decision carries `sends` (whether the screen said that approving sends the email) and `seenMessageId` (the newest message of the conversation on that screen). Both are saved with the approval.
+  - The firm's switch differs from what the screen said: the decision is refused, and the person opens the item again.
+  - A message arrived after the one the person saw: nothing is sent and the item comes back to the queue.
+  - The draft is no longer as the item showed it: nothing is sent and the item is closed as overtaken.
+  - Sending was switched off after the approval: nothing is sent and the item comes back.
+  - An approval given while sending was off never sends, whatever the setting is later.
 - **Why:** in the run with real accounts the answers were weak. The checks are what stands between a weak answer and the other side, and a person's approval is the look that such a draft was waiting for.
-- **Detail:** the API marks such an item with `approvalSends`, so the screen can say that approving sends an email before the person approves. An answer still goes to the sender only (3.5).
+- **Detail:** the API marks an item with `approvalSends`, so the screen can say that approving sends an email before the person approves. An answer still goes to the sender only (3.5).
+- **Limit:** the list of payment words is short and in English, and it holds back many harmless emails. That is the side to err on for a firm that handles closings.
 
 ### 14.5 No exchange with a program
 
-- **Decision:** the system never sends an answer by itself to automatic mail, and it sends at most one answer a day by itself in one conversation. A further answer that day stays a draft with an item that says why.
-- **Why:** an out-of-office answer to our answer would otherwise get an answer, and so on for ever. Automatic mail is recognised by its headers and by no-reply senders (`gmail.automatic`), which a program can leave out. The daily limit holds against a program that does.
-- **Detail:** both rules err towards not sending. The limit counts the answers the ledger recorded as sent in this conversation today, in the firm's timezone. Reminders are not counted, so a reply to today's reminder can still be answered.
+- **Decision:** the system never sends an answer by itself to automatic mail. It sends at most one answer a day by itself in one conversation, three in 24 hours to one address, and fifty in 24 hours for a firm. A further answer stays a draft with an item that says why.
+- **Why:** an out-of-office answer to our answer would otherwise get an answer, and so on for ever. Automatic mail is recognised by its headers and by no-reply senders (`gmail.automatic`), which a program can leave out. The limits hold against a program that does, also one that opens a new conversation each time.
+- **Detail:** all of these err towards not sending. The limits count the answers that the ledger recorded as sent. Reminders are not counted, so a reply to today's reminder can still be answered. The numbers are fixed in `replies/reply.go`.
+- **Not done:** the system's own email carries no `Auto-Submitted` header. It would tell other programs not to answer, and it would also stop the out-of-office replies to reminders that staff want to see. TASKS.md has it as an open decision.
 
-### 14.6 A reminder is sent at once, and a waiting draft at the next look
+### 14.6 A reminder is sent at once, when nothing speaks against it
 
-- **Decision:** with reminders switched on, a reminder is sent as soon as its draft exists. A draft of the system that waits unsent and unchanged from an earlier day is sent at the next look. A sent reminder counts as that day's reminder day, by the counting that already existed: it reads the sent messages in the conversation.
-- **Why:** the reminder rules (who, when, how often, the call after three days) were decided before and do not change. Sending only removes the step in which a person presses send.
+- **Decision:** with reminders switched on, a reminder is sent as soon as its draft exists, when two things hold. The conversation names the matter or the client, and the AI had no doubt about its reading of the conversation (confidence of at least 0.7, nothing missing, no review asked). Otherwise the reminder stays a draft and the report says why. For an AI doubt there is also an item in the review queue.
+- **Why the conversation must name the matter:** the reminder rules accept the only conversation with a person even when it names nothing. That is enough for a draft that staff read. It is not enough to send by: the conversation may be about something else.
+- **Read again before sending:** the tasks in Clio, the business hours and the conversation. A task that staff completed while the reminder was written stops it.
+- **A reminder that was to be sent and was not,** because the firm closed or the job died, is sent at the next look, unchanged, under the key of the day it was written.
+- **The system's own answers are not the firm asking.** The reminder rules read every message of the firm as the firm asking again. The follow-up monitor therefore reads the conversation without the answers that the system sent itself (`withoutOwnAnswers`). Left in, an automatic "thank you for your email" would hide the reply it answers, and the person who replied would be reminded.
+- **A sent reminder counts as that day's reminder day,** by the counting that already existed: it reads the sent messages in the conversation.
 - **What would change it:** the firm wanting a waiting period between draft and sending, as a chance to stop a reminder. It was not asked for and is not built.
 
 ### 14.7 What sending does not do
 
 - It never starts a conversation. Everything sent is a reply inside an existing one.
-- It never sends an answer draft that was already waiting when the switch was turned on. Staff send it, or a person approves its item.
+- It never sends a draft that was already waiting when the switch was turned on. Staff send it, or a person approves its item.
 - It adds no recipients. A reminder goes to the recipients of the firm's last message, an answer to the sender.
+- It does not know public holidays. The firm's business hours are days of the week and hours, so an email can go out on a holiday that is a working day in Settings.
 - It changes nothing about Clio: a call task is still proposed and created only after approval (1.2).
-

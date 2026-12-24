@@ -16,3 +16,6 @@ backend/tmp/
 # OS
 .DS_Store
 Thumbs.db
+
+# What scripts/dev writes: the built backend, and the output of the programs it runs.
+/.dev/

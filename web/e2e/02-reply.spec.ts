@@ -53,4 +53,6 @@ test("when the attorney answers, the reminder is taken back and the open report 
     .getByRole("link")
     .click();
   await expect(card(page, "Email thread").getByRole("listitem").last()).toContainText(
-    "the signed contract went out to you
+    "the signed contract went out to you by courier today",
+  );
+});

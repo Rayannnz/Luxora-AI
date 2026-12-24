@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# Runs this folder's installation the way CLAUDE.md, rule 13, asks: the API, the worker and the
+# web app as programs on this machine, and only PostgreSQL in a container. A change to the web
+# app shows at once, because Next.js reloads the page. A change to the backend shows after
+# "restart", which takes a few seconds. No image is built.
+#
+#   scripts/dev up        start the database container, then the API, the worker and the web app
+#   scripts/dev restart   build the backend again and start the API and the worker again
+#   scripts/dev web       start the web app again, and nothing else
+#   scripts/dev down      stop the three programs; the database container keeps running
+#   scripts/dev status    what is running
+#   scripts/dev logs [api|worker|web]   the end of a program's output
+#
+# The settings are the installation's own: .env in the repository's root, as deploy/make-env
+# wrote it. The web app is at the address in that file (http://127.0.0.1:3100), the API at
+# http://127.0.0.1:8080, both on this machine only. The database is published on this machine
+# only too, at 127.0.0.1:5433 (deploy/dev-db.yaml).
+#
+# "up" stops the installation's api, worker and web containers, because two web apps cannot
+# share a port and two workers would both do the work. To go back to containers:
+#   scripts/dev down && docker compose up -d
+#
+# Windows only. It starts and stops the programs through PowerShell, because a program that is
+# started as a background job of a shell dies with the shell. Their output is in .dev/, which
+# git ignores. Nothing starts them again after the PC restarts: run "scripts/dev up" then.
+#
+# ponytail: "restart" and "down" end the programs at once, without waiting for work in
+# progress. The queue gives an interrupted job to the worker again, and the ledger keeps an
+# outside action from being done twice. Send a polite stop first if that ever proves too rough.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+run="$root/.dev"
+db_port="${LUXORA_DEV_DB_PORT:-5433}"
+api_address="127.0.0.1:8080"
+mkdir -p "$run"
+
+# Git Bash turns a setting or an argument that starts with a slash, such as a key, into a Windows
+# path when it starts a Windows program. These two switch that off where a program is started.
+plain=(env MSYS_NO_PATHCONV=1 "MSYS2_ENV_CONV_EXCL=*")
+
+compose() { docker compose --project-directory "$root" -f "$root/compose.yaml" -f "$root/deploy/dev-db.yaml" "$@"; }
+
+# settings reads .env the way Docker does: each line is NAME=value, taken as it stands. A line
+# that is not one is named by its number only, because it may hold a secret.
+loaded=()
+settings() {
+  [ -f "$root/.env" ] || { echo "There is no .env in $root. Create it with deploy/make-env." >&2; exit 1; }
+  local n=0 line
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    line="${line%$'\r'}"
+    [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+    if [[ ! "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*(=|$) ]]; then
+      echo ".env, line $n: expected NAME=value" >&2
+      exit 1
+    fi
+    export "$line"
+    loaded+=("${line%%=*}")
+  done <"$root/.env"
+  : "${LUXORA_APP_DB_PASSWORD:?.env has no LUXORA_APP_DB_PASSWORD: run deploy/make-env}"
+  : "${LUXORA_DB_OWNER_PASSWORD:?.env has no LUXORA_DB_OWNER_PASSWORD: run deploy/make-env}"
+  export LUXORA_DATABASE_URL="postgres://luxora_app:$LUXORA_APP_DB_PASSWORD@127.0.0.1:$db_port/luxora?sslmode=disable"
+  export LUXORA_HTTP_ADDR="$api_address"
+}
+
+# stop ends a program that this script started, and everything it started itself. The name is
+# checked first: after a restart of the PC the saved number may belong to another program.
+stop() { # name, program's name as Windows shows it
+  local pid
+  pid="$(cat "$run/$1.pid" 2>/dev/null || true)"
+  rm -f "$run/$1.pid"
+  [ -n "$pid" ] || return 0
+  DEV_PID="$pid" DEV_NAME="$2" powershell -NoProfile -Command '
+    $p = Get-Process -Id $env:DEV_PID -ErrorAction SilentlyContinue
+    if ($p -and $p.ProcessName -eq $env:DEV_NAME) { taskkill /PID $p.Id /T /F | Out-Null }' >/dev/null 2>&1 || true
+}
+
+# start runs a program detached, with its output in .dev/<name>.log and .dev/<name>.err.
+#
+# PowerShell itself is given nothing to read from and nothing to write to. A program it starts
+# would otherwise keep the pipe of whoever called this script open, and that caller would wait
+# for as long as the program runs.
+start() { # name, directory, program, arguments that hold no space
+  local name="$1" dir="$2" exe="$3"
+  shift 3
+  DEV_EXE="$(cygpath -w "$exe")" DEV_DIR="$(cygpath -w "$dir")" DEV_ARGS="$(printf '%s\n' "$@")" \
+    DEV_OUT="$(cygpath -w "$run/$name.log")" DEV_ERR="$(cygpath -w "$run/$name.err")" \
+    DEV_PIDFILE="$(cygpath -w "$run/$name.pid")" \
+    "${plain[@]}" powershell -NoProfile -Command '
+      $a = $env:DEV_ARGS -split "`n" | Where-Object { $_ -ne "" }
+      $p = Start-Process -FilePath $env:DEV_EXE -ArgumentList $a -WorkingDirectory $env:DEV_DIR -WindowStyle Hidden -PassThru `
+        -RedirectStandardOutput $env:DEV_OUT -RedirectStandardError $env:DEV_ERR
+      [System.IO.File]::WriteAllText($env:DEV_PIDFILE, [string]$p.Id)' </dev/null >/dev/null 2>&1
+  [ -s "$run/$name.pid" ] || { echo "$name could not be started." >&2; exit 1; }
+}
+
+answers() { # address, seconds to wait
+  local i
+  for ((i = 0; i < $2; i++)); do
+    curl -fs -o /dev/null --max-time 2 "$1" && return 0
+    sleep 1
+  done
+  return 1
+}
+
+build() {
+  # Built beside the running program, which Windows does not let anyone overwrite.
+  "$root/scripts/go" build -o "$(cygpath -w "$run/luxora.new.exe")" ./cmd/luxora
+}
+
+backend() { # stops the API and the worker, puts the new build in place, starts them again
+  stop api luxora
+  stop worker luxora
+  mv -f "$run/luxora.new.exe" "$run/luxora.exe"
+  # As in compose.yaml: the migration alone connects as the owner of the tables.
+  LUXORA_DATABASE_OWNER_URL="postgres://postgres:$LUXORA_DB_OWNER_PASSWORD@127.0.0.1:$db_port/luxora?sslmode=disable" \
+    "${plain[@]}" "$run/luxora.exe" migrate
+  (
+    unset LUXORA_DB_OWNER_PASSWORD LUXORA_DATABASE_OWNER_URL
+    start api "$root/backend" "$run/luxora.exe" api
+    if [ "${1:-}" != api-only ]; then
+      start worker "$root/backend" "$run/luxora.exe" worker
+    fi
+  )
+  answers "http://$api_address/readyz" 60 || {
+    echo "The API did not start. The end of its output:" >&2
+    tail -n 15 "$run/api.err" "$run/api.log" >&2 || true
+    exit 1
+  }
+}
+
+web() {
+  stop web node
+  (
+    # The web app gets the API's address and nothing else, as in compose.yaml: no key, no password.
+    for name in "${loaded[@]}"; do unset "$name"; done
+    unset LUXORA_DATABASE_URL LUXORA_HTTP_ADDR
+    export LUXORA_API_URL="http://$api_address"
+    start web "$root/web" "$(command -v node.exe || command -v node)" node_modules/next/dist/bin/next dev -p "$web_port" -H 127.0.0.1
+  )
+  answers "http://127.0.0.1:$web_port/robots.txt" 120 || {
+    echo "The web app did not start. The end of its output:" >&2
+    tail -n 15 "$run/web.err" "$run/web.log" >&2 || true
+    exit 1
+  }
+}
+
+case "${1:-}" in
+  up)
+    settings
+    web_port="${LUXORA_WEB_PORT:-3100}"
+    compose up -d --wait db
+    build
+    # The API first, beside the containers: if the settings or the database do not work from
+    # here, nothing of the running installation has been touched yet.
+    backend api-only
+    compose stop web worker api >/dev/null 2>&1 || true
+    (
+      unset LUXORA_DB_OWNER_PASSWORD LUXORA_DATABASE_OWNER_URL
+      start worker "$root/backend" "$run/luxora.exe" worker
+    )
+    web
+    echo "Running on this machine: the web app at http://127.0.0.1:$web_port, the API at http://$api_address."
+    echo "After a backend change: scripts/dev restart. The web app reloads by itself."
+    ;;
+  restart)
+    settings
+    build
+    backend
+    echo "The API and the worker run the new build."
+    ;;
+  web)
+    # Only the web app, for when it has stopped. The API and the worker are left as they are, so
+    # work in progress is not interrupted.
+    settings
+    web_port="${LUXORA_WEB_PORT:-3100}"
+    web
+    echo "The web app runs at http://127.0.0.1:$web_port."
+    ;;
+  down)
+    stop web node
+    stop worker luxora
+    stop api luxora
+    echo "Stopped. The database container still runs. The containers come back with: docker compose up -d"
+    ;;
+  status)
+    for name in api worker web; do
+      pid="$(cat "$run/$name.pid" 2>/dev/null || true)"
+      if [ -n "$pid" ] && MSYS_NO_PATHCONV=1 tasklist /FI "PID eq $pid" 2>/dev/null | grep -q " $pid "; then
+        echo "$name: running (process $pid)"
+      else
+        echo "$name: not running"
+      fi
+    done
+    curl -fs -o /dev/null --max-time 2 "http://$api_address/readyz" && echo "the API answers" || echo "the API does not answer"
+    ;;
+  logs)
+    tail -n 40 "$run/${2:-api}.err" "$run/${2:-api}.log" 2>/dev/null || echo "No output of ${2:-api} yet."
+    ;;
+  *)
+    echo "usage: scripts/dev up | restart | web | down | status | logs [api|worker|web]" >&2
+    exit 2
+    ;;
+esac

@@ -22,13 +22,13 @@ Related documents: [PRD.md](PRD.md) sections 13 and 14 (what must hold), [TASKS.
 
 ## 1. In short
 
-- The backend has 648 test functions in 30 packages. With their sub-cases they run 1,454 checks. They run the real code on a real PostgreSQL, with stand-in Gmail, Clio and AI servers and a clock that the test sets.
-- The web app has 89 unit tests for its data shapes, forms, sign-in routes, proxy and Server Actions, and 52 browser tests that drive every screen in Chrome against a copy of the demo.
+- The backend has 795 test functions in 30 packages. With their sub-cases they run about 1,800 checks. They run the real code on a real PostgreSQL, with stand-in Gmail, Clio and AI servers and a clock that the test sets.
+- The web app has 96 unit tests for its data shapes, forms, sign-in routes, proxy and Server Actions, and 60 browser tests that drive every screen in Chrome against a copy of the demo: 54 in the main run, 2 that need a copy of their own, and 4 for automatic sending.
 - **The tests were themselves tested.** On 25 December 2026 a separate AI agent, which had written none of the code and none of the tests, broke the backend on purpose 324 times. The tests noticed 271 breaks at once. 43 breaks showed a hole, and each hole now has a test. 10 changed nothing that is promised. [Section 9](#9-do-the-tests-notice-a-fault) has the table.
-- The tests run 92.0% of the backend's statements (86.8% on 24 December, before this work). 7 of 811 functions are run by no test (22 of 810 before).
+- The tests ran 92.0% of the backend's statements when that was last measured, on 25 December before automatic sending was added (86.8% on 24 December). 7 of 811 functions were run by no test then (22 of 810 before). It has not been measured again since.
 - **No automated test calls a real Google, Gmail, Clio or AI service.** The product ran once with real accounts, on 23 and 24 December 2026 ([section 7](#7-checked-by-hand)). What depends on how those services really behave and is still untried is in [TASKS.md](TASKS.md), section 3.
 - **The AI's quality is not tested:** whether a reminder reads well, and whether a model judges a reply correctly. The tests check the form of an answer and what the system does with it.
-- Last full runs, 25 December 2026: `scripts/go vet ./...` is clean. The whole backend passes three times in a row (`-count=3`) with the Go installed on the Windows machine, and once in the Linux container with the race detector on. In `web/`, `npm run check` (one known warning), `npm test` and `npm run build` pass. The browser tests pass twice, each on a fresh copy (50 of 50), and their second part passes (2 of 2). No test is skipped.
+- Last full runs, 25 December 2026, on the code with automatic sending and the OpenRouter provider: `scripts/go vet ./...` is clean. The whole backend passed three times in a row (`-count=3`) with the Go installed on the Windows machine, and once in the Linux container with the race detector on (30 packages, no data race). In `web/`, `npm run check` (one known warning), `npm test` and `npm run build` pass. The browser tests passed on fresh copies: 53 of 53 in the main run, 4 of 4 for automatic sending, 2 of 2 for the second part. No test is skipped. Three small changes came after those full runs, each run with its own tests only: a saved report is answered in today's shape (the API, contract and end-to-end packages), the label after an approved sending and two rules for answers (their packages), and the standard addresses in the AI provider form (lint, unit tests, build and the 14 browser tests of the Settings screen).
 
 ---
 
@@ -60,11 +60,16 @@ The screens in a browser. Playwright drives the Chrome that is installed on the 
 ```bash
 web/e2e/stack reset            # builds the current code and starts a fresh copy
 cd web
-npm run test:browser           # 50 tests, about seven minutes
+npm run test:browser           # 53 tests, about five minutes
 
 # What cannot share a copy with the rest: rejecting the call task, and a failed job. About eight minutes.
 e2e/stack reset
 LUXORA_E2E_SECOND_COPY=1 npx playwright test e2e/second-copy.spec.ts
+
+# Automatic sending, with real sendings from the stand-in mailbox. About three minutes.
+# "idle" starts the copy with its worker waiting: the test switches sending on first.
+e2e/stack idle
+LUXORA_E2E_SENDING=1 npx playwright test e2e/sending.spec.ts
 
 e2e/stack down                 # stop the copy and delete its data
 ```
@@ -154,7 +159,11 @@ Each line of PRD section 13 (version 1.3) with the tests that check it. A name w
 | The firm's prompt/instruction version is recorded for each recommendation. | TestADayWithTheMonitor (a reminder, in the audit log); TestAnyOtherEmail (a review item); replies.TestClearMatchGivesOneLabelledDraftInTheConversation |
 | Out-of-hours events are queued and not processed for normal actions. | TestAWeekendPasses; TestALookThatIsUnfinishedAtClosing; TestADayOnWhichTheFirmIsClosed; TestLongerHoursReleaseWhatWaits; replies.TestMessageOutsideHoursWaitsForTheOpening; review.TestAnApprovalOutsideBusinessHoursWaits |
 | Staff can approve, edit, and reject recommendations. | TestAnyOtherEmail; TestADayWithTheMonitor; review.TestDraftDecisions; api.TestApprovingThroughTheAPI |
-| Every external email is created as a labeled Gmail draft and is never sent automatically in the first release. | gmail.TestNothingCanSend; TestTheFormatOfEveryEmail; TestAnyOtherEmail; TestADayWithTheMonitor |
+| Every external email is created as a labeled Gmail draft. It is sent automatically only for a firm whose administrator switched sending on, and then only when every check passed. | gmail.TestOnlyAnExistingDraftCanBeSent; drafts.TestOnlyThisPackageSends; TestEachSwitchSendsItsOwnKind; TestOneFirmSendsAndTheOtherDoesNot; followup.TestAReminderIsSentWhenSendingIsOn; replies.TestACleanAnswerIsSentWhenSendingIsOn; replies.TestWhatKeepsAnAnswerFromBeingSent; TestTheFormatOfEveryEmail |
+| With sending switched off, nothing is sent: the product behaves as in version 1.3. | TestANewFirmDoesNotSend; followup.TestNothingIsSentUnlessTheFirmSwitchedItOn; replies.TestAnAnswerIsNotSentUnlessTheFirmSwitchedItOn; followup.TestADraftWrittenForStaffIsNeverSent; and every test written before version 1.4, which all run with sending off |
+| An answer that the checks have a doubt about is never sent without a person's approval. | replies.TestAnAnswerWithADoubtIsSentOnlyWhenAPersonApprovesIt; replies.TestAnApprovalDoesNotSendWhatThePersonDidNotSee; TestAnApprovedAnswerGoesOutInTheMorning; TestMailThatCannotBeTrustedIsNotAnsweredBySending |
+| Nothing is sent twice, outside business hours, or after a person changed the draft. | TestTwoWorkersSendOnce; TestStoppedAtTheMomentOfSending; TestNothingIsSentOnAClosedDay; drafts.TestSendOnce; drafts.TestConfirm; drafts.TestADraftWithOtherRecipientsOrAnAttachmentIsNotSent; drafts.TestTheDraftThatIsCheckedIsTheOneThatIsSent; drafts.TestTheSwitchAndTheHoursAreReadAtTheMomentOfSending |
+| Automatic mail is never answered automatically, and at most one answer a day is sent automatically in one conversation. | TestNoEndlessExchangeWithAProgram; replies.TestAutomaticMailIsNotAnsweredByTheSystemItself; replies.TestOneAnswerADayIsSentInAConversation; replies.TestOneAddressGetsThreeAnswersADay; gmail.TestWhichMailIsAutomatic |
 | Every external draft or sent message is labeled with either Task Draft (Clio) or Email Replies. | TestTheFormatOfEveryEmail; rules.TestLabelFor; drafts.TestCreateOnce |
 | Task-driven external mail receives the Task Draft (Clio) label. | TestADayWithTheMonitor; TestTheFormatOfEveryEmail; followup.TestReminderIsALabelledReplyInTheThread |
 | Incoming-email replies receive the Email Replies label. | TestAnyOtherEmail; TestAReplyToAFollowUp; replies.TestClearMatchGivesOneLabelledDraftInTheConversation |
@@ -259,6 +268,20 @@ The ten breaks that changed nothing promised are second locks (a removed user's 
 
 Each agent that wrote tests in this work also proved them the same way, in a copy: 166 breaks for the package tests, 20 for the end-to-end tests, 49 for the web app's unit tests, and 17 for the browser tests. A spot check by the integrator added six more, all noticed.
 
+**Automatic sending (PRD 1.4) was broken on purpose too,** by the agent that wrote its tests, after the faults of the first version were fixed. It made 128 wrong changes to the sending code, one at a time, in a private copy. Its tests and the integrator's noticed 120 at once. 5 showed a hole, and each now has a test that was run against its break. 3 changed nothing that is promised: each removed a check that `drafts.Send` makes again itself. None is open.
+
+| Code broken | Tried | Noticed | Holes closed | Nothing promised |
+|---|---|---|---|---|
+| `drafts`: the sending itself, and settling one whose outcome is unknown | 27 | 23 | 4 | 0 |
+| The keys of a sending (`rules`, and their use in `replies`) | 5 | 5 | 0 | 0 |
+| `followup`: reminders | 25 | 24 | 0 | 1 |
+| `replies`: answers and what holds them back | 37 | 36 | 1 | 0 |
+| `review`: approvals that send | 21 | 19 | 0 | 2 |
+| `api`, `db`, `gmail`, `sync`, the migration | 13 | 13 | 0 | 0 |
+| **Total** | **128** | **120** | **5** | **3** |
+
+The holes: a draft addressed to another person, or sitting in another conversation, would have been sent; the mark of a sending did not include the message it answers; an answer that another mailbox had already sent was not recognised; and dates counted as long numbers. The web app's tests for sending were proven with three breaks of their own.
+
 Not broken on purpose: the SQL of the migrations, the stand-ins, `internal/app` and `internal/testkit`, and most of the code that reads the colours and styles of an HTML email.
 
 ---
@@ -275,6 +298,7 @@ The first three were done by reading the code, by a reviewer who had not written
 | 24 December 2026 | The end-to-end tests, written by someone who had not written the features | One fault in the product: after an approved call task was created in Clio, the daily report still said "proposed". Fixed the same day. `TestTheReportShowsThatTheCallTaskWasCreated` checks it. |
 | 24 December 2026 | New tests for every backend package, by four AI agents that had not written the code | Six faults in the product, all fixed the same day, each with its test: a worker that came back late could undo another worker's success, so an outside action could be done twice; the monitor was not told of a call task that was created on a second attempt; a contact corrected in Clio was not read again for a follow-up without a conversation; sign-in told the person to start again when Google's keys could not be fetched, where it should say that Google cannot be reached; three columns named a row without a reference that carries the firm (migration 0700); `add-firm` accepted the machine's own timezone. |
 | 25 December 2026 | Tests through the whole product, of the web app's logic and of every screen in a browser, and the checker of section 9 | Four faults, all fixed the same day, each with its test: work that waited for opening time kept sleeping after an administrator made the hours longer; the Settings screen failed for a firm in a timezone that the form does not offer; the layout button in the top bar had no name for a screen reader; the account menu in the top bar could not be reached with the keyboard. |
+| 25 December 2026 | Automatic sending, first version. Three AI agents that had not written it: one read the code for safety, one wrote tests and broke the code on purpose, one built the screens and tried them in the demo | The reader's verdict was that no firm should switch sending on yet. It found twelve faults that had to be fixed first and three lesser ones. The tests found eight faults, seven of them the same and one new. No way to send an email twice was found. All were fixed the same day, each with a test ([DECISIONS.md](DECISIONS.md), section 14, is the version after them). The most serious: the system's own answer hid the reply it answered, so the reply was missing from the report and the person was reminded again (also seen in the demo); an email that Gmail had sent, but whose answer to us was lost, was in no record and carried no label; a draft was sent although a person had changed its recipients or added a blind copy or a file; switching sending off did not stop work in progress; a draft written for staff was sent once the switch was turned on; an approval could send an email the person had not been asked about, or after a newer message had arrived; a reminder that could not be sent on its day got a second draft, and then neither was sent. One finding is left as an open decision: the system's email carries no header that marks it as automatic ([TASKS.md](TASKS.md), section 5). |
 
 During the build, each merged piece of work was also read for security faults. The faults found then are listed in [SECURITY.md](SECURITY.md).
 

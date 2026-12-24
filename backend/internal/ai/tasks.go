@@ -216,6 +216,11 @@ type ReplyInput struct {
 	// SignOffLine and Footer are never sent to the model. An answer that repeats them is invalid.
 	SignOffLine string
 	Footer      string
+	// Unread is true when the answer may be sent without a person reading it first (PRD
+	// FR-09). Then the task's name and dates, the due status and the matter's description
+	// and status are left out: they are the firm's own words about its work, and the other
+	// side could simply ask for them. The matter's number and the chosen fields are sent.
+	Unread bool
 }
 
 type ReplyResult struct {
@@ -261,7 +266,7 @@ func DraftReply(ctx context.Context, client Client, contextTokens int, in ReplyI
 	f := newFence()
 	system := strings.Join([]string{replyTask, commonRules, f.rules(), instructionText(in.Instructions)}, "\n\n")
 	user := fmt.Sprintf("The email to answer is the message with id=%q.\n", in.IncomingID)
-	if in.Task != nil {
+	if in.Task != nil && !in.Unread {
 		task := "Name: " + in.Task.Name
 		if in.Task.DueDate != nil {
 			task += "\nDue date: " + in.Task.DueDate.String()
@@ -271,7 +276,10 @@ func DraftReply(ctx context.Context, client Client, contextTokens int, in ReplyI
 		}
 		user += f.block("matched task", task)
 	}
-	if in.Matter != nil {
+	switch {
+	case in.Matter != nil && in.Unread:
+		user += f.block("matched matter", "Number: "+in.Matter.DisplayNumber)
+	case in.Matter != nil:
 		user += f.block("matched matter", fmt.Sprintf("Number: %s\nDescription: %s\nStatus: %s",
 			in.Matter.DisplayNumber, in.Matter.Description, in.Matter.Status))
 	}

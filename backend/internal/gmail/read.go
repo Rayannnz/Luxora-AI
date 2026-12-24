@@ -48,6 +48,7 @@ func readMessage(m *gmailapi.Message) (core.Message, error) {
 	out.Automatic = automatic(m.Payload, out.From)
 	out.To = readAddresses(header(m.Payload, "To"))
 	out.Cc = readAddresses(header(m.Payload, "Cc"))
+	out.Bcc = readAddresses(header(m.Payload, "Bcc"))
 	out.Subject = decodeWords(header(m.Payload, "Subject"))
 	out.MessageIDHeader = strings.TrimSpace(header(m.Payload, "Message-ID"))
 	out.References = messageIDs.FindAllString(header(m.Payload, "References"), -1)

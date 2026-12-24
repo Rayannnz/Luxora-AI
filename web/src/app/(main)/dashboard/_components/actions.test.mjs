@@ -69,6 +69,31 @@ test("each action sends the request that the API documents", async () => {
       "/v1/review-items/R-2/decision",
       { action: "match", candidateId: "cand-1" },
     ],
+    [
+      () => decide("R-3", { action: "approve" }, "18e91b0000000007"),
+      "POST",
+      "/v1/review-items/R-3/decision",
+      { action: "approve", seenMessageId: "18e91b0000000007" },
+    ],
+    // What the screen said about sending goes with an approval, and with nothing else.
+    [
+      () => decide("R-4", { action: "approve" }, "18e91b0000000007", true),
+      "POST",
+      "/v1/review-items/R-4/decision",
+      { action: "approve", seenMessageId: "18e91b0000000007", sends: true },
+    ],
+    [
+      () => decide("R-5", { action: "reject" }, "18e91b0000000007", true),
+      "POST",
+      "/v1/review-items/R-5/decision",
+      { action: "reject", seenMessageId: "18e91b0000000007" },
+    ],
+    [
+      () => decide("R-6", { action: "approve" }, "18e91b0000000007", "yes"),
+      "POST",
+      "/v1/review-items/R-6/decision",
+      { action: "approve", seenMessageId: "18e91b0000000007" },
+    ],
     [() => connections.disconnect("c-1"), "POST", "/v1/connections/c-1/disconnect", ""],
     [() => connections.addMailbox({ name: "Closings" }), "POST", "/v1/connections", { name: "Closings" }],
     [
@@ -86,16 +111,13 @@ test("each action sends the request that the API documents", async () => {
       { mailbox: "closings@example.com", label: "Email Replies" },
     ],
     [() => settings.saveAiProvider(ai), "PUT", "/v1/settings/ai", aiBody],
+    [() => settings.checkAiModel(ai), "POST", "/v1/settings/ai/check", aiBody],
     [() => settings.startEvaluation(), "POST", "/v1/settings/ai/evaluation", ""],
     [() => settings.saveClioSettings(clio), "PUT", "/v1/settings/clio", clio],
     [() => settings.saveBusinessHours(hours), "PUT", "/v1/settings/business-hours", hours],
     [() => settings.saveEmailFormat(format), "PUT", "/v1/settings/email-format", format],
-    [
-      () => settings.saveSending({ reminders: true, answers: false }),
-      "PUT",
-      "/v1/settings/sending",
-      { reminders: true, answers: false },
-    ],
+    [() => settings.saveSending("reminders", true), "PUT", "/v1/settings/sending", { reminders: true }],
+    [() => settings.saveSending("answers", false), "PUT", "/v1/settings/sending", { answers: false }],
     [() => settings.saveInstructions("Be brief."), "POST", "/v1/instructions", { text: "Be brief." }],
     [() => settings.activateInstructions("v4"), "POST", "/v1/instructions/v4/activate", ""],
     [() => addUser(user), "POST", "/v1/users", { name: "Riley Chen", email: "riley.chen@example.com", role: "staff" }],
@@ -110,15 +132,23 @@ test("each action sends the request that the API documents", async () => {
   }
 });
 
-test("switching automatic sending sends both switches and nothing else that a browser adds", async () => {
-  const extra = { path: "/v1/users/u-1", method: "DELETE", firmId: "another-firm" };
-  await settings.saveSending({ reminders: false, answers: true, ...extra }, "/v1/users/u-1", "DELETE");
-  assert.deepEqual(requests, [["PUT", "/v1/settings/sending", { reminders: false, answers: true }]]);
+test("switching automatic sending sends the one switch and nothing else that a browser adds", async () => {
+  await settings.saveSending("answers", true, "/v1/users/u-1", "DELETE");
+  assert.deepEqual(requests, [["PUT", "/v1/settings/sending", { answers: true }]]);
 
-  // One switch alone is refused here, before anything reaches the API.
+  // A name that is no switch, or a value that is no clear on or off, is refused before anything reaches the API.
   requests = [];
-  const result = await settings.saveSending({ answers: true });
-  assert.deepEqual([result.ok, result.fields], [false, { reminders: "Choose on or off." }]);
+  for (const [name, on] of [
+    ["firmId", true],
+    ["__proto__", true],
+    [{ reminders: true, answers: true }, true],
+    ["answers", "true"],
+    ["reminders", 1],
+    ["reminders", undefined],
+  ]) {
+    const result = await settings.saveSending(name, on);
+    assert.deepEqual([result.ok, result.code], [false, "invalid"]);
+  }
   assert.deepEqual(requests, []);
 });
 
@@ -134,6 +164,38 @@ test("a key typed before switching to the local model does not leave the web app
     concurrentJobs: 1,
   });
   assert.equal(requests[0][2].apiKey, "");
+});
+
+test("the models of a provider are asked with the three values the API reads, and a refusal is one sentence", async () => {
+  const models = JSON.parse(readFileSync(new URL("../../backend/contract/ai-models.json", src), "utf8"));
+  answer = [200, models];
+  const form = { provider: "openrouter", endpoint: "", apiKey: "sk-test", model: "typed", timeoutSeconds: 120 };
+  assert.deepEqual(await settings.listAiModels(form), { ok: true, ...models });
+  // A key typed before switching to the local model does not leave the web app here either.
+  await settings.listAiModels({ ...form, provider: "local", endpoint: "http://ollama:11434/v1" });
+  assert.deepEqual(requests, [
+    ["POST", "/v1/settings/ai/models", { provider: "openrouter", endpoint: "", apiKey: "sk-test" }],
+    ["POST", "/v1/settings/ai/models", { provider: "local", endpoint: "http://ollama:11434/v1", apiKey: "" }],
+  ]);
+
+  // The picker has no fields: what the API says about the key is the message.
+  const invalid = {
+    code: "invalid",
+    message: "Some fields need to be corrected.",
+    fields: { apiKey: "Paste the key." },
+  };
+  answer = [422, { error: invalid }];
+  assert.deepEqual(await settings.listAiModels(form), { ok: false, message: "Paste the key." });
+  answer = [409, { error: { code: "no_model_list", message: "This provider gave no list of models." } }];
+  assert.deepEqual(await settings.listAiModels(form), { ok: false, message: "This provider gave no list of models." });
+  // An answer of another shape is not shown as a list.
+  answer = [200, { models: [{ id: 7 }] }];
+  assert.equal((await settings.listAiModels(form)).ok, false);
+
+  // A refused check names the field, as a refused save does.
+  answer = [422, { error: invalid }];
+  const ai = { ...form, model: "m", hasSavedKey: false, contextTokens: 16384, concurrentJobs: 1 };
+  assert.deepEqual(await settings.checkAiModel(ai), { ok: false, ...invalid });
 });
 
 test("a refused action says what the API said, and refreshes the screen only when it is out of date", async () => {
@@ -295,4 +357,23 @@ test("the message of each field a form got wrong is put on that field", async ()
     return { errors, saved, toasts: globalThis.toasts };
   };
 
-  const fields
+  const fields = { apiKey: "A cloud provider needs a key.", model: "Enter the model name." };
+  answer = [422, { error: { code: "invalid", message: "Some fields need to be corrected.", fields } }];
+  assert.deepEqual(await save(() => settings.saveInstructions("x")), {
+    errors: fields,
+    saved: false,
+    toasts: [["error", "Some fields need to be corrected."]],
+  });
+
+  answer = [204];
+  assert.deepEqual(await save(() => settings.saveInstructions("x")), {
+    errors: {},
+    saved: true,
+    toasts: [["success", "Saved"]],
+  });
+
+  // The web app itself cannot be reached, so the action never ran. It must not look saved.
+  const lost = await save(() => Promise.reject(new TypeError("Failed to fetch")));
+  assert.equal(lost.saved, false);
+  assert.deepEqual(lost.toasts, [["error", "The server could not be reached. Reload the page and try again."]]);
+});
