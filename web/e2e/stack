@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# A throwaway copy of the demo for the browser tests: the whole product with stand-in Gmail,
+# Clio and AI servers and the sample firm, at http://127.0.0.1:3199. It has containers and data
+# of its own (project "luxora-uitest") and settings of its own (.env.uitest in the repository's
+# root, which git ignores), so it never touches another installation on this machine.
+#
+#   web/e2e/stack up      start it, building the images first (safe to repeat)
+#   web/e2e/stack reset   delete its data and start it again: a test run begins here
+#   web/e2e/stack idle    like reset, but the worker does not run yet: for e2e/sending.spec.ts,
+#                         which chooses settings before the first check of the day
+#   web/e2e/stack down    stop it and delete its data
+#
+# Then, in web/: npm run test:browser
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+env="$root/.env.uitest"
+project=luxora-uitest
+port=3199
+
+if [ ! -e "$env" ]; then
+  # deploy/make-env only ever writes the .env beside its own folder, so it runs on a copy.
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  mkdir "$tmp/deploy"
+  cp "$root/.env.example" "$tmp/"
+  cp "$root/deploy/make-env" "$tmp/deploy/"
+  "$tmp/deploy/make-env" demo >/dev/null
+  sed -e "s|^COMPOSE_PROJECT_NAME=.*|COMPOSE_PROJECT_NAME=$project|" \
+    -e "s|^LUXORA_WEB_PORT=.*|LUXORA_WEB_PORT=$port|" "$tmp/.env" >"$env"
+  chmod 600 "$env"
+fi
+
+# The project name and the settings file are fixed here on purpose: this script can reach
+# nothing but its own copy.
+compose() {
+  docker compose --project-directory "$root" --env-file "$env" -p "$project" --profile demo "$@"
+}
+
+case "${1:-}" in
+  up) compose up -d --build --wait ;;
+  reset)
+    compose down -v --remove-orphans
+    compose up -d --build --wait # builds to

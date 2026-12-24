@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Restores a backup made by deploy/backup, then brings it up to date with this version.
+#
+#   deploy/restore <file>             into an installation whose database is empty
+#   deploy/restore <file> --replace   and throw away the data that is there now
+#
+# The API, the worker and the web app are stopped first and started at the end. The backup is
+# restored next to the present database, which is only dropped once that has worked.
+set -euo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ $# -lt 1 ] || [ ! -f "$1" ] || { [ $# -gt 1 ] && [ "$2" != --replace ]; }; then
+  echo "usage: deploy/restore <file> [--replace]" >&2
+  exit 2
+fi
+file="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+cd "$root"
+sql() { docker compose exec -T db psql -U postgres -v ON_ERROR_STOP=1 -qAt "$@"; }
+
+docker compose up -d --wait db
+if [ "$(sql -d luxora -c "select count(*) from pg_tables where schemaname = 'public'")" != 0 ] && [ "${2:-}" != --replace ]; then
+  echo "The database is not empty. Back it up, then repeat with --replace." >&2
+  exit 1
+fi
+
+docker compose stop web worker api
+# A backup holds no roles. The migration step gives luxora_app its password.
+sql -d postgres <<'SQL'
+do $$ begin
+  if not exists (select from pg_roles where rolname = 'luxora_app') then create role luxora_app login; end if;
+end $$;
+drop database if exists luxora_restoring;
+create database luxora_restoring;
+SQL
+docker compose exec -T db pg_restore -U postgres -d luxora_restoring --exit-on-error <"$file"
+sql -d postgres <<'SQL'
+drop database luxora with (force);
+alter database luxora_restoring rename to luxora;
+SQL
+docker compose up -d --wait
+echo "Restored $file"

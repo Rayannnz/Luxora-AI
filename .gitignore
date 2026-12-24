@@ -1,0 +1,18 @@
+# Secrets and local settings. Never commit real keys.
+.env
+.env.*
+!.env.example
+
+# Tool output
+.playwright-mcp/
+*.log
+.claude/worktrees/
+graphify-out/
+
+# Go
+backend/bin/
+backend/tmp/
+
+# OS
+.DS_Store
+Thumbs.db

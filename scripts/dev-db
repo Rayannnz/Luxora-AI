@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# The one PostgreSQL container used by the tests and by local runs of the backend.
+#
+#   scripts/dev-db up      start it (safe to repeat)
+#   scripts/dev-db down    stop and remove it; the data volume stays
+#   scripts/dev-db reset   remove it and its data
+#
+# Each test creates its own database in this server, so tests can run in parallel.
+set -euo pipefail
+
+case "${1:-up}" in
+  up)
+    docker network inspect luxora-dev >/dev/null 2>&1 || docker network create luxora-dev >/dev/null
+    if docker inspect luxora-dev-db >/dev/null 2>&1; then
+      docker start luxora-dev-db >/dev/null
+    else
+      docker run -d --name luxora-dev-db --network luxora-dev --restart unless-stopped \
+        -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:5432:5432 \
+        -v luxora-dev-db:/var/lib/postgresql/data \
+        postgres:17 -c max_connections=400 >/dev/null
+    fi
+    until docker exec luxora-dev-db pg_isready -U postgres >/dev/null 2>&1; do sleep 0.5; done
+    echo "dev database ready: container luxora-dev-db, 127.0.0.1:5432, user postgres"
+    ;;
+  down)
+    docker rm -f luxora-dev-db >/dev/null 2>&1 || true
+    echo "dev database stopped"
+    ;;
+  reset)
+    docker rm -f luxora-dev-db >/dev/null 2>&1 || true
+    docker volume rm luxora-dev-db >/dev/null 2>&1 || true
+    echo "dev database and its data removed"
+    ;;
+  *)
+    echo "usage: scripts/dev-db up|down|reset" >&2
+    exit 2
+    ;;
+esac

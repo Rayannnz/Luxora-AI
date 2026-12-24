@@ -1,0 +1,296 @@
+import type { Page } from "@playwright/test";
+
+import { auditRow, card, expect, firmDate, notice, test } from "./support";
+
+// Changes the copy: every tab keeps something of what is saved here. The firm stays open and its AI stays the stand-in,
+// so the monitor goes on working, but a test that needs the demo's own settings must run before this file.
+// Many steps in one test: on a busy machine they need more than the usual half minute.
+test.describe.configure({ timeout: 60_000 });
+
+async function open(page: Page, tab: string) {
+  await page.goto("/dashboard/settings");
+  await page.getByRole("tab", { name: tab }).click();
+  await expect(page.getByRole("tabpanel", { name: tab })).toBeVisible();
+}
+
+test.describe("AI provider", () => {
+  const address = (page: Page) => page.getByRole("textbox", { name: "Endpoint address" });
+  const key = (page: Page) => page.getByRole("textbox", { name: "Key", exact: true });
+  const saveButton = (page: Page) => page.getByRole("button", { name: "Save AI settings" });
+
+  test("refuses values that cannot work and names each wrong field", async ({ page }) => {
+    await open(page, "AI provider");
+    await page.getByRole("textbox", { name: "Model name" }).fill(" ");
+    await address(page).fill("standins:8080");
+    await page.getByRole("spinbutton", { name: "Timeout (seconds)" }).fill("4");
+    await page.getByRole("spinbutton", { name: "Context size (tokens)" }).fill("1000");
+    await page.getByRole("spinbutton", { name: "AI jobs at once" }).fill("33");
+    await saveButton(page).click();
+
+    const form = page.getByRole("tabpanel");
+    await expect(form.getByRole("alert")).toHaveText([
+      "Enter an address that starts with http:// or https://.",
+      "Enter the model name.",
+      "Must be at least 5.",
+      "Must be at least 1024.",
+      "Must be at most 32.",
+    ]);
+    await page.getByRole("spinbutton", { name: "Context size (tokens)" }).fill("2048.5");
+    await expect(form.getByRole("alert").filter({ hasText: "Use a whole number." })).toBeVisible();
+    await page.getByRole("spinbutton", { name: "Context size (tokens)" }).fill("");
+    await expect(form.getByRole("alert").filter({ hasText: "Enter the context size as a number." })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("textbox", { name: "Model name" })).toHaveValue("stand-in");
+    await expect(address(page)).toHaveValue("http://standins:8080/v1");
+  });
+
+  test("saves a limit without a question, and keeps it", async ({ page }) => {
+    await open(page, "AI provider");
+    await page.getByRole("spinbutton", { name: "Timeout (seconds)" }).fill("90");
+    await saveButton(page).click();
+    await expect(notice(page, "Saved AI settings: Local model (Ollama)")).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("spinbutton", { name: "Timeout (seconds)" })).toHaveValue("90");
+  });
+
+  test("runs the evaluation, and calls its result out of date once the address changes", async ({ page }) => {
+    test.setTimeout(120_000);
+    await open(page, "AI provider");
+    const evaluation = card(page, "Evaluation");
+    await expect(evaluation).toContainText("Not evaluated");
+    await evaluation.getByRole("button", { name: "Run evaluation" }).click();
+    // The screen follows the run by itself.
+    await expect(evaluation).toContainText(/\d+ of \d+ cases passed/, { timeout: 90_000 });
+    await expect(evaluation).toContainText("Local model (Ollama), stand-in");
+    await page.reload();
+    const result = (await evaluation.getByText(/\d+ of \d+ cases passed/).innerText()).replace(" cases", "");
+    await expect(evaluation.getByText(result, { exact: true })).toBeVisible();
+
+    // The address decides where the firm's data goes, so a change is asked about first.
+    await address(page).fill("http://standins:8080/v1/second");
+    await saveButton(page).click();
+    const question = page.getByRole("alertdialog", { name: "Change the endpoint address?" });
+    await expect(question).toContainText("Email and matter content will be sent to http://standins:8080/v1/second.");
+    await question.getByRole("button", { name: "Cancel" }).click();
+    await page.reload();
+    await expect(address(page)).toHaveValue("http://standins:8080/v1");
+    await expect(evaluation.getByText("Out of date")).toHaveCount(0);
+
+    await address(page).fill("http://standins:8080/v1/second");
+    await saveButton(page).click();
+    await question.getByRole("button", { name: "Change address" }).click();
+    await expect(notice(page, "Saved AI settings: Local model (Ollama)")).toBeVisible();
+    await page.reload();
+    await expect(address(page)).toHaveValue("http://standins:8080/v1/second");
+    await expect(evaluation.getByText("Out of date")).toBeVisible();
+    await expect(evaluation).toContainText("Not evaluated since the provider was changed.");
+    await expect(await auditRow(page, "AI settings saved. The endpoint changed.")).toContainText("Alex Morgan");
+  });
+
+  // The key goes to an address under .example, which no computer has, so nothing can be sent anywhere.
+  test("asks for a cloud provider's key, never shows it again and does not take it to a new address", async ({
+    page,
+  }) => {
+    await open(page, "AI provider");
+    const local = await address(page).inputValue();
+    await page.getByRole("radio", { name: /AWS Bedrock/ }).click();
+    await address(page).fill("https://ai.bedrock.example/v1");
+    await saveButton(page).click();
+    await expect(page.getByRole("alert").filter({ hasText: "A cloud provider needs a key." })).toBeVisible();
+
+    await key(page).fill("invented-key-20261224");
+    await saveButton(page).click();
+    const question = page.getByRole("alertdialog", { name: "Change the AI provider to AWS Bedrock?" });
+    await expect(question).toContainText("Email and matter content will be sent to https://ai.bedrock.example/v1.");
+    await question.getByRole("button", { name: "Change provider" }).click();
+    await expect(notice(page, "Saved AI settings: AWS Bedrock")).toBeVisible();
+
+    try {
+      const answer = await page.reload();
+      expect(await answer?.text()).not.toContain("invented-key");
+      await expect(page.getByRole("radio", { name: /AWS Bedrock/ })).toBeChecked();
+      await expect(key(page)).toHaveValue("");
+      await expect(key(page)).toHaveAttribute("placeholder", "Leave empty to keep the saved key");
+
+      await address(page).fill("https://other.bedrock.example/v1");
+      await expect(page.getByText(/Type the key again/)).toBeVisible();
+      await saveButton(page).click();
+      await expect(page.getByRole("alert").filter({ hasText: "A cloud provider needs a key." })).toBeVisible();
+    } finally {
+      await page.reload();
+      await page.getByRole("radio", { name: /Local model/ }).click();
+      await address(page).fill(local);
+      await saveButton(page).click();
+      await page.getByRole("button", { name: "Change provider" }).click();
+      await expect(notice(page, "Saved AI settings: Local model (Ollama)")).toBeVisible();
+    }
+    // Choosing a provider is on record (PRD FR-14), and the key is not.
+    await expect(await auditRow(page, "Provider changed from local to bedrock.")).toContainText("Alex Morgan");
+    await expect(await auditRow(page, "invented-key")).toHaveCount(0);
+  });
+});
+
+test.describe("Business hours", () => {
+  test("refuses a day that ends before it begins and a week without a day", async ({ page }) => {
+    await open(page, "Business hours");
+    const panel = page.getByRole("tabpanel");
+    await panel.getByLabel("Opens at").fill("18:00");
+    await panel.getByLabel("Closes at").fill("09:00");
+    for (const day of await panel.getByRole("checkbox").all()) await day.uncheck();
+    await panel.getByRole("button", { name: "Save business hours" }).click();
+    await expect(panel.getByRole("alert")).toHaveText([
+      "The closing time must be after the opening time.",
+      "Choose at least one day.",
+    ]);
+    await open(page, "Business hours");
+    await expect(panel.getByLabel("Closes at")).toHaveValue("23:59");
+    await expect(panel.getByRole("checkbox", { checked: true })).toHaveCount(7);
+  });
+
+  test("keeps the hours, the days and the timezone that are saved", async ({ page }) => {
+    // A day off that is not near today, so the firm stays open while the tests run.
+    const dayOff = new Date(firmDate(3)).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
+    await open(page, "Business hours");
+    const panel = page.getByRole("tabpanel");
+    const timezone = panel.getByRole("combobox", { name: "Timezone" });
+    const save = panel.getByRole("button", { name: "Save business hours" });
+    await panel.getByLabel("Closes at").fill("23:58");
+    await panel.getByRole("checkbox", { name: dayOff }).uncheck();
+    await timezone.selectOption("America/Chicago");
+    await save.click();
+    await expect(notice(page, "Saved business hours")).toBeVisible();
+
+    await open(page, "Business hours");
+    await expect(panel.getByLabel("Opens at")).toHaveValue("00:00");
+    await expect(panel.getByLabel("Closes at")).toHaveValue("23:58");
+    await expect(panel.getByRole("checkbox", { name: dayOff })).not.toBeChecked();
+    await expect(panel.getByRole("checkbox", { checked: true })).toHaveCount(6);
+    await expect(timezone).toHaveValue("America/Chicago");
+    await expect(await auditRow(page, "Business hours set to 00:00 to 23:58")).toContainText("America/Chicago");
+
+    await open(page, "Business hours");
+    await timezone.selectOption("America/New_York");
+    await save.click();
+    await expect(notice(page, "Saved business hours")).toBeVisible();
+  });
+});
+
+test("Email format keeps the sign-off and the footer, and refuses to be without a sign-off", async ({ page }) => {
+  await open(page, "Email format");
+  const panel = page.getByRole("tabpanel");
+  const signOff = panel.getByRole("textbox", { name: "Sign-off line" });
+  const footer = panel.getByRole("textbox", { name: "Footer and confidentiality notice" });
+  const rule = panel.getByRole("textbox", { name: "Follow-up task name contains" });
+  const save = panel.getByRole("button", { name: "Save email format" });
+  await signOff.fill("");
+  await rule.fill(" ");
+  await save.click();
+  await expect(panel.getByRole("alert")).toHaveText([
+    "Enter the sign-off line.",
+    "Enter the text that a follow-up task name contains.",
+  ]);
+
+  const notes = "Confidential.\nOffice hours: <b>9 to 7</b> & by appointment.";
+  await signOff.fill("Sample Law Closing Team");
+  await footer.fill(notes);
+  await rule.fill("Follow up");
+  await save.click();
+  await expect(notice(page, "Saved the email format")).toBeVisible();
+  await open(page, "Email format");
+  await expect(signOff).toHaveValue("Sample Law Closing Team");
+  await expect(footer).toHaveValue(notes);
+  await expect(rule).toHaveValue("Follow up");
+});
+
+test.describe("Clio and Gmail", () => {
+  test("refuses one Clio field for two uses, no attorney role and a check more often than each minute", async ({
+    page,
+  }) => {
+    await open(page, "Clio and Gmail");
+    const panel = page.getByRole("tabpanel");
+    // One field cannot mean both: "Yes" in it would make every dead matter a bank closing.
+    await panel.getByRole("textbox", { name: "Bank closing field" }).fill("dead");
+    await panel.getByRole("button", { name: "Remove Seller Attorney" }).click();
+    await panel.getByRole("button", { name: "Remove Buyer Attorney" }).click();
+    await panel.getByRole("spinbutton", { name: "Check Gmail every (seconds)" }).fill("59");
+    await panel.getByRole("button", { name: "Save Clio settings" }).click();
+    await expect(panel.getByRole("alert")).toHaveText([
+      "Another setting above already uses this field.",
+      "Add at least one role.",
+      "Must be at least 60.",
+    ]);
+    await open(page, "Clio and Gmail");
+    await expect(panel.getByRole("textbox", { name: "Bank closing field" })).toHaveValue("BANK CLOSING");
+    await expect(panel.getByRole("listitem")).toHaveText(["Seller Attorney", "Buyer Attorney"]);
+  });
+
+  test("keeps a field name, the roles and the interval", async ({ page }) => {
+    await open(page, "Clio and Gmail");
+    const panel = page.getByRole("tabpanel");
+    const newRole = panel.getByRole("textbox", { name: "Roles of the other side's attorney" });
+    await panel.getByRole("textbox", { name: "Title company field" }).fill("TITLE AGENCY");
+    await panel.getByRole("textbox", { name: "Lender attorney field" }).fill("");
+    await panel.getByRole("spinbutton", { name: "Check Gmail every (seconds)" }).fill("120");
+    await newRole.fill("Co-op Attorney");
+    await newRole.press("Enter");
+    // Capital letters do not matter, so this one is in the list already.
+    await newRole.fill("seller attorney");
+    await panel.getByRole("button", { name: "Add role" }).click();
+    // Typed but not added: it is meant to be saved too.
+    await newRole.fill("Estate Attorney");
+    await panel.getByRole("button", { name: "Save Clio settings" }).click();
+    await expect(notice(page, "Saved the Clio settings")).toBeVisible();
+
+    await open(page, "Clio and Gmail");
+    await expect(panel.getByRole("textbox", { name: "Title company field" })).toHaveValue("TITLE AGENCY");
+    await expect(panel.getByRole("textbox", { name: "Lender attorney field" })).toHaveValue("");
+    await expect(panel.getByRole("spinbutton", { name: "Check Gmail every (seconds)" })).toHaveValue("120");
+    await expect(panel.getByRole("listitem")).toHaveText([
+      "Seller Attorney",
+      "Buyer Attorney",
+      "Co-op Attorney",
+      "Estate Attorney",
+    ]);
+    // The mailbox's card follows the interval.
+    await page.goto("/dashboard/connections");
+    await expect(card(page, "Closings mailbox")).toContainText(/Checked every (120 seconds|2 minutes)/);
+  });
+});
+
+test.describe("Automatic sending", () => {
+  const reminders = (page: Page) => page.getByRole("switch", { name: "Send reminders" });
+  const answers = (page: Page) => page.getByRole("switch", { name: "Send answers" });
+
+  test("is off, and saying no to the question leaves it off", async ({ page }) => {
+    await open(page, "Automatic sending");
+    await expect(reminders(page)).not.toBeChecked();
+    await expect(answers(page)).not.toBeChecked();
+
+    await reminders(page).click();
+    const question = page.getByRole("alertdialog", { name: "Send reminders automatically?" });
+    await expect(question).toContainText("without a person reading them first");
+    await question.getByRole("button", { name: "Cancel" }).click();
+    await expect(question).toBeHidden();
+    await expect(reminders(page)).not.toBeChecked();
+
+    // The same with the keyboard: the safe answer has the focus, and it goes back to the switch.
+    await answers(page).focus();
+    await page.keyboard.press("Space");
+    const second = page.getByRole("alertdialog", { name: "Send answers automatically?" });
+    await expect(second).toContainText("without a person reading them first");
+    await expect(second.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(second).toBeHidden();
+    await expect(answers(page)).toBeFocused();
+
+    await open(page, "Automatic sending");
+    await expect(reminders(page)).not.toBeChecked();
+    await expect(answers(page)).not.toBeChecked();
+    await expect(await auditRow(page, "settings.sending_changed")).toHaveCount(0);
+  });
+
+  test("each switch asks before it goes on, is kept, and goes off without a question", async ({ page }) => {
+    await open(page, "Automatic sending");
+    await answers(page).click();
+    await page
+      .g

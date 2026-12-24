@@ -1,0 +1,80 @@
+{
+  "connections": [
+    {
+      "id": "gmail-closings",
+      "provider": "Gmail",
+      "name": "Closings mailbox",
+      "account": "closings@example.com",
+      "status": "connected",
+      "note": "Reminders are sent from this mailbox.",
+      "permissions": [
+        "Read messages and threads",
+        "Create and update drafts",
+        "Apply labels"
+      ],
+      "lastCheckedAt": "2026-12-23T14:41:12Z",
+      "checkedEvery": "Checked every 60 seconds",
+      "sendsReminders": true,
+      "canRemove": false
+    },
+    {
+      "id": "gmail-bank-closings",
+      "provider": "Gmail",
+      "name": "Bank Closings mailbox",
+      "account": "bankclosings@example.com",
+      "status": "needs_reconnecting",
+      "note": "Google stopped accepting the saved access on Dec 21. Reconnect this mailbox to resume its checks.",
+      "permissions": [
+        "Read messages and threads",
+        "Create and update drafts",
+        "Apply labels"
+      ],
+      "lastCheckedAt": "2026-12-22T01:14:40Z",
+      "checkedEvery": "Checked every 60 seconds",
+      "sendsReminders": false,
+      "canRemove": false
+    },
+    {
+      "id": "gmail-general",
+      "provider": "Gmail",
+      "name": "General mailbox",
+      "account": null,
+      "status": "not_connected",
+      "note": null,
+      "permissions": [],
+      "lastCheckedAt": null,
+      "checkedEvery": "Checked every 60 seconds",
+      "sendsReminders": false,
+      "canRemove": true
+    },
+    {
+      "id": "clio",
+      "provider": "Clio",
+      "name": "Clio Manage",
+      "account": "Firm account",
+      "status": "connected",
+      "note": null,
+      "permissions": [
+        "Read tasks, matters, contacts and custom fields",
+        "Create tasks",
+        "Add matter notes"
+      ],
+      "lastCheckedAt": "2026-12-23T14:30:05Z",
+      "checkedEvery": "Checked every 15 minutes during business hours",
+      "sendsReminders": false,
+      "canRemove": false
+    }
+  ],
+  "labels": [
+    {
+      "label": "Task Draft (Clio)",
+      "found": true,
+      "mailbox": "closings@example.com"
+    },
+    {
+      "label": "Email Replies",
+      "found": false,
+      "mailbox": "closings@example.com"
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "id": "u-1",
+  "name": "Alex Morgan",
+  "email": "alex.morgan@example.com",
+  "role": "administrator",
+  "firmName": "Sample Law Firm",
+  "mustConfirmFirm": false,
+  "addedBy": ""
+}

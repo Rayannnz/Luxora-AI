@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Creates .env in the repository's root from .env.example, with fresh random secrets.
+#
+#   deploy/make-env          a firm's own installation
+#   deploy/make-env ollama   the same, with a local AI model
+#   deploy/make-env local    an installation on one PC, opened only there: no HTTPS needed
+#   deploy/make-env demo     the demo: no real Gmail, Clio or AI account
+#   deploy/make-env trial    a trial with a real Gmail mailbox, and a stand-in Clio
+#
+# It never overwrites an existing .env: the secrets in it cannot be recovered.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+mode="${1:-firm}"
+case "$mode" in firm | ollama | local | demo | trial) ;; *)
+  echo "usage: deploy/make-env [ollama | local | demo | trial]" >&2
+  exit 2
+  ;;
+esac
+if [ -e .env ]; then
+  echo ".env already exists. Move it away first if you really want new secrets." >&2
+  exit 1
+fi
+
+umask 077
+new=".env.new.$$"
+trap 'rm -f "$new"' EXIT
+cp .env.example "$new"
+put() { # name value
+  grep -q "^$1=" "$new" || { echo "$1 is not in .env.example" >&2; exit 1; }
+  sed "s|^$1=.*|$1=$2|" "$new" >"$new.sed"
+  mv "$new.sed" "$new"
+}
+random_hex() { head -c 24 /dev/urandom | od -An -v -tx1 | tr -d ' \n'; }
+
+put LUXORA_DB_OWNER_PASSWORD "$(random_hex)"
+put LUXORA_APP_DB_PASSWORD "$(random_hex)"
+put LUXORA_SECRET_KEY "$(head -c 32 /dev/urandom | base64 | tr -d '\n')"
+case "$mode" in
+  ollama)
+    put COMPOSE_PROFILES ollama
+    put LUXORA_AI_ALLOW_PRIVATE_ADDRESSES 1
+    ;;
+  local)
+    # "prod" insists on HTTPS, which a web app opened only at localhost does not need.
+    put LUXORA_ENV dev
+    # Not "localhost": Clio accepts a plain-HTTP return address only at 127.0.0.1.
+    put LUXORA_WEB_URL http://127.0.0.1:3100
+    # A model on this machine, such as Ollama, is at a private address.
+    put LUXORA_AI_ALLOW_PRIVATE_ADDRESSES 1
+    ;;
+  demo)
+    put COMPOSE_PROFILES demo
+    # Containers and data of its own, so a demo never mixes with a real installation.
+    put COMPOSE_PROJECT_NAME luxora-demo
+    put LUXORA_ENV dev
+    put LUXORA_AI_ALLOW_PRIVATE_ADDRESSES 1
+    put LUXORA_DEV_LOGIN alex.morgan@example.com
+    put LUXORA_STANDIN_GMAIL_URL http://standins:8080
+    put LUXORA_STANDIN_CLIO_URL http://standins:8080
+    ;;
+  trial)
+    # The stand-ins service is part of the demo profile. With no stand-in mailbox named, it
+    # serves Clio and the AI only.
+    put COMPOSE_PROFILES demo
+    put COMPOSE_PROJECT_NAME luxora-trial
+    put LUXORA_ENV dev
+    put LUXORA_AI_ALLOW_PRIVATE_ADDRESSES 1
+    put LUXORA_STANDIN_CLIO_URL http://standins:8080
+    # Not "localhost": Clio accepts a plain-HTTP return address only at 127.0.0.1.
+    put LUXORA_WEB_URL http://127.0.0.1:3100
+    ;;
+esac
+chmod 600 "$new"
+mv "$new" .env
+echo "Created .env ($mode). Keep a copy of it somewhere safe."
+if [ "$mode" = trial ]; then
+  echo "Before the first start, fill in these four in .env (deploy/README.md says how):"
+  echo "  LUXORA_GOOGLE_CLIENT_ID, LUXORA_GOOGLE_CLIENT_SECRET, LUXORA_TRIAL_ADMIN_EMAIL, LUXORA_TRIAL_CONTACT_EMAIL"
+fi

@@ -1,0 +1,99 @@
+{
+  "ai": {
+    "provider": "local",
+    "endpoint": "http://ollama:11434/v1",
+    "model": "qwen2.5:14b",
+    "apiKey": "",
+    "hasSavedKey": false,
+    "timeoutSeconds": 120,
+    "contextTokens": 16384,
+    "concurrentJobs": 1
+  },
+  "aiEvaluations": [
+    {
+      "status": "failed",
+      "provider": "local",
+      "endpoint": "http://ollama:11434/v1",
+      "model": "qwen2.5:14b",
+      "total": 12,
+      "answered": 3,
+      "passed": 3,
+      "problem": "The provider could not be reached. Check the address and that it is running.",
+      "startedAt": "2026-12-22T15:05:00Z",
+      "finishedAt": null,
+      "current": true
+    },
+    {
+      "status": "finished",
+      "provider": "local",
+      "endpoint": "http://ollama:11434/v1",
+      "model": "qwen2.5:14b",
+      "total": 12,
+      "answered": 12,
+      "passed": 11,
+      "problem": "",
+      "startedAt": "2026-12-19T15:00:00Z",
+      "finishedAt": "2026-12-19T15:09:30Z",
+      "current": true
+    }
+  ],
+  "businessHours": {
+    "timezone": "America/New_York",
+    "opensAt": "09:00",
+    "closesAt": "19:00",
+    "days": [
+      "mon",
+      "tue",
+      "wed",
+      "thu",
+      "fri"
+    ]
+  },
+  "emailFormat": {
+    "signOffLine": "Baksh Law Closing",
+    "footer": "This email and any attachments are confidential and intended only for the named recipient. If you received it in error, please notify the sender and delete it.",
+    "followUpTaskRule": "follow up"
+  },
+  "sending": {
+    "reminders": false,
+    "answers": false
+  },
+  "clio": {
+    "lawFirmName": "LAW FIRM NAME",
+    "lawFirmEmail": "LAW FIRM EMAIL ADDRESS",
+    "lawFirmTelephone": "LAW FIRM TELEPHONE",
+    "titleCompany": "TITLE COMPANY",
+    "lenderAttorney": "LENDER ATTORNEY",
+    "specialInstructions": "SPECIAL INSTRUCTIONS",
+    "dead": "DEAD",
+    "bankClosing": "BANK CLOSING",
+    "attorneyRoles": [
+      "Seller Attorney",
+      "Buyer Attorney"
+    ],
+    "gmailPollSeconds": 60
+  },
+  "instructions": [
+    {
+      "version": "v4",
+      "createdAt": "2026-12-15T16:20:00Z",
+      "createdBy": "Alex Morgan",
+      "active": true,
+      "text": "Write a short, polite reminder for the existing email thread.\n\n- One or two short sentences: say what is being followed up and ask for an update.\n- Use only facts from the thread and the outstanding items.\n- Keep a neutral tone. Do not press, apologise or explain the firm's reasons.\n- Never copy internal notes, amounts or staff names from the Clio task description.\n- If the context is not enough to write the email, say so and ask for human review.\n\nThe program adds the greeting, \"Regards,\" and the firm's sign-off line itself, and addresses the draft to the recipients of the firm's most recent message."
+    },
+    {
+      "version": "v3",
+      "createdAt": "2026-12-02T19:05:00Z",
+      "createdBy": "Alex Morgan",
+      "active": false,
+      "text": "Write a short, polite reminder for the existing email thread.\n\n- One or two short sentences asking for an update on the outstanding items.\n- Use only facts from the thread."
+    },
+    {
+      "version": "v2",
+      "createdAt": "2026-11-18T15:40:00Z",
+      "createdBy": "Riley Chen",
+      "active": false,
+      "text": "Write a polite reminder in the existing email thread, asking for an update on the outstanding items."
+    }
+  ]
+}

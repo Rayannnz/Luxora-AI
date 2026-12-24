@@ -1,0 +1,5 @@
+# Unix line endings everywhere. Without this, git on Windows checks files out with CRLF,
+# which the web app's formatter (Biome) rejects.
+* text=auto eol=lf
+*.pdf binary
+*.png binary

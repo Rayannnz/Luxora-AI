@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Runs the API in a container on http://localhost:8080.
+#
+#   scripts/dev-api up         the stub API: every answer comes from the contract files
+#   scripts/dev-api up real    the real API on the dev database, with the sample firm,
+#                              signed in as its sample administrator. Every request it gets
+#                              counts as that administrator, so it listens on this machine
+#                              only and is for development only.
+#   scripts/dev-api down       stop it
+#   scripts/dev-api logs       show its output
+#
+# It runs as a container because servers started as background shell jobs do not stay up on
+# the development machine. "real" needs scripts/dev-db up first.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+src="$(cd "$root/backend" && { pwd -W 2>/dev/null || pwd; })"
+
+case "${1:-up}" in
+  up)
+    docker network inspect luxora-dev >/dev/null 2>&1 || docker network create luxora-dev >/dev/null
+    docker rm -f luxora-dev-api >/dev/null 2>&1 || true
+    if [ "${2:-stub}" = real ]; then
+      docker exec luxora-dev-db psql -U postgres -tAc "select 1 from pg_database where datname = 'luxora'" | grep -q 1 ||
+        docker exec luxora-dev-db createdb -U postgres luxora
+      # A key for this machine's development database only. A real installation makes its
+      # own with: openssl rand -base64 32
+      settings=(
+        -e "LUXORA_DATABASE_OWNER_URL=postgres://postgres:postgres@luxora-dev-db:5432/luxora?sslmode=disable"
+        -e "LUXORA_DATABASE_URL=postgres://luxora_app:luxora_app@luxora-dev-db:5432/luxora?sslmode=disable"
+        -e LUXORA_APP_DB_PASSWORD=luxora_app
+        -e LUXORA_SECRET_KEY=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+        -e LUXORA_DEV_LOGIN=alex.morgan@example.com
+        # Set this to 1 in your own shell to let the sample firm use a model on this machine.
+        -e "LUXORA_AI_ALLOW_PRIVATE_ADDRESSES=${LUXORA_AI_ALLOW_PRIVATE_ADDRESSES:-}"
+      )
+      command='go run ./cmd/luxora migrate && go run ./cmd/luxora seed-dev && exec go run ./cmd/luxora api'
+      name="real API"
+    else
+      settings=(-e LUXORA_STUB_API=1)
+      command='exec go run ./cmd/luxora api'
+      name="stub API"
+    fi
+    MSYS_NO_PATHCONV=1 docker run -d --name luxora-dev-api --network luxora-dev \
+      -p 127.0.0.1:8080:8080 -v "$src:/src" -w /src \
+      -v luxora-gomod:/go/pkg/mod -v luxora-gocache:/root/.cache/go-build \
+      -e LUXORA_HTTP_ADDR=:8080 "${settings[@]}" \
+      golang:1.27 sh -c "$command" >/dev/null
+    for _ in $(seq 1 180); do
+      if curl -fsS -o /dev/null http://localhost:8080/healthz 2>/dev/null; then
+        echo "$name ready: http://localhost:8080"
+        exit 0
+      fi
+      sleep 1
+    done
+    echo "the API did not start; see: scripts/dev-api logs" >&2
+    exit 1
+    ;;
+  down)
+    docker rm -f luxora-dev-api >/dev/null 2>&1 || true
+    echo "API stopped"
+    ;;
+  logs)
+    docker logs --tail 50 luxora-dev-api
+    ;;
+  *)
+    echo "usage: scripts/dev-api up [real] | down | logs" >&2
+    exit 2
+    ;;
+esac

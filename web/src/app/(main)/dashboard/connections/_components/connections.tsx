@@ -1,0 +1,220 @@
+"use client";
+
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { formatDateTime } from "@/lib/utils";
+
+import { ConfirmButton } from "../../_components/confirm-button";
+import { type GmailLabel, GmailLabelBadge, StatusBadge, type Tone } from "../../_components/status-badges";
+import { useAction } from "../../_components/use-action";
+import { createGmailLabel, disconnect, removeMailbox, sendRemindersFrom } from "./actions";
+import type { Connection, ConnectionStatus, ConnectionsData } from "./data";
+import { MailboxDialog } from "./mailbox-dialog";
+
+const STATUSES: Record<ConnectionStatus, { label: string; tone: Tone }> = {
+  connected: { label: "Connected", tone: "success" },
+  needs_reconnecting: { label: "Needs reconnecting", tone: "danger" },
+  not_connected: { label: "Not connected", tone: "neutral" },
+};
+
+/** Leaves for Google's or Clio's own page, so it is a form and not a Server Action. */
+function ConnectButton({ connection, children }: { connection: Connection; children: string }) {
+  return (
+    <form method="post" action="/connect/start">
+      <input type="hidden" name="id" value={connection.id} />
+      <Button type="submit" aria-label={`${children} ${connection.name}`}>
+        {children}
+      </Button>
+    </form>
+  );
+}
+
+function ConnectionCard({ connection }: { connection: Connection }) {
+  const { pending, run } = useAction();
+  const status = STATUSES[connection.status];
+  const isLinked = connection.status !== "not_connected";
+  const isMailbox = connection.provider === "Gmail";
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="leading-none">{connection.name}</CardTitle>
+        <CardDescription className="break-all">{connection.account ?? "No account connected"}</CardDescription>
+        <CardAction>
+          <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+        </CardAction>
+      </CardHeader>
+      <CardContent className="flex flex-1 flex-col gap-3 text-sm">
+        {isMailbox && (
+          <div>
+            <StatusBadge tone={connection.sendsReminders ? "info" : "neutral"}>
+              {connection.sendsReminders ? "Sends reminders" : "Does not send reminders"}
+            </StatusBadge>
+          </div>
+        )}
+        {connection.note && (
+          <p className={connection.status === "needs_reconnecting" ? "text-destructive" : "text-muted-foreground"}>
+            {connection.note}
+          </p>
+        )}
+        {isLinked && (
+          <>
+            <div>
+              <div className="text-muted-foreground">Last successful check</div>
+              <div className="tabular-nums">
+                {connection.lastCheckedAt ? formatDateTime(connection.lastCheckedAt) : "Never"}
+              </div>
+              <div className="text-muted-foreground text-xs">{connection.checkedEvery}</div>
+            </div>
+            <div>
+              <div className="text-muted-foreground">Access granted</div>
+              <ul className="list-inside list-disc">
+                {connection.permissions.map((permission) => (
+                  <li key={permission}>{permission}</li>
+                ))}
+              </ul>
+            </div>
+          </>
+        )}
+      </CardContent>
+      <CardFooter className="flex-wrap gap-2">
+        {connection.status === "not_connected" && <ConnectButton connection={connection}>Connect</ConnectButton>}
+        {connection.status === "needs_reconnecting" && <ConnectButton connection={connection}>Reconnect</ConnectButton>}
+        {isLinked && (
+          <ConfirmButton
+            variant="outline"
+            disabled={pending}
+            title={`Disconnect ${connection.name}?`}
+            description="The system stops reading this account and can no longer create drafts, send email or make changes in it. You can connect it again at any time."
+            confirmLabel="Disconnect"
+            onConfirm={() => run(() => disconnect(connection.id), `Disconnected ${connection.name}`)}
+          >
+            Disconnect
+          </ConfirmButton>
+        )}
+        {isMailbox && connection.status === "connected" && !connection.sendsReminders && (
+          <ConfirmButton
+            variant="outline"
+            disabled={pending}
+            title={`Send reminders from ${connection.name}?`}
+            description="From now on the system looks for follow-up conversations in this mailbox only, and writes the reminders here, as drafts or as sent email, whichever is chosen in Settings. It does not find conversations that are only in another mailbox."
+            confirmLabel="Send reminders from here"
+            onConfirm={() =>
+              run(() => sendRemindersFrom(connection.id), `Reminders are now sent from ${connection.name}`)
+            }
+          >
+            Send reminders from here
+          </ConfirmButton>
+        )}
+        {isMailbox && <MailboxDialog mailbox={connection} />}
+        {connection.canRemove && (
+          <ConfirmButton
+            variant="outline"
+            disabled={pending}
+            title={`Remove ${connection.name}?`}
+            description="This mailbox was never connected, so nothing is lost. You can add it again at any time."
+            confirmLabel="Remove"
+            onConfirm={() => run(() => removeMailbox(connection.id), `Removed ${connection.name}`)}
+          >
+            Remove
+          </ConfirmButton>
+        )}
+      </CardFooter>
+    </Card>
+  );
+}
+
+function CreateLabelButton({ mailbox, label }: { mailbox: string; label: GmailLabel }) {
+  const { pending, run } = useAction();
+
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={pending}
+      onClick={() => run(() => createGmailLabel(mailbox, label), `Created the ${label} label`)}
+    >
+      Create label
+    </Button>
+  );
+}
+
+export function Connections({ data }: { data: ConnectionsData }) {
+  const gmail = data.connections.filter((connection) => connection.provider === "Gmail");
+  const clio = data.connections.filter((connection) => connection.provider === "Clio");
+
+  return (
+    <div className="flex flex-col gap-6">
+      <section className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="text-lg font-medium">Gmail</h2>
+            <p className="text-muted-foreground text-sm">
+              Google's permission to manage drafts also allows sending. The system sends only what an administrator of
+              this firm has switched on in Settings. Everything else waits as a draft that staff send from Gmail.
+            </p>
+          </div>
+          <MailboxDialog />
+        </div>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {gmail.map((connection) => (
+            <ConnectionCard key={connection.id} connection={connection} />
+          ))}
+        </div>
+      </section>
+
+      <section className="flex flex-col gap-3">
+        <h2 className="text-lg font-medium">Gmail labels</h2>
+        <Card>
+          <CardHeader>
+            <CardTitle className="leading-none">Labels for drafts and sent email</CardTitle>
+            <CardDescription>
+              Every email the system writes to someone outside the firm gets exactly one of these labels. If a label is
+              missing, nothing is drafted or sent. A reminder then shows as an error in the daily report and is written
+              once the label exists. An answer to an email goes to Review and to Failed jobs, where an administrator can
+              replay it.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ul className="flex flex-col gap-3">
+              {data.labels.map((item) => (
+                <li
+                  key={`${item.mailbox} ${item.label}`}
+                  className="flex flex-wrap items-center justify-between gap-3 text-sm"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <GmailLabelBadge label={item.label} />
+                    <span className="text-muted-foreground break-all">in {item.mailbox}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <StatusBadge tone={item.found ? "success" : "danger"}>
+                      {item.found ? "Found" : "Missing"}
+                    </StatusBadge>
+                    {!item.found && <CreateLabelButton mailbox={item.mailbox} label={item.label} />}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      </section>
+
+      <section className="flex flex-col gap-3">
+        <h2 className="text-lg font-medium">Clio</h2>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {clio.map((connection) => (
+            <ConnectionCard key={connection.id} connection={connection} />
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}

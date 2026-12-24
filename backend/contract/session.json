@@ -1,0 +1,5 @@
+{
+  "token": "example-session-token",
+  "to": "/dashboard/daily-report",
+  "maxAgeSeconds": 604800
+}

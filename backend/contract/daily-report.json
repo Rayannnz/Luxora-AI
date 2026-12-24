@@ -1,0 +1,156 @@
+{
+  "date": "2026-12-23",
+  "startedAt": "2026-12-23T14:00:00Z",
+  "checkedAt": "2026-12-23T19:09:12Z",
+  "checking": 0,
+  "counts": {
+    "tasksRetrieved": 47,
+    "followUpsKept": 13,
+    "followUpsSkipped": 3,
+    "followUpsNotProcessed": 1
+  },
+  "errors": [
+    {
+      "source": "Clio",
+      "message": "Clio answered 429 Too Many Requests while reading matter notes for 2026-0420 · Tran purchase. Staff engagement could not be checked, so no reminder was written for that task."
+    }
+  ],
+  "responses": [
+    {
+      "id": "resp-1",
+      "matter": "2026-0398 · Okafor sale",
+      "person": "Priya Nair, Esq. (Buyer Attorney)",
+      "summary": "Sent the signed contract rider.",
+      "needsStaffAction": true
+    },
+    {
+      "id": "resp-2",
+      "matter": "2026-0431 · Lindqvist refinance",
+      "person": "Northgate Title",
+      "summary": "The title commitment will be issued on Monday.",
+      "needsStaffAction": false
+    },
+    {
+      "id": "resp-3",
+      "matter": "2026-0440 · Bennett purchase",
+      "person": "Dana Reyes, Esq. (Seller Attorney)",
+      "summary": "Asked for a one-week extension of the inspection contingency.",
+      "needsStaffAction": true
+    }
+  ],
+  "staffEngaged": [
+    {
+      "id": "eng-1",
+      "matter": "2026-0409 · Ibarra sale",
+      "person": "Tomas Varga, Esq. (Buyer Attorney)",
+      "evidence": "A message was sent in the thread today at 8:41 AM."
+    },
+    {
+      "id": "eng-2",
+      "matter": "2026-0412 · Harlow purchase",
+      "person": "Marcus Harlow (client)",
+      "evidence": "A matter note is dated today."
+    }
+  ],
+  "reminders": [
+    {
+      "id": "rem-1",
+      "person": "Dana Reyes, Esq. (Seller Attorney)",
+      "matter": "2026-0412 · Harlow purchase",
+      "reason": "Seller's disclosure statement",
+      "reminderDay": 1,
+      "label": "Task Draft (Clio)",
+      "sent": false
+    },
+    {
+      "id": "rem-2",
+      "person": "Calder Bank (lender)",
+      "matter": "2026-0431 · Lindqvist refinance",
+      "reason": "Payoff statement",
+      "reminderDay": 2,
+      "label": "Task Draft (Clio)",
+      "sent": false
+    },
+    {
+      "id": "rem-3",
+      "person": "Tomas Varga, Esq. (Buyer Attorney)",
+      "matter": "2026-0405 · Ashby sale",
+      "reason": "Mortgage commitment letter",
+      "reminderDay": 3,
+      "label": "Task Draft (Clio)",
+      "sent": false
+    },
+    {
+      "id": "rem-4",
+      "person": "Meridian Surveying",
+      "matter": "2026-0440 · Bennett purchase",
+      "reason": "Updated survey",
+      "reminderDay": 1,
+      "label": "Task Draft (Clio)",
+      "sent": false
+    }
+  ],
+  "callTasks": [
+    {
+      "id": "call-1",
+      "title": "Call Helen Brandt, Esq. - payoff authorization not received",
+      "matter": "2026-0377 · Delgado purchase",
+      "state": "proposed",
+      "detail": "Three reminder days with no reply: Dec 18, Dec 21 and Dec 22.",
+      "reviewId": "R-1042"
+    },
+    {
+      "id": "call-2",
+      "title": "Call Calder Bank - payoff letter",
+      "matter": "2026-0409 · Ibarra sale",
+      "state": "already_open",
+      "detail": "An open call task from Dec 22 was found, so no second one was created."
+    }
+  ],
+  "exceptions": [
+    {
+      "id": "exc-1",
+      "kind": "integration_error",
+      "matter": "2026-0420 · Tran purchase",
+      "task": "Follow up with seller's attorney re: closing date",
+      "detail": "Not processed: Clio answered 429 Too Many Requests while reading matter notes."
+    },
+    {
+      "id": "exc-2",
+      "kind": "no_thread",
+      "matter": "2026-0377 · Delgado purchase",
+      "task": "Follow up with lender re: payoff letter",
+      "detail": "No Gmail conversation was found in which the firm asked for the payoff letter.",
+      "reviewId": "R-1041"
+    },
+    {
+      "id": "exc-3",
+      "kind": "person_unclear",
+      "matter": "2026-0420 · Tran purchase",
+      "task": "Follow up re: survey",
+      "detail": "The task name does not say who to follow up with.",
+      "reviewId": "R-1040"
+    },
+    {
+      "id": "exc-4",
+      "kind": "excluded_matter",
+      "matter": "2026-0366 · Whitcombe sale",
+      "task": "Follow up with buyer's attorney re: deposit",
+      "detail": "Skipped: the matter's DEAD field is Yes."
+    },
+    {
+      "id": "exc-5",
+      "kind": "excluded_matter",
+      "matter": "2026-0388 · Calder Bank closing (Pruitt)",
+      "task": "Follow up with title company re: policy",
+      "detail": "Skipped: bank-closing matters wait for the firm to confirm the mailbox."
+    },
+    {
+      "id": "exc-6",
+      "kind": "excluded_matter",
+      "matter": "2026-0391 · Calder Bank closing (Osei)",
+      "task": "Follow up with borrower re: insurance binder",
+      "detail": "Skipped: bank-closing matters wait for the firm to confirm the mailbox."
+    }
+  ]
+}

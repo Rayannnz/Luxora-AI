@@ -1,0 +1,334 @@
+[
+  {
+    "id": "R-1042",
+    "kind": "clio_change",
+    "title": "Create a call task for Helen Brandt, Esq.",
+    "matter": "2026-0377 · Delgado purchase",
+    "person": "Helen Brandt, Esq. (Seller Attorney)",
+    "reason": "Three reminder days with no reply since the original request on Dec 16. No call task is open on this matter, so a call task is proposed instead of a fourth reminder.",
+    "task": "Follow up with seller's attorney re: payoff authorization",
+    "dueStatus": "overdue",
+    "label": null,
+    "createdAt": "2026-12-23T14:04:10Z",
+    "confidence": 0.96,
+    "instructionVersion": "v4",
+    "model": "qwen2.5:14b (local)",
+    "thread": [
+      {
+        "id": "msg-a1",
+        "from": "closings@example.com",
+        "to": "hbrandt@brandt-law.example.com",
+        "sentAt": "2026-12-16T15:12:00Z",
+        "body": "Dear Counsel,\n\nPlease send the seller's signed payoff authorization for 231 Fenwick Avenue so that we can order the payoff letter.\n\nRegards,\nBaksh Law Closing",
+        "fromFirm": true
+      },
+      {
+        "id": "msg-a2",
+        "from": "closings@example.com",
+        "to": "hbrandt@brandt-law.example.com",
+        "sentAt": "2026-12-18T14:31:00Z",
+        "body": "Dear Counsel,\n\nWe are following up on the seller's payoff authorization for 231 Fenwick Avenue. Could you please send it or let us know when to expect it?\n\nRegards,\nBaksh Law Closing",
+        "fromFirm": true
+      },
+      {
+        "id": "msg-a3",
+        "from": "closings@example.com",
+        "to": "hbrandt@brandt-law.example.com",
+        "sentAt": "2026-12-21T14:22:00Z",
+        "body": "Dear Counsel,\n\nWe are following up again on the seller's payoff authorization for 231 Fenwick Avenue. Please let us know its status.\n\nRegards,\nBaksh Law Closing",
+        "fromFirm": true
+      },
+      {
+        "id": "msg-a4",
+        "from": "closings@example.com",
+        "to": "hbrandt@brandt-law.example.com",
+        "sentAt": "2026-12-22T14:18:00Z",
+        "body": "Dear Counsel,\n\nThis is a further reminder about the seller's payoff authorization for 231 Fenwick Avenue. We would appreciate an update.\n\nRegards,\nBaksh Law Closing",
+        "fromFirm": true
+      }
+    ],
+    "customFields": [
+      {
+        "name": "LAW FIRM NAME",
+        "value": "Brandt Law Office",
+        "source": "Clio matter 2026-0377, custom field"
+      },
+      {
+        "name": "LAW FIRM EMAIL ADDRESS",
+        "value": "hbrandt@brandt-law.example.com",
+        "source": "Clio matter 2026-0377, custom field"
+      },
+      {
+        "name": "LAW FIRM TELEPHONE",
+        "value": "(555) 010-0142",
+        "source": "Clio matter 2026-0377, custom field"
+      },
+      {
+        "name": "DEAD",
+        "value": "No",
+        "source": "Clio matter 2026-0377, custom field"
+      },
+      {
+        "name": "BANK CLOSING",
+        "value": "No",
+        "source": "Clio matter 2026-0377, custom field"
+      },
+      {
+        "name": "Seller Attorney",
+        "value": "Helen Brandt, Esq.",
+        "source": "Clio matter 2026-0377, related contact"
+      }
+    ],
+    "evidence": [
+      {
+        "source": "Gmail",
+        "reference": "thread-18f3a2",
+        "description": "Original request sent Dec 16. Reminders sent Dec 18, Dec 21 and Dec 22. No reply."
+      },
+      {
+        "source": "Clio",
+        "reference": "task-88213",
+        "description": "Follow-up task, due Dec 18, assigned to Jordan Lee."
+      },
+      {
+        "source": "Clio",
+        "reference": "matter-2026-0377",
+        "description": "No open call task on this matter."
+      }
+    ],
+    "candidates": [],
+    "draft": null,
+    "proposedChange": {
+      "summary": "Create a task in Clio",
+      "fields": [
+        {
+          "name": "Task name",
+          "value": "Call Helen Brandt, Esq. - payoff authorization not received"
+        },
+        {
+          "name": "Priority",
+          "value": "High"
+        },
+        {
+          "name": "Due",
+          "value": "Dec 24, 2026 (next business day)"
+        },
+        {
+          "name": "Assignee",
+          "value": "Jordan Lee (assignee of the original task)"
+        },
+        {
+          "name": "Matter",
+          "value": "2026-0377 · Delgado purchase"
+        },
+        {
+          "name": "Description",
+          "value": "Reminders sent Dec 18, Dec 21 and Dec 22 with no reply. Telephone: (555) 010-0142 (LAW FIRM TELEPHONE)."
+        }
+      ],
+      "note": "The original follow-up task is not completed or edited."
+    },
+    "approvalSends": false
+  },
+  {
+    "id": "R-1041",
+    "kind": "manual",
+    "title": "No email thread found for a follow-up task",
+    "matter": "2026-0377 · Delgado purchase",
+    "person": "Calder Bank (lender)",
+    "reason": "No Gmail conversation was found in which the firm asked the lender for the payoff letter. Without a thread the system takes no action.",
+    "task": "Follow up with lender re: payoff letter",
+    "dueStatus": "due_today",
+    "label": null,
+    "createdAt": "2026-12-23T14:03:41Z",
+    "confidence": null,
+    "instructionVersion": null,
+    "model": null,
+    "thread": [],
+    "customFields": [
+      {
+        "name": "LENDER ATTORNEY",
+        "value": "Not set",
+        "source": "Clio matter 2026-0377, custom field"
+      },
+      {
+        "name": "SPECIAL INSTRUCTIONS",
+        "value": "Not set",
+        "source": "Clio matter 2026-0377, custom field"
+      }
+    ],
+    "evidence": [
+      {
+        "source": "Gmail",
+        "reference": "closings@example.com",
+        "description": "Searched for messages to the lender about a payoff letter on this matter. None found."
+      },
+      {
+        "source": "Clio",
+        "reference": "task-88240",
+        "description": "Follow-up task, due Dec 23, assigned to Sam Patel."
+      }
+    ],
+    "candidates": [],
+    "draft": null,
+    "proposedChange": null,
+    "approvalSends": false
+  },
+  {
+    "id": "R-1040",
+    "kind": "manual",
+    "title": "Follow-up task does not say who to contact",
+    "matter": "2026-0420 · Tran purchase",
+    "person": null,
+    "reason": "The task name does not name the other side's attorney, the client or a third party, so the person to remind is unclear.",
+    "task": "Follow up re: survey",
+    "dueStatus": "overdue",
+    "label": null,
+    "createdAt": "2026-12-23T14:03:12Z",
+    "confidence": null,
+    "instructionVersion": null,
+    "model": null,
+    "thread": [],
+    "customFields": [
+      {
+        "name": "TITLE COMPANY",
+        "value": "Northgate Title",
+        "source": "Clio matter 2026-0420, custom field"
+      },
+      {
+        "name": "Seller Attorney",
+        "value": "Dana Reyes, Esq.",
+        "source": "Clio matter 2026-0420, related contact"
+      }
+    ],
+    "evidence": [
+      {
+        "source": "Clio",
+        "reference": "task-88102",
+        "description": "Follow-up task, due Dec 21, assigned to Jordan Lee."
+      }
+    ],
+    "candidates": [],
+    "draft": null,
+    "proposedChange": null,
+    "approvalSends": false
+  },
+  {
+    "id": "R-1039",
+    "kind": "unclear_match",
+    "title": "Incoming email could belong to two matters",
+    "matter": null,
+    "person": "Northgate Title",
+    "reason": "The sender is the title company on two open matters and the email names neither property. The system does not attach an email to a matter it is unsure about.",
+    "task": null,
+    "dueStatus": null,
+    "label": "Email Replies",
+    "createdAt": "2026-12-23T14:41:55Z",
+    "confidence": null,
+    "instructionVersion": "v4",
+    "model": "qwen2.5:14b (local)",
+    "thread": [
+      {
+        "id": "msg-b1",
+        "from": "erin@northgate-title.example.com",
+        "to": "closings@example.com",
+        "sentAt": "2026-12-23T14:39:00Z",
+        "body": "Hi,\n\nThe commitment is ready. Should we send it to your office or directly to the lender?\n\nThanks,\nErin\nNorthgate Title",
+        "fromFirm": false
+      }
+    ],
+    "customFields": [],
+    "evidence": [
+      {
+        "source": "Gmail",
+        "reference": "thread-19c07e",
+        "description": "New thread. The subject is 'Title commitment' with no property address."
+      }
+    ],
+    "candidates": [
+      {
+        "id": "cand-1",
+        "matter": "2026-0431 · Lindqvist refinance",
+        "task": "Follow up with title company re: title commitment",
+        "confidence": 0.58,
+        "evidence": "Sender is the TITLE COMPANY contact. A follow-up task about the title commitment is open."
+      },
+      {
+        "id": "cand-2",
+        "matter": "2026-0377 · Delgado purchase",
+        "task": "Follow up with lender re: payoff letter",
+        "confidence": 0.41,
+        "evidence": "Sender is the TITLE COMPANY contact. No open task mentions a commitment."
+      }
+    ],
+    "draft": null,
+    "proposedChange": null,
+    "approvalSends": false
+  },
+  {
+    "id": "R-1038",
+    "kind": "draft_check",
+    "title": "Reply draft created, but its Gmail label could not be applied",
+    "matter": "2026-0398 · Okafor sale",
+    "person": "Priya Nair, Esq. (Buyer Attorney)",
+    "reason": "The draft was created in Gmail, but the Email Replies label does not exist in the Closings mailbox. A draft does not count as done until it has its label.",
+    "task": "Follow up with buyer's attorney re: contract rider",
+    "dueStatus": "due_today",
+    "label": "Email Replies",
+    "createdAt": "2026-12-23T14:12:30Z",
+    "confidence": 0.92,
+    "instructionVersion": "v4",
+    "model": "qwen2.5:14b (local)",
+    "thread": [
+      {
+        "id": "msg-c1",
+        "from": "closings@example.com",
+        "to": "pnair@nair-legal.example.com",
+        "sentAt": "2026-12-21T16:05:00Z",
+        "body": "Dear Counsel,\n\nPlease return the signed contract rider for 88 Cedar Street at your earliest convenience.\n\nRegards,\nBaksh Law Closing",
+        "fromFirm": true
+      },
+      {
+        "id": "msg-c2",
+        "from": "pnair@nair-legal.example.com",
+        "to": "closings@example.com",
+        "sentAt": "2026-12-23T14:08:00Z",
+        "body": "Good morning,\n\nThe signed contract rider is attached. Please confirm receipt.\n\nPriya Nair",
+        "fromFirm": false
+      }
+    ],
+    "customFields": [
+      {
+        "name": "LAW FIRM NAME",
+        "value": "Nair Legal",
+        "source": "Clio matter 2026-0398, custom field"
+      },
+      {
+        "name": "LAW FIRM EMAIL ADDRESS",
+        "value": "pnair@nair-legal.example.com",
+        "source": "Clio matter 2026-0398, custom field"
+      },
+      {
+        "name": "Buyer Attorney",
+        "value": "Priya Nair, Esq.",
+        "source": "Clio matter 2026-0398, related contact"
+      }
+    ],
+    "evidence": [
+      {
+        "source": "Gmail",
+        "reference": "thread-18e91b",
+        "description": "The buyer's attorney replied on Dec 23 with the signed rider attached."
+      },
+      {
+        "source": "Clio",
+        "reference": "task-88177",
+        "description": "Follow-up task, due Dec 23, assigned to Sam Patel."
+      }
+    ],
+    "candidates": [],
+    "draft": "Dear Counsel,\n\nWe confirm receipt of the signed contract rider for 88 Cedar Street. Thank you.\n\nRegards,\nBaksh Law Closing\n\nThis email and any attachments are confidential and intended only for the named recipient. If you received it in error, please notify the sender and delete it.",
+    "proposedChange": null,
+    "approvalSends": false
+  }
+]

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Backs up the database of the running installation to one file.
+#
+#   deploy/backup              deploy/backups/<project>-<UTC time>.dump
+#   deploy/backup <file>
+#
+# The file holds the firm's data. The saved Gmail, Clio and AI access in it is encrypted with
+# LUXORA_SECRET_KEY, which is not in the file: keep .env as well, in another place.
+set -euo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+file="${1:-}"
+if [ -z "$file" ]; then
+  project="$(cd "$root" && docker compose config | sed -n 's/^name: //p')"
+  file="$root/deploy/backups/$project-$(date -u +%Y%m%dT%H%M%SZ).dump"
+fi
+umask 077
+mkdir -p "$(dirname "$file")"
+file="$(cd "$(dirname "$file")" && pwd)/$(basename "$file")"
+if [ -e "$file" ]; then
+  echo "$file already exists." >&2
+  exit 1
+fi
+cd "$root"
+
+trap 'rm -f "$file.part"' EXIT
+docker compose exec -T db pg_dump -U postgres -d luxora --format=custom >"$file.part"
+# A dump that was cut off has no readable table of contents.
+docker compose exec -T db pg_restore --list <"$file.part" >/dev/null
+mv "$file.part" "$file"
+echo "$file"

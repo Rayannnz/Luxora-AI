@@ -1,0 +1,171 @@
+# Luxora on one machine: the database, the API, the worker and the web app.
+# How to use it: deploy/README.md. Every setting: .env.example.
+#
+#   deploy/make-env                       create .env with fresh secrets, once
+#   docker compose up -d --build --wait   start
+#
+# Only the web app is published. The API and the database are reachable from these containers only.
+name: luxora
+
+x-service: &service
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+x-backend: &backend
+  <<: *service
+  image: luxora-backend:${LUXORA_VERSION:-latest}
+  read_only: true
+  cap_drop: [ALL]
+
+# What the API and the worker need. They connect as luxora_app, never as the owner of the tables.
+x-program: &program
+  LUXORA_ENV: ${LUXORA_ENV:-prod}
+  LUXORA_DATABASE_URL: ${LUXORA_DATABASE_URL:-postgres://luxora_app:${LUXORA_APP_DB_PASSWORD:?run deploy/make-env first}@db:5432/luxora?sslmode=disable}
+  LUXORA_SECRET_KEY: ${LUXORA_SECRET_KEY:?run deploy/make-env first}
+  LUXORA_AI_ALLOW_PRIVATE_ADDRESSES: ${LUXORA_AI_ALLOW_PRIVATE_ADDRESSES:-}
+  LUXORA_AI_WORKERS: ${LUXORA_AI_WORKERS:-}
+  LUXORA_AI_JOBS_PER_FIRM: ${LUXORA_AI_JOBS_PER_FIRM:-}
+  # Sign-in with Google and the Gmail and Clio connections. Each is off while its id is empty.
+  LUXORA_WEB_URL: ${LUXORA_WEB_URL:-}
+  LUXORA_GOOGLE_CLIENT_ID: ${LUXORA_GOOGLE_CLIENT_ID:-}
+  LUXORA_GOOGLE_CLIENT_SECRET: ${LUXORA_GOOGLE_CLIENT_SECRET:-}
+  LUXORA_CLIO_CLIENT_ID: ${LUXORA_CLIO_CLIENT_ID:-}
+  LUXORA_CLIO_CLIENT_SECRET: ${LUXORA_CLIO_CLIENT_SECRET:-}
+  # The demo sets both. A trial with a real mailbox sets Clio's only. The program refuses them
+  # when LUXORA_ENV is prod.
+  LUXORA_STANDIN_GMAIL_URL: ${LUXORA_STANDIN_GMAIL_URL:-}
+  LUXORA_STANDIN_CLIO_URL: ${LUXORA_STANDIN_CLIO_URL:-}
+
+x-after-migrate: &after-migrate
+  migrate: { condition: service_completed_successfully }
+  # Only part of the demo profile, and waited for only there.
+  standins: { condition: service_healthy, required: false }
+
+services:
+  db:
+    <<: *service
+    image: postgres:17
+    environment:
+      POSTGRES_DB: luxora
+      POSTGRES_PASSWORD: ${LUXORA_DB_OWNER_PASSWORD:?run deploy/make-env first}
+    volumes: ["db:/var/lib/postgresql/data"]
+    shm_size: 128mb
+    stop_grace_period: 1m
+    healthcheck:
+      # Over TCP: while the image sets up a new database it answers on its socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "luxora"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 60s
+
+  # Brings the database up to date and exits. It connects as the owner of the tables.
+  migrate:
+    <<: *backend
+    # Built here only. Four builds of one image would end as four images, and the next `up`
+    # would replace the containers of three of them.
+    build: ./backend
+    command: ["migrate"]
+    restart: "no"
+    environment:
+      LUXORA_ENV: ${LUXORA_ENV:-prod}
+      LUXORA_DATABASE_OWNER_URL: &owner-url ${LUXORA_DATABASE_OWNER_URL:-postgres://postgres:${LUXORA_DB_OWNER_PASSWORD:?run deploy/make-env first}@db:5432/luxora?sslmode=disable}
+      LUXORA_APP_DB_PASSWORD: ${LUXORA_APP_DB_PASSWORD:?run deploy/make-env first}
+    depends_on:
+      db: { condition: service_healthy }
+
+  api:
+    <<: *backend
+    command: ["api"]
+    environment:
+      <<: *program
+      LUXORA_DEV_LOGIN: ${LUXORA_DEV_LOGIN:-}
+      # With the development login the API answers only under names it knows. The web app
+      # reaches it as "api".
+      LUXORA_DEV_LOGIN_HOSTS: api
+    depends_on: *after-migrate
+    stop_grace_period: 25s
+    healthcheck:
+      # readyz also asks the database.
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  worker:
+    <<: *backend
+    command: ["worker"]
+    environment:
+      <<: *program
+      LUXORA_ALERT_WEBHOOK_URL: ${LUXORA_ALERT_WEBHOOK_URL:-}
+    depends_on: *after-migrate
+    # Running jobs get 30 seconds to finish.
+    stop_grace_period: 40s
+    healthcheck:
+      # The worker serves no requests. While it works it keeps a connection to the database open.
+      test: ["CMD-SHELL", "netstat -tn | grep -q ESTABLISHED"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 20s
+
+  web:
+    <<: *service
+    image: luxora-web:${LUXORA_VERSION:-latest}
+    build: ./web
+    cap_drop: [ALL]
+    environment:
+      LUXORA_API_URL: http://api:8080
+    ports: ["${LUXORA_WEB_BIND:-127.0.0.1}:${LUXORA_WEB_PORT:-3100}:3100"]
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3100/robots.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  # The demo: stand-in Gmail, Clio and AI servers and the sample firm. Needs `deploy/make-env demo`.
+  # A trial with a real mailbox: only the stand-in Clio and AI, and the trial firm. Needs
+  # `deploy/make-env trial`.
+  standins:
+    <<: *backend
+    profiles: [demo]
+    command: ["standins"]
+    environment:
+      LUXORA_ENV: ${LUXORA_ENV:-prod}
+      LUXORA_DATABASE_OWNER_URL: *owner-url
+      LUXORA_STANDIN_GMAIL_URL: ${LUXORA_STANDIN_GMAIL_URL:-}
+      LUXORA_STANDIN_CLIO_URL: ${LUXORA_STANDIN_CLIO_URL:-}
+      LUXORA_TRIAL_ADMIN_EMAIL: ${LUXORA_TRIAL_ADMIN_EMAIL:-}
+      LUXORA_TRIAL_CONTACT_EMAIL: ${LUXORA_TRIAL_CONTACT_EMAIL:-}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+
+  # A local AI model. Needs LUXORA_AI_ALLOW_PRIVATE_ADDRESSES=1, which `deploy/make-env ollama` sets.
+  ollama:
+    <<: *service
+    image: ollama/ollama:${LUXORA_OLLAMA_VERSION:-latest}
+    profiles: [ollama]
+    volumes: ["ollama:/root/.ollama"]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  db:
+  ollama:

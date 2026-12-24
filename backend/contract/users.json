@@ -1,0 +1,37 @@
+[
+  {
+    "id": "u-1",
+    "name": "Alex Morgan",
+    "email": "alex.morgan@example.com",
+    "role": "administrator",
+    "lastSignInAt": "2026-12-23T13:52:00Z"
+  },
+  {
+    "id": "u-2",
+    "name": "Riley Chen",
+    "email": "riley.chen@example.com",
+    "role": "administrator",
+    "lastSignInAt": "2026-12-22T15:10:00Z"
+  },
+  {
+    "id": "u-3",
+    "name": "Jordan Lee",
+    "email": "jordan.lee@example.com",
+    "role": "staff",
+    "lastSignInAt": "2026-12-23T13:58:00Z"
+  },
+  {
+    "id": "u-4",
+    "name": "Sam Patel",
+    "email": "sam.patel@example.com",
+    "role": "staff",
+    "lastSignInAt": "2026-12-22T21:33:00Z"
+  },
+  {
+    "id": "u-5",
+    "name": "Morgan Diaz",
+    "email": "morgan.diaz@example.com",
+    "role": "staff",
+    "lastSignInAt": null
+  }
+]

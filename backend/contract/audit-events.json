@@ -1,0 +1,137 @@
+[
+  {
+    "id": "ev-216",
+    "createdAt": "2026-12-23T14:41:55Z",
+    "actorType": "system",
+    "actor": "System",
+    "event": "recommendation.queued_for_review",
+    "resource": "Review R-1039",
+    "details": "An incoming email matched two matters. No matter was attached."
+  },
+  {
+    "id": "ev-215",
+    "createdAt": "2026-12-23T14:12:31Z",
+    "actorType": "system",
+    "actor": "System",
+    "event": "gmail.label_failed",
+    "resource": "Draft in thread-18e91b",
+    "details": "Label Email Replies not found in closings@example.com. The draft went to review as R-1038."
+  },
+  {
+    "id": "ev-214",
+    "createdAt": "2026-12-23T14:06:12Z",
+    "actorType": "system",
+    "actor": "System",
+    "event": "followup.first_check",
+    "resource": "Daily report",
+    "details": "Checked the follow-up tasks of 2026-12-23 for the first time that day."
+  },
+  {
+    "id": "ev-213",
+    "createdAt": "2026-12-23T14:05:02Z",
+    "actorType": "system",
+    "actor": "System",
+    "event": "clio.request_failed",
+    "resource": "Matter 2026-0420",
+    "details": "429 Too Many Requests while reading matter notes. Retries used up."
+  },
+  {
+    "id": "ev-212",
+    "createdAt": "2026-12-23T14:04:10Z",
+    "actorType": "system",
+    "actor": "System",
+    "event": "recommendation.created",
+    "resource": "Review R-1042",
+    "details": "A call task was proposed after three reminder days."
+  },
+  {
+    "id": "ev-211",
+    "createdAt": "2026-12-23T14:03:20Z",
+    "actorType": "system",
+    "actor": "System",
+    "event": "gmail.draft_created",
+    "resource": "Draft in thread-18d2c4",
+    "details": "Label Task Draft (Clio) applied (Label_18). Instructions v4."
+  },
+  {
+    "id": "ev-209",
+    "createdAt": "2026-12-22T22:12:44Z",
+    "actorType": "system",
+    "actor": "System",
+    "event": "clio.task_created",
+    "resource": "Matter 2026-0409",
+    "details": "Call task created from approved item R-1031."
+  },
+  {
+    "id": "ev-208",
+    "createdAt": "2026-12-22T22:12:40Z",
+    "actorType": "user",
+    "actor": "Jordan Lee",
+    "event": "approval.approved",
+    "resource": "Review R-1031",
+    "details": "Approved a proposed call task."
+  },
+  {
+    "id": "ev-207",
+    "createdAt": "2026-12-22T21:40:05Z",
+    "actorType": "user",
+    "actor": "Alex Morgan",
+    "event": "settings.ai_provider_changed",
+    "resource": "Firm settings",
+    "details": "Provider changed from openai to local."
+  },
+  {
+    "id": "ev-206",
+    "createdAt": "2026-12-22T21:38:11Z",
+    "actorType": "user",
+    "actor": "Alex Morgan",
+    "event": "instructions.version_activated",
+    "resource": "Instructions v4",
+    "details": "v4 replaced v3 as the active version."
+  },
+  {
+    "id": "ev-205",
+    "createdAt": "2026-12-22T16:20:33Z",
+    "actorType": "user",
+    "actor": "Riley Chen",
+    "event": "integration.reconnected",
+    "resource": "Closings mailbox",
+    "details": "Access was approved again on Google's consent page."
+  },
+  {
+    "id": "ev-204",
+    "createdAt": "2026-12-22T15:02:09Z",
+    "actorType": "user",
+    "actor": "Sam Patel",
+    "event": "approval.rejected",
+    "resource": "Review R-1029",
+    "details": "Rejected a reply draft."
+  },
+  {
+    "id": "ev-203",
+    "createdAt": "2026-12-22T14:58:47Z",
+    "actorType": "user",
+    "actor": "Alex Morgan",
+    "event": "job.replayed",
+    "resource": "Job J-20641",
+    "details": "Replayed after a timeout."
+  },
+  {
+    "id": "ev-202",
+    "createdAt": "2026-12-22T13:55:02Z",
+    "actorType": "user",
+    "actor": "Alex Morgan",
+    "event": "user.role_changed",
+    "resource": "User Sam Patel",
+    "details": "Role changed from administrator to staff."
+  },
+  {
+    "id": "ev-201",
+    "createdAt": "2026-12-22T01:15:00Z",
+    "actorType": "system",
+    "actor": "System",
+    "event": "integration.credentials_expired",
+    "resource": "Bank Closings mailbox",
+    "details": "Google refused the saved access. Administrators were alerted."
+  }
+]

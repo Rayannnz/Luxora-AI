@@ -1,0 +1,213 @@
+// Package standins serves the stand-in Gmail, Clio and AI servers together, filled with an
+// invented scenario for the sample firm, so the whole product can be shown with no real account.
+//
+// The scenario's dates are counted back from today. On the first request of a new day, today's
+// scenario is added on new matters and yesterday's follow-ups are moved out of the way, so
+// the follow-up monitor finds one follow-up of each kind every day:
+//
+//	Harlow purchase    a request and one reminder, no reply: the next reminder is drafted
+//	Okafor sale        the attorney replied yesterday
+//	Ibarra sale        a note in Clio says staff called today
+//	Whitcombe sale     the matter is dead, so it is left out
+//	Delgado purchase   three reminder days without a reply: a call task is proposed
+//	Tran purchase      the task does not say who must answer: a person decides
+//
+// POST /demo/reply makes the Harlow attorney answer now. The message arrives like any other
+// mail, so it shows what the product does when a reply comes in during the day.
+//
+// Everything is kept in memory. After a restart today's scenario is there again, with the same
+// ids, and what was drafted or created is gone.
+package standins
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"luxora/backend/internal/ai/aifake"
+	"luxora/backend/internal/clio/cliofake"
+	"luxora/backend/internal/core"
+	"luxora/backend/internal/gmail/gmailfake"
+	"luxora/backend/internal/seed"
+)
+
+// Servers are the three stand-ins.
+type Servers struct {
+	Mailbox *gmailfake.Server
+	Clio    *cliofake.Server
+	AI      *aifake.Server
+
+	clock core.Clock
+	loc   *time.Location
+
+	mu    sync.Mutex
+	day   core.Date   // the day of the latest scenario
+	tasks []core.Task // its Clio tasks
+	// open is today's conversation that waits for an answer, and its subject.
+	open, subject string
+}
+
+// New returns stand-ins with today's scenario. loc is the firm's timezone.
+func New(clock core.Clock, loc *time.Location) *Servers {
+	s := &Servers{Mailbox: gmailfake.New(seed.DemoMailbox, clock), Clio: cliofake.New(clock), AI: aifake.New(), clock: clock, loc: loc}
+	s.Mailbox.AddLabel(string(core.LabelTaskDraft))
+	s.Mailbox.AddLabel(string(core.LabelEmailReplies))
+	// The database remembers how far the mailbox was read. After a restart the position must
+	// be past that, never before it.
+	s.Mailbox.AdvanceHistory(uint64(max(clock.Now().Sub(epoch)/time.Second, 0)))
+	s.refresh()
+	return s
+}
+
+// Handler serves all three on one address. Their paths do not overlap.
+func (s *Servers) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/gmail/", s.Mailbox)
+	mux.Handle("/api/v4/", s.Clio)
+	mux.Handle("/v1/", s.AI)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok\n") })
+	mux.HandleFunc("POST /demo/reply", func(w http.ResponseWriter, _ *http.Request) {
+		s.Reply()
+		_, _ = io.WriteString(w, "Dana Reyes has answered in the Harlow conversation. The mailbox check finds the message within a minute.\n")
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.refresh()
+		mux.ServeHTTP(w, r)
+	})
+}
+
+// Reply makes the attorney of today's Harlow conversation answer now.
+func (s *Servers) Reply() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Mailbox.AddMessage(s.open, gmailfake.Message{From: address(danaReyes), To: []core.Address{office}, Subject: "Re: " + s.subject,
+		Text:    "Good afternoon, the signed contract went out to you by courier today. Could you confirm when it arrives?\n\n" + danaReyes.Name,
+		Headers: verified(danaReyes)})
+}
+
+func address(c core.Contact) core.Address { return core.Address{Name: c.Name, Email: c.Email} }
+
+// verified is Gmail's own record that the sender is who they say.
+func verified(c core.Contact) map[string]string {
+	domain := c.Email[strings.Index(c.Email, "@")+1:]
+	return map[string]string{"Authentication-Results": "mx.google.com; dkim=pass header.i=@" + domain +
+		"; dmarc=pass (p=REJECT) header.from=" + domain}
+}
+
+func (s *Servers) refresh() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	today := core.On(s.clock.Now(), s.loc)
+	if !today.After(s.day) {
+		return
+	}
+	// Yesterday's follow-ups are not completed: the call task proposed yesterday can then still
+	// be approved. They are due so late that no run finds them.
+	for _, t := range s.tasks {
+		later := today.AddDays(3650)
+		t.DueDate, t.ETag, t.UpdatedAt = &later, "", time.Time{}
+		s.Clio.AddTask(t)
+	}
+	s.day, s.tasks = today, nil
+	s.add(today)
+}
+
+// epoch is where the ids of the scenarios start.
+var epoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// idsPerDay is more than a day of a demo uses.
+const idsPerDay = 1000
+
+var (
+	office = core.Address{Name: "Baksh Law Closing", Email: seed.DemoMailbox}
+
+	danaReyes   = core.Contact{ProviderID: "71", Name: "Dana Reyes", Role: "Seller Attorney", Email: "dana.reyes@reyes-law.example"}
+	priyaNair   = core.Contact{ProviderID: "72", Name: "Priya Nair", Role: "Buyer Attorney", Email: "priya.nair@nair-law.example"}
+	tomasVarga  = core.Contact{ProviderID: "73", Name: "Tomas Varga", Role: "Buyer Attorney", Email: "tomas.varga@varga-law.example"}
+	helenBrandt = core.Contact{ProviderID: "74", Name: "Helen Brandt", Role: "Seller Attorney", Email: "helen.brandt@brandt-law.example"}
+)
+
+// followUp is one matter of the scenario with its task and its conversation.
+type followUp struct {
+	matter   string
+	attorney core.Contact
+	task     string
+	asks     string // what the firm wrote
+	sent     []int  // the days on which it wrote, counted back from today; the first is the request
+	reply    string // came yesterday
+	called   bool   // staff noted a call today
+	dead     string
+}
+
+var scenario = []followUp{
+	{matter: "Harlow purchase", attorney: danaReyes, task: "Follow up with seller attorney re: signed contract",
+		asks: "Would you please send us the signed contract?", sent: []int{4, 1}},
+	{matter: "Okafor sale", attorney: priyaNair, task: "Follow up with buyer attorney re: contract rider",
+		asks: "Would you please send us the signed contract rider?", sent: []int{3},
+		reply: "Good morning, the signed rider is on its way to you. Could you confirm the closing date?"},
+	{matter: "Ibarra sale", attorney: tomasVarga, task: "Follow up with buyer attorney re: mortgage commitment",
+		asks: "Would you please send us the mortgage commitment letter?", sent: []int{6, 3}, called: true},
+	{matter: "Whitcombe sale", attorney: tomasVarga, task: "Follow up with buyer attorney re: deposit receipt", dead: "Yes"},
+	{matter: "Delgado purchase", attorney: helenBrandt, task: "Follow up with seller attorney re: payoff authorization",
+		asks: "Would you please send us the payoff authorization?", sent: []int{8, 6, 3, 1}},
+	{matter: "Tran purchase", attorney: danaReyes, task: "Follow up re: updated survey"},
+	{matter: "Lindqvist refinance", attorney: priyaNair, task: "Prepare the closing statement"},
+}
+
+func (s *Servers) add(today core.Date) {
+	// Every day has ids of its own, the same ones after a restart: the database already knows
+	// them. The mailbox cannot be told an id, so the ones before today's are used up.
+	day := int64(max(today.At(0, 0, time.UTC).Sub(epoch)/(24*time.Hour), 0)) + 1
+	first := fmt.Sprintf("%016x", 0x19b0000000000000+day*idsPerDay)
+	for s.Mailbox.AddThread() < first {
+	}
+	id := func(offset int) string { return strconv.FormatInt(day*idsPerDay+int64(offset), 10) }
+
+	for i, f := range scenario {
+		number := fmt.Sprintf("%04d-%02d%02d%d", today.Year, today.Month, today.Day, i+1)
+		dead := f.dead
+		if dead == "" {
+			dead = "No"
+		}
+		matter := s.Clio.AddMatter(core.Matter{ProviderID: id(100 + i), DisplayNumber: number, Description: f.matter,
+			CustomFields: []core.CustomField{{Name: "LAW FIRM TELEPHONE", Value: fmt.Sprintf("(555) 010-01%02d", 40+i)}, {Name: "DEAD", Value: dead}}})
+		s.Clio.AddRelatedContact(matter, f.attorney)
+
+		// Staff write the dates of their reminders in the task.
+		description := "Requested by email."
+		var messages []gmailfake.Message
+		person := address(f.attorney)
+		for n, back := range f.sent {
+			date := today.AddDays(-back)
+			text := f.asks
+			if n > 0 {
+				text = "We are following up on our earlier email. " + f.asks
+				description += " Reminded " + date.At(0, 0, time.UTC).Format("1/2/2006") + "."
+			}
+			messages = append(messages, gmailfake.Message{From: office, To: []core.Address{person}, Subject: number + " " + f.matter,
+				Text: "Dear Counsel,\n\n" + text + "\n\nRegards,\nBaksh Law Closing", Labels: []string{"SENT"}, SentAt: date.At(10, 0, s.loc)})
+		}
+		if f.reply != "" {
+			messages = append(messages, gmailfake.Message{From: person, To: []core.Address{office}, Subject: "Re: " + number + " " + f.matter,
+				Text: f.reply + "\n\n" + f.attorney.Name, SentAt: today.AddDays(-1).At(11, 0, s.loc), Headers: verified(f.attorney)})
+		}
+		if len(messages) > 0 {
+			thread := s.Mailbox.AddThread(messages...)
+			if i == 0 {
+				s.open, s.subject = thread, number+" "+f.matter
+			}
+		}
+		if f.called {
+			s.Clio.AddNote(matter, core.Note{ProviderID: id(300 + i), Subject: "Called the buyer's attorney", Date: today})
+		}
+		due := today.AddDays(-(i % 2))
+		task := core.Task{ProviderID: id(200 + i), MatterProviderID: matter, Name: f.task, Description: description, DueDate: &due,
+			AssigneeID: "5", AssigneeName: "Jordan Lee"}
+		s.Clio.AddTask(task)
+		s.tasks = append(s.tasks, task)
+	}
+}

@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Runs the Go toolchain in the backend folder of the checkout this script lives in, with the
+# addresses of the test database set.
+#
+#   scripts/go test ./...
+#   scripts/go vet ./...
+#   scripts/go run ./cmd/luxora migrate
+#
+# It uses the Go that is installed on the machine. On a machine without Go, or with
+# LUXORA_GO=docker, it runs Go in a container (golang:1.27) instead. The race detector needs a C
+# compiler, which the container has and a Windows machine usually has not:
+#
+#   LUXORA_GO=docker scripts/go test -race ./...
+#
+# The database for tests is the container started by scripts/dev-db.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+if ! docker inspect luxora-dev-db >/dev/null 2>&1; then
+  echo "The dev database is not running. Start it with: scripts/dev-db up" >&2
+  exit 1
+fi
+
+go="$(command -v go || true)"
+# A shell that was open before Go was installed does not have it on its PATH yet.
+if [ -z "$go" ] && [ -x "/c/Program Files/Go/bin/go.exe" ]; then
+  go="/c/Program Files/Go/bin/go.exe"
+fi
+
+if [ -n "$go" ] && [ "${LUXORA_GO:-}" != docker ]; then
+  # backend/.env holds local secrets such as an AI key. Git ignores it. Each line is NAME=value
+  # and is taken as it stands, the way Docker reads the file below. A line that is not one is
+  # named by its number only: it may hold a secret.
+  if [ -f "$root/backend/.env" ]; then
+    n=0
+    while IFS= read -r line || [ -n "$line" ]; do
+      n=$((n + 1))
+      line="${line%$'\r'}"
+      [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+      if [[ ! "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*(=|$) ]]; then
+        echo "backend/.env, line $n: expected NAME=value" >&2
+        exit 1
+      fi
+      export "$line"
+    done <"$root/backend/.env"
+  fi
+  # scripts/dev-db publishes the database on this address.
+  db="127.0.0.1:5432"
+  export LUXORA_TEST_DATABASE_URL="postgres://postgres:postgres@$db/postgres?sslmode=disable"
+  export LUXORA_DATABASE_OWNER_URL="postgres://postgres:postgres@$db/luxora?sslmode=disable"
+  export LUXORA_DATABASE_URL="postgres://luxora_app:luxora_app@$db/luxora?sslmode=disable"
+  cd "$root/backend"
+  # Git Bash would turn an argument or a setting that starts with a slash, such as a key, into
+  # a Windows path.
+  MSYS_NO_PATHCONV=1 exec "$go" "$@"
+fi
+
+# Docker on Windows needs a Windows-style path, which Git Bash prints with `pwd -W`.
+src="$(cd "$root/backend" && { pwd -W 2>/dev/null || pwd; })"
+
+args=(--rm --network luxora-dev -v "$src:/src" -w /src
+  -v luxora-gomod:/go/pkg/mod -v luxora-gocache:/root/.cache/go-build
+  -e "LUXORA_TEST_DATABASE_URL=postgres://postgres:postgres@luxora-dev-db:5432/postgres?sslmode=disable"
+  -e "LUXORA_DATABASE_OWNER_URL=postgres://postgres:postgres@luxora-dev-db:5432/luxora?sslmode=disable"
+  -e "LUXORA_DATABASE_URL=postgres://luxora_app:luxora_app@luxora-dev-db:5432/luxora?sslmode=disable")
+[ -t 1 ] && args+=(-t)
+# backend/.env holds local secrets such as an AI key. Git ignores it.
+[ -f "$root/backend/.env" ] && args+=(--env-file "$src/.env")
+# Extra docker options, for example: LUXORA_DOCKER_ARGS="-p 8080:8080" scripts/go run ./cmd/luxora api
+# shellcheck disable=SC2206
+[ -n "${LUXORA_DOCKER_ARGS:-}" ] && args+=(${LUXORA_DOCKER_ARGS})
+
+MSYS_NO_PATHCONV=1 exec docker run "${args[@]}" golang:1.27 go "$@"

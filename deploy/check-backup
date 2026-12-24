@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Proves that a backup of this installation can be restored: backs it up, restores the file
+# into an empty database next to the real one, and compares every row, sequence, access rule and
+# grant. The real database is only read.
+#
+#   deploy/check-backup
+#
+# The API and the worker are stopped meanwhile, so that nothing changes between the backup and
+# the comparison. Run it outside business hours, for example once a month.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+sql() { docker compose exec -T db psql -U postgres -v ON_ERROR_STOP=1 -qAt "$@"; }
+
+# One line per table (rows and a checksum of them), sequence, access rule and grant.
+contents() {
+  sql -d "$1" <<'SQL'
+select format('select %L, count(*), md5(coalesce(string_agg(t::text, chr(10) order by t::text), %L)) from %I.%I t',
+  schemaname || '.' || tablename, '', schemaname, tablename)
+from pg_tables where schemaname in ('public', 'river') order by schemaname, tablename \gexec
+select 'sequence', schemaname, sequencename, last_value from pg_sequences order by 2, 3;
+select 'rule', tablename, policyname, qual, with_check from pg_policies order by 2, 3;
+select 'grant', table_schema, table_name, privilege_type from information_schema.role_table_grants
+where grantee = 'luxora_app' order by 2, 3, 4;
+select 'function', p.oid::regprocedure, md5(prosrc), prosecdef, has_function_privilege('luxora_app', p.oid, 'execute')
+from pg_proc p where pronamespace = 'public'::regnamespace order by p.proname, p.oid::regprocedure::text;
+SQL
+}
+
+work="$(mktemp -d)"
+finish() {
+  sql -d postgres -c 'drop database if exists luxora_check' || true
+  docker compose start api worker || true
+  rm -rf "$work"
+}
+trap finish EXIT
+docker compose stop worker api
+
+file="$(deploy/backup)"
+echo "Backed up to $file"
+sql -d postgres -c 'drop database if exists luxora_check' -c 'create database luxora_check'
+docker compose exec -T db pg_restore -U postgres -d luxora_check --exit-on-error <"$file"
+contents luxora >"$work/real"
+contents luxora_check >"$work/restored"
+if ! diff "$work/real" "$work/restored"; then
+  echo "The restored database differs from the real one." >&2
+  exit 1
+fi
+[ "$(grep -c '^public\.' "$work/real")" -gt 0 ] || { echo "Nothing was compared." >&2; exit 1; }
+grep -E '^(public|river)\.' "$work/real" | awk -F'|' '{ printf "%8d rows  %s\n", $2, $1; n += $2 } END { printf "The restored database is the same: %d tables, %d rows.\n", NR, n }'

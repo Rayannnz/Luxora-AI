@@ -1,0 +1,131 @@
+{
+  "id": "R-1042",
+  "kind": "clio_change",
+  "title": "Create a call task for Helen Brandt, Esq.",
+  "matter": "2026-0377 · Delgado purchase",
+  "person": "Helen Brandt, Esq. (Seller Attorney)",
+  "reason": "Three reminder days with no reply since the original request on Dec 16. No call task is open on this matter, so a call task is proposed instead of a fourth reminder.",
+  "task": "Follow up with seller's attorney re: payoff authorization",
+  "dueStatus": "overdue",
+  "label": null,
+  "createdAt": "2026-12-23T14:04:10Z",
+  "confidence": 0.96,
+  "instructionVersion": "v4",
+  "model": "qwen2.5:14b (local)",
+  "thread": [
+    {
+      "id": "msg-a1",
+      "from": "closings@example.com",
+      "to": "hbrandt@brandt-law.example.com",
+      "sentAt": "2026-12-16T15:12:00Z",
+      "body": "Dear Counsel,\n\nPlease send the seller's signed payoff authorization for 231 Fenwick Avenue so that we can order the payoff letter.\n\nRegards,\nBaksh Law Closing",
+      "fromFirm": true
+    },
+    {
+      "id": "msg-a2",
+      "from": "closings@example.com",
+      "to": "hbrandt@brandt-law.example.com",
+      "sentAt": "2026-12-18T14:31:00Z",
+      "body": "Dear Counsel,\n\nWe are following up on the seller's payoff authorization for 231 Fenwick Avenue. Could you please send it or let us know when to expect it?\n\nRegards,\nBaksh Law Closing",
+      "fromFirm": true
+    },
+    {
+      "id": "msg-a3",
+      "from": "closings@example.com",
+      "to": "hbrandt@brandt-law.example.com",
+      "sentAt": "2026-12-21T14:22:00Z",
+      "body": "Dear Counsel,\n\nWe are following up again on the seller's payoff authorization for 231 Fenwick Avenue. Please let us know its status.\n\nRegards,\nBaksh Law Closing",
+      "fromFirm": true
+    },
+    {
+      "id": "msg-a4",
+      "from": "closings@example.com",
+      "to": "hbrandt@brandt-law.example.com",
+      "sentAt": "2026-12-22T14:18:00Z",
+      "body": "Dear Counsel,\n\nThis is a further reminder about the seller's payoff authorization for 231 Fenwick Avenue. We would appreciate an update.\n\nRegards,\nBaksh Law Closing",
+      "fromFirm": true
+    }
+  ],
+  "customFields": [
+    {
+      "name": "LAW FIRM NAME",
+      "value": "Brandt Law Office",
+      "source": "Clio matter 2026-0377, custom field"
+    },
+    {
+      "name": "LAW FIRM EMAIL ADDRESS",
+      "value": "hbrandt@brandt-law.example.com",
+      "source": "Clio matter 2026-0377, custom field"
+    },
+    {
+      "name": "LAW FIRM TELEPHONE",
+      "value": "(555) 010-0142",
+      "source": "Clio matter 2026-0377, custom field"
+    },
+    {
+      "name": "DEAD",
+      "value": "No",
+      "source": "Clio matter 2026-0377, custom field"
+    },
+    {
+      "name": "BANK CLOSING",
+      "value": "No",
+      "source": "Clio matter 2026-0377, custom field"
+    },
+    {
+      "name": "Seller Attorney",
+      "value": "Helen Brandt, Esq.",
+      "source": "Clio matter 2026-0377, related contact"
+    }
+  ],
+  "evidence": [
+    {
+      "source": "Gmail",
+      "reference": "thread-18f3a2",
+      "description": "Original request sent Dec 16. Reminders sent Dec 18, Dec 21 and Dec 22. No reply."
+    },
+    {
+      "source": "Clio",
+      "reference": "task-88213",
+      "description": "Follow-up task, due Dec 18, assigned to Jordan Lee."
+    },
+    {
+      "source": "Clio",
+      "reference": "matter-2026-0377",
+      "description": "No open call task on this matter."
+    }
+  ],
+  "candidates": [],
+  "draft": null,
+  "proposedChange": {
+    "summary": "Create a task in Clio",
+    "fields": [
+      {
+        "name": "Task name",
+        "value": "Call Helen Brandt, Esq. - payoff authorization not received"
+      },
+      {
+        "name": "Priority",
+        "value": "High"
+      },
+      {
+        "name": "Due",
+        "value": "Dec 24, 2026 (next business day)"
+      },
+      {
+        "name": "Assignee",
+        "value": "Jordan Lee (assignee of the original task)"
+      },
+      {
+        "name": "Matter",
+        "value": "2026-0377 · Delgado purchase"
+      },
+      {
+        "name": "Description",
+        "value": "Reminders sent Dec 18, Dec 21 and Dec 22 with no reply. Telephone: (555) 010-0142 (LAW FIRM TELEPHONE)."
+      }
+    ],
+    "note": "The original follow-up task is not completed or edited."
+  },
+  "approvalSends": false
+}

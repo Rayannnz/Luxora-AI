@@ -1,0 +1,26 @@
+# Added to compose.yaml when PostgreSQL is a managed service instead of a container:
+#
+#   docker compose -f compose.yaml -f deploy/hosted.yaml up -d --wait --scale worker=3
+#
+# LUXORA_DATABASE_OWNER_URL and LUXORA_DATABASE_URL in .env must then name the managed database.
+
+# Several firms share the workers, so no firm may hold them all.
+x-ai-limits: &ai-limits
+  LUXORA_AI_WORKERS: ${LUXORA_AI_WORKERS:-8}
+  LUXORA_AI_JOBS_PER_FIRM: ${LUXORA_AI_JOBS_PER_FIRM:-2}
+
+services:
+  db:
+    profiles: [bundled-database]
+  migrate:
+    depends_on: !reset {}
+    environment:
+      LUXORA_DATABASE_OWNER_URL: ${LUXORA_DATABASE_OWNER_URL:?set it to the managed database}
+  api:
+    environment:
+      <<: *ai-limits
+      LUXORA_DATABASE_URL: ${LUXORA_DATABASE_URL:?set it to the managed database}
+  worker:
+    environment:
+      <<: *ai-limits
+      LUXORA_DATABASE_URL: ${LUXORA_DATABASE_URL:?set it to the managed database}
