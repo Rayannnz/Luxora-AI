@@ -31,6 +31,8 @@ const (
 	taskFields    = "id,etag,name,description,status,priority,due_at,updated_at,assignee{id,name,type},matter{id,display_number,status}"
 	contactFields = "id,name,type,is_matter_client,primary_email_address,primary_phone_number,relationship{id,description}"
 	noteFields    = "id,subject,detail,date,created_at"
+	// The client of a matter, read by itself: see RelatedContacts.
+	matterClientFields = "id,client{id,name,primary_email_address,primary_phone_number}"
 	// Clio rejects a second nested level, so custom_field and picklist_option are asked for
 	// without braces.
 	matterFields = "id,etag,display_number,description,status,updated_at,custom_field_values{id,field_name,field_type,value,custom_field,picklist_option}"
@@ -265,6 +267,34 @@ func (a *API) RelatedContacts(ctx context.Context, matterID string) ([]core.Cont
 	if err != nil {
 		return nil, err
 	}
+
+	// The matter's own client is not in that list, unless the firm also related the same
+	// contact to the matter. Seen with a real firm on 28 December 2026: 4 of 753 related
+	// contacts were marked as the client, and no "follow up with client" found anybody.
+	//
+	// ponytail: one more request for each matter whose contacts are read. Read the client with
+	// the matters themselves, and keep it in our copy, if Clio's rate limit ever shows it.
+	q = url.Values{"ids[]": {idText(id)}, "order": {"id(asc)"}, "fields": {matterClientFields}}
+	err = list(ctx, a, "matters.json", q, func(m wireMatterClient) bool {
+		if m.ID != id || m.Client == nil || m.Client.ID == 0 {
+			return true
+		}
+		related := false
+		for i := range contacts {
+			if contacts[i].ProviderID == idText(m.Client.ID) {
+				contacts[i].IsClient, related = true, true
+			}
+		}
+		if !related {
+			contacts = append(contacts, core.Contact{
+				ProviderID: idText(m.Client.ID), Name: m.Client.Name, IsClient: true, Email: m.Client.Email, Phone: m.Client.Phone,
+			})
+		}
+		return false
+	})
+	if err != nil {
+		return nil, err
+	}
 	return contacts, nil
 }
 
@@ -428,6 +458,11 @@ type wireMatter struct {
 		CustomField    struct{ ID int64 } `json:"custom_field"`
 		PicklistOption wireOption         `json:"picklist_option"`
 	} `json:"custom_field_values"`
+}
+
+type wireMatterClient struct {
+	ID     int64
+	Client *wireContact
 }
 
 type wireContact struct {

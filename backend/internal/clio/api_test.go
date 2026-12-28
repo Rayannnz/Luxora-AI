@@ -194,6 +194,30 @@ func TestRelatedContacts(t *testing.T) {
 	}
 }
 
+// In Clio the client belongs to the matter and is not one of its related contacts. A real
+// firm's "follow up with client" tasks found nobody until the client was read from the matter.
+func TestRelatedContactsIncludeTheMattersOwnClient(t *testing.T) {
+	client, fake, _ := setup(t)
+	matter, other := fake.AddMatter(core.Matter{}), fake.AddMatter(core.Matter{})
+	attorney := core.Contact{ProviderID: "21", Name: "Sam Example", Role: "Seller Attorney", Email: "sam@example.com"}
+	fake.AddRelatedContact(matter, attorney)
+	fake.SetClient(matter, core.Contact{ProviderID: "30", Name: "Robin Example", Email: "robin@example.com", Phone: "555-0101"})
+	fake.SetClient(other, core.Contact{ProviderID: "31", Name: "Kim Example"})
+	want := []core.Contact{attorney, {ProviderID: "30", Name: "Robin Example", IsClient: true, Email: "robin@example.com", Phone: "555-0101"}}
+	if got := must[[]core.Contact](t)(client.RelatedContacts(t.Context(), matter)); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+
+	// A client whom the firm also related to the matter is one contact, with the role, not two.
+	buyer := core.Contact{ProviderID: "40", Name: "Lee Example", Role: "Buyer"}
+	fake.AddRelatedContact(other, buyer)
+	fake.SetClient(other, buyer)
+	buyer.IsClient = true
+	if got := must[[]core.Contact](t)(client.RelatedContacts(t.Context(), other)); !reflect.DeepEqual(got, []core.Contact{buyer}) {
+		t.Errorf("a client who is also related: got %+v", got)
+	}
+}
+
 func TestMatterNotesSinceADate(t *testing.T) {
 	client, fake, _ := setup(t)
 	matter, other := fake.AddMatter(core.Matter{}), fake.AddMatter(core.Matter{})

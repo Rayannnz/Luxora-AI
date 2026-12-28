@@ -318,6 +318,14 @@ func TestPromptHoldsOnlyWhatIsNeeded(t *testing.T) {
 			t.Error("the instruction version is missing")
 		}
 	}
+	// The firm's instructions describe a reminder. An answer must be told that it is none.
+	if system := fake.Requests()[1].System; !strings.Contains(system, "not a reminder") ||
+		strings.Index(system, "not a reminder") > strings.Index(system, "The firm's approved instructions") {
+		t.Error("the answer is not told, above the firm's instructions, that it is not a reminder")
+	}
+	if strings.Contains(fake.Requests()[0].System, "not a reminder") {
+		t.Error("the follow-up, which does write reminders, was told that it writes none")
+	}
 	if !strings.Contains(fake.Requests()[1].User, "Lantern Title") {
 		t.Error("the chosen custom field is missing")
 	}

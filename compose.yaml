@@ -1,4 +1,4 @@
-# Luxora on one machine: the database, the API, the worker and the web app.
+# Lexora on one machine: the database, the API, the worker and the web app.
 # How to use it: deploy/README.md. Every setting: .env.example.
 #
 #   deploy/make-env                       create .env with fresh secrets, once

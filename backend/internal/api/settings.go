@@ -195,9 +195,9 @@ func aiProblem(err error) error {
 		case http.StatusTooManyRequests:
 			return unavailable("The provider is busy. Try again in a moment.")
 		}
-		return field("model", "The provider does not offer this model, or the model cannot answer in the form Luxora needs. Choose another model.")
+		return field("model", "The provider does not offer this model, or the model cannot answer in the form Lexora needs. Choose another model.")
 	case errors.Is(err, ai.ErrRefused), errors.Is(err, ai.ErrTruncated), errors.Is(err, ai.ErrBadAnswer):
-		return field("model", "The model answered, but not in the form Luxora needs. Choose another model.")
+		return field("model", "The model answered, but not in the form Lexora needs. Choose another model.")
 	case errors.Is(err, ai.ErrTimeout):
 		return unavailable("The provider did not answer in time. Try again, or choose a faster model.")
 	case errors.Is(err, ai.ErrUnavailable):

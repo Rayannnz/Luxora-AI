@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"luxora/backend/internal/core"
@@ -103,10 +104,29 @@ func (g *group) findThread(ctx context.Context, mailbox gmail.Client) (thread co
 	if len(candidates) == 0 {
 		candidates = untied
 	}
-	if len(candidates) > 1 {
-		naming := slices.DeleteFunc(slices.Clone(candidates), func(c candidate) bool { return !c.namesItem })
-		if len(naming) == 1 {
+	// Several conversations fit. On a real firm's mail that is the usual case, not the odd
+	// one: the firm writes to the same attorney about the same matter many times, and with the
+	// first real mailbox 20 of 33 follow-ups ended here with no reminder (28 December 2026).
+	// So the choice is narrowed as a person would: the conversations that point to the matter
+	// most clearly, of those the ones that name what the task waits for, and of those the one
+	// in which the firm wrote last, since a reminder follows the firm's latest request. A
+	// conversation picked that way is never sent in by itself (mayBeSent).
+	//
+	// Conversations that are tied to the matter by nothing stay a question for a person.
+	if len(candidates) > 1 && candidates[0].own > tieNone {
+		best := tieNone
+		for _, c := range candidates {
+			best = max(best, c.own)
+		}
+		candidates = slices.DeleteFunc(candidates, func(c candidate) bool { return c.own < best })
+		if naming := slices.DeleteFunc(slices.Clone(candidates), func(c candidate) bool { return !c.namesItem }); len(naming) > 0 {
 			candidates = naming
+		}
+		if len(candidates) > 1 {
+			g.severalFit = true
+			candidates = []candidate{slices.MaxFunc(candidates, func(a, b candidate) int {
+				return g.lastAsked(a.thread).Compare(g.lastAsked(b.thread))
+			})}
 		}
 	}
 	if len(candidates) == 0 && unclear {
@@ -124,6 +144,17 @@ func (g *group) findThread(ctx context.Context, mailbox gmail.Client) (thread co
 	}
 	i := slices.IndexFunc(candidates, func(c candidate) bool { return c.thread.ID == thread.ID })
 	return thread, i >= 0 && candidates[i].own >= tieClient, nil
+}
+
+// lastAsked is when the firm last wrote to somebody outside in a conversation.
+func (g *group) lastAsked(thread core.Thread) time.Time {
+	var last time.Time
+	for _, m := range thread.Messages {
+		if g.sentOutside(m) && m.SentAt.After(last) {
+			last = m.SentAt
+		}
+	}
+	return last
 }
 
 // search returns the conversations that hold a message the mailbox sent to one of the

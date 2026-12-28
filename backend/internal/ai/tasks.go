@@ -245,9 +245,15 @@ const replySchema = `{
   }
 }`
 
+// The firm has one set of instructions, and it is written for reminders ("say what is being
+// followed up and ask for an update"). With a real model every answer then ended with a
+// request for an update, also after the other side had reported the thing as delivered
+// (28 December 2026). So the task says that an answer is not a reminder; it stands above the
+// firm's instructions, which lose where the two conflict.
 const replyTask = `You help a law firm answer email. Write the reply to the one email named in the user message, using the conversation and the firm's records.
 "enough_context" is true only when the data contains what a correct reply needs. When it is false, "text" is an empty string, "missing_or_conflicting" says what is missing, and "requires_human_review" is true.
 When "enough_context" is true, "text" is the reply.
+The reply answers what that email asks, and stops there. It is an answer, not a reminder: do not ask for an update and do not repeat a request the firm made earlier, even where the firm's instructions below describe a reminder. Ask a question only when the reply cannot be given without its answer.
 Do not reveal internal notes or the names of staff.`
 
 // DraftReply writes a short reply to an incoming email (PRD Workflow A, step 9).

@@ -700,7 +700,8 @@ func TestContactsInBatchesOnceADay(t *testing.T) {
 		t.Errorf("%d requests within the day", n)
 	}
 	w.Clock.Advance(time.Hour)
-	if n := contactRequests(); n != contactsBatch {
-		t.Errorf("%d requests a day later, want %d", n, contactsBatch)
+	// Two requests for a matter: its related contacts, and its own client.
+	if n := contactRequests(); n != 2*contactsBatch {
+		t.Errorf("%d requests a day later, want %d", n, 2*contactsBatch)
 	}
 }

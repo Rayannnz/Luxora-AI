@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -31,6 +32,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"luxora/backend/internal/ai"
+	"luxora/backend/internal/audit"
 	"luxora/backend/internal/clio"
 	"luxora/backend/internal/connect"
 	"luxora/backend/internal/core"
@@ -360,6 +362,43 @@ func (d Deps) openHours(firm core.Firm) (rules.BusinessHours, *time.Location, co
 		return hours, loc, core.Date{}, notYet(hours.NextOpening(now).Sub(now))
 	}
 	return hours, loc, core.On(now, loc), nil
+}
+
+// withdraw closes the monitor's own items about these tasks that the latest look no longer
+// raises. What a person still has to do about a follow-up is what that look found. Without
+// this an item of an earlier look waits for ever: "it is unclear who the task is about" after
+// staff corrected the task, "no conversation" after the firm wrote, and one "has replied" item
+// for every reply in the same conversation (seen with real accounts, 28 December 2026).
+//
+// taskIDs are our ids of the tasks, keep the keys that still stand. keepReplies leaves the
+// items about a reply alone: a look that only repeats the answer it reported before says
+// nothing new about them. Proposed call tasks have a key of their own and are not touched.
+func withdraw(ctx context.Context, tx pgx.Tx, taskIDs, keep []string, keepReplies bool, now time.Time) error {
+	taskIDs = slices.DeleteFunc(slices.Clone(taskIDs), func(id string) bool { return id == "" })
+	if len(taskIDs) == 0 {
+		return nil
+	}
+	rows, err := tx.Query(ctx, `
+		update review_items set status = 'superseded', decided_at = $4
+		where status = 'pending' and dedupe_key like 'followup:%' and clio_task_id = any($1::uuid[])
+		  and dedupe_key <> all($2::text[]) and not ($3 and dedupe_key like 'followup:reply:%')
+		returning number`, taskIDs, keep, keepReplies, now)
+	if err != nil {
+		return fmt.Errorf("followup: %w", err)
+	}
+	numbers, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return fmt.Errorf("followup: %w", err)
+	}
+	for _, n := range numbers {
+		if err := audit.Record(ctx, tx, audit.Event{
+			Type: "review.superseded", ResourceType: "review_item", ResourceID: fmt.Sprintf("R-%d", n),
+			Summary: "Withdrew an item that a later look at the follow-up no longer raises.",
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // raise queues an item for a person, unless a person has already dealt with the same item

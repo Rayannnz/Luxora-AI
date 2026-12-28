@@ -1,10 +1,13 @@
 import type { ReactNode } from "react";
 
+import { ChevronRight } from "lucide-react";
+
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDateTime } from "@/lib/utils";
 
 import { DueStatusBadge, GmailLabelBadge, StatusBadge } from "../../_components/status-badges";
 import type { ReviewItem } from "./data";
+import { splitQuoted } from "./thread-text";
 
 const NONE = <span className="text-muted-foreground">—</span>;
 
@@ -13,33 +16,58 @@ export function ReviewThread({ item }: { item: ReviewItem }) {
     <Card>
       <CardHeader>
         <CardTitle className="leading-none">Email thread</CardTitle>
-        <CardDescription>The whole conversation, oldest first. Shown as plain text.</CardDescription>
+        <CardDescription>
+          The whole conversation, oldest first. The latest message is open: select an earlier one to read it. Shown as
+          plain text.
+        </CardDescription>
       </CardHeader>
       <CardContent>
         {item.thread.length === 0 ? (
           <p className="text-muted-foreground text-sm">No email thread is attached to this item.</p>
         ) : (
           <ol className="flex flex-col gap-3">
-            {item.thread.map((message) => (
-              <li key={message.id} className="rounded-lg border p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0 text-sm">
-                    <span className="font-medium break-all">{message.from}</span>
-                    <span className="text-muted-foreground break-all"> to {message.to}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <StatusBadge tone={message.fromFirm ? "neutral" : "info"}>
-                      {message.fromFirm ? "Firm" : "Other party"}
-                    </StatusBadge>
-                    <time dateTime={message.sentAt} className="text-muted-foreground text-xs tabular-nums">
-                      {formatDateTime(message.sentAt)}
-                    </time>
-                  </div>
-                </div>
-                {/* Email text is untrusted: React prints it as text, and it is never rendered as HTML. */}
-                <p className="mt-2 text-sm whitespace-pre-wrap">{message.body}</p>
-              </li>
-            ))}
+            {item.thread.map((message, i) => {
+              const { text, quoted } = splitQuoted(message.body);
+              return (
+                <li key={message.id} className="rounded-lg border">
+                  {/* A long conversation hid the one message to read. Only the latest is open. */}
+                  <details open={i === item.thread.length - 1} className="group">
+                    <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 rounded-lg p-3 [&::-webkit-details-marker]:hidden">
+                      <div className="flex min-w-0 items-center gap-2 text-sm">
+                        <ChevronRight
+                          className="text-muted-foreground size-4 shrink-0 transition-transform group-open:rotate-90"
+                          aria-hidden="true"
+                        />
+                        <span className="min-w-0">
+                          <span className="font-medium break-all">{message.from}</span>
+                          <span className="text-muted-foreground break-all"> to {message.to}</span>
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <StatusBadge tone={message.fromFirm ? "neutral" : "info"}>
+                          {message.fromFirm ? "Firm" : "Other party"}
+                        </StatusBadge>
+                        <time dateTime={message.sentAt} className="text-muted-foreground text-xs tabular-nums">
+                          {formatDateTime(message.sentAt)}
+                        </time>
+                      </div>
+                    </summary>
+                    <div className="px-3 pb-3">
+                      {/* Email text is untrusted: React prints it as text, and it is never rendered as HTML. */}
+                      <p className="text-sm whitespace-pre-wrap">{text}</p>
+                      {quoted ? (
+                        <details className="mt-3">
+                          <summary className="text-muted-foreground cursor-pointer text-xs">
+                            Earlier messages repeated in this email
+                          </summary>
+                          <p className="text-muted-foreground mt-2 text-sm whitespace-pre-wrap">{quoted}</p>
+                        </details>
+                      ) : null}
+                    </div>
+                  </details>
+                </li>
+              );
+            })}
           </ol>
         )}
       </CardContent>

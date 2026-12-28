@@ -17,7 +17,7 @@ export const AI_ENDPOINTS: Record<AiProvider, readonly { address: string; where:
   local: [
     { address: "http://ollama:11434/v1", where: "Ollama as a container of this installation" },
     { address: "http://host.docker.internal:11434/v1", where: "Ollama installed on this computer" },
-    { address: "http://localhost:11434/v1", where: "Ollama beside Luxora, without Docker" },
+    { address: "http://localhost:11434/v1", where: "Ollama beside Lexora, without Docker" },
   ],
   bedrock: [
     { address: "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1", where: "US East (N. Virginia)" },

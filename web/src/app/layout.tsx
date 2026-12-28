@@ -39,7 +39,9 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
         {/* Applies theme and layout preferences on load to avoid flicker and unnecessary server rerenders. */}
         <ThemeBootScript />
       </head>
-      <body className={`${fontVars} min-h-screen antialiased`}>
+      {/* Browser extensions such as Grammarly add attributes to <body> before React starts.
+          Without this the development server reports each of them as a hydration error. */}
+      <body className={`${fontVars} min-h-screen antialiased`} suppressHydrationWarning>
         <TooltipProvider>
           <PreferencesStoreProvider initialValues={PREFERENCE_DEFAULTS}>
             {children}

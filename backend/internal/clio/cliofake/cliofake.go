@@ -113,6 +113,7 @@ type Server struct {
 	assigneeTypes map[int64]string // by task, when not "User"
 	matters       map[int64]matter
 	contacts      map[int64][]core.Contact // by matter
+	clients       map[int64]core.Contact   // the client of a matter, by matter
 	notes         map[int64]note
 	fieldIDs      map[string]int64            // custom field name to id
 	options       map[string]map[string]int64 // picklist field name to its options, label to id
@@ -145,7 +146,7 @@ func New(clock core.Clock) *Server {
 	return &Server{
 		clock: clock, lastID: 1000,
 		tasks: map[int64]core.Task{}, assigneeTypes: map[int64]string{}, matters: map[int64]matter{},
-		contacts: map[int64][]core.Contact{}, notes: map[int64]note{},
+		contacts: map[int64][]core.Contact{}, notes: map[int64]note{}, clients: map[int64]core.Contact{},
 		fieldIDs: map[string]int64{}, options: map[string]map[string]int64{},
 	}
 }
@@ -207,6 +208,16 @@ func (s *Server) AddMatter(m core.Matter, picklistFields ...string) string {
 	}
 	s.matters[id] = matter{m, slices.Clone(picklistFields)}
 	return m.ProviderID
+}
+
+// SetClient makes a contact the client of a matter. As in Clio, the client is part of the
+// matter and is not listed among its related contacts.
+func (s *Server) SetClient(matterID string, c core.Contact) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.id(&c.ProviderID)
+	s.clients[number(matterID)] = c
+	return c.ProviderID
 }
 
 // AddRelatedContact relates a contact to a matter.
@@ -561,9 +572,13 @@ func (s *Server) listMatters(r *http.Request, q url.Values) (any, *problem) {
 			}
 			values = append(values, value)
 		}
+		var client any // Clio answers null for a matter without a client
+		if c, has := s.clients[id]; has {
+			client = record{"id": number(c.ProviderID), "name": c.Name, "primary_email_address": c.Email, "primary_phone_number": c.Phone}
+		}
 		out = append(out, record{
 			"id": id, "etag": m.ETag, "display_number": m.DisplayNumber, "description": m.Description,
-			"status": m.Status, "updated_at": m.UpdatedAt, "custom_field_values": values,
+			"status": m.Status, "updated_at": m.UpdatedAt, "custom_field_values": values, "client": client,
 		})
 	}
 	return page(r, q, out, "id(asc)")

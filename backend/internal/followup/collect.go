@@ -363,6 +363,15 @@ func (w *collectWorker) save(ctx context.Context, firmID, runID string, c collec
 				}
 			}
 			c.report.Exceptions = append(c.report.Exceptions, p.exception)
+			// This task does not reach a look of its own, so what earlier looks asked about
+			// it no longer stands: for example "no conversation" for a matter now marked dead.
+			keep := []string{}
+			if p.review != nil && p.review.DedupeKey != "" {
+				keep = append(keep, p.review.DedupeKey)
+			}
+			if err := withdraw(ctx, tx, []string{ids[p.taskID].task}, keep, false, w.Clock.Now()); err != nil {
+				return err
+			}
 		}
 
 		seen := []string{}

@@ -1,4 +1,4 @@
-# Luxora AI web app
+# Lexora AI web app
 
 The Next.js front end of the Gmail + Clio task assistant described in [`../PRD.md`](../PRD.md), requirement FR-15.
 

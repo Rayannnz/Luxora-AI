@@ -818,3 +818,46 @@ func TestNoPrivateTextInLogsJobsOrAudit(t *testing.T) {
 		}
 	}
 }
+
+// A firm writes to the same attorney about the same matter more than once. With the first real
+// mailbox that was the usual case, and "more than one conversation could be right" left most
+// follow-ups without a reminder. The reminder goes into the conversation the firm wrote in last,
+// and because that is a guess, it stays a draft even for a firm that sends its reminders.
+func TestOfSeveralFittingConversationsTheLatestGetsTheReminder(t *testing.T) {
+	s := newScene(t, now)
+	s.exec("update firms set send_reminders = true")
+	older, _ := s.asked("2026-12-14")
+	newer := s.Mailbox.AddThread()
+	s.sent(newer, "2026-12-21", "Please send the signed contract.")
+
+	r := s.run(today)
+	drafts := s.Mailbox.Drafts()
+	if len(r.Reminders) != 1 || len(r.Exceptions) != 0 || len(drafts) != 1 {
+		t.Fatalf("%d drafts, report %+v", len(drafts), r)
+	}
+	if drafts[0].ThreadID != newer || drafts[0].ThreadID == older {
+		t.Errorf("the reminder is not in the conversation the firm wrote in last")
+	}
+	reminder := r.Reminders[0]
+	if reminder.Sent || len(s.Mailbox.Sent()) != 0 {
+		t.Errorf("a reminder in a conversation that was picked from several was sent")
+	}
+	for _, said := range []string{"Several conversations fitted", "Not sent: a person must check that it is the right conversation"} {
+		if !strings.Contains(reminder.Reason, said) {
+			t.Errorf("the report does not say %q: %s", said, reminder.Reason)
+		}
+	}
+}
+
+// What a task waits for decides before the date does: the conversation that names it is taken,
+// not a later one about something else on the same matter.
+func TestOfSeveralConversationsTheOneThatNamesTheItemIsTaken(t *testing.T) {
+	s := newScene(t, now)
+	about, _ := s.asked("2026-12-14")
+	s.sent(s.Mailbox.AddThread(), "2026-12-21", "Please confirm the time of the closing.")
+
+	r := s.run(today)
+	if drafts := s.Mailbox.Drafts(); len(r.Reminders) != 1 || len(drafts) != 1 || drafts[0].ThreadID != about {
+		t.Errorf("%d drafts, report %+v", len(drafts), r)
+	}
+}

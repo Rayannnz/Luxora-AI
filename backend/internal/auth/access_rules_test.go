@@ -123,8 +123,14 @@ func TestAnotherMailboxTakesThePlace(t *testing.T) {
 	who, _ := w.mustSignIn(t)
 	w.disconnect(t, w.MailboxID)
 	w.exec(t, "update integrations set account_reference = 'old@firm.example' where id = $1", w.MailboxID)
+	// The monitor looked a minute ago, without the mailbox.
+	w.exec(t, "insert into daily_runs (firm_id, run_date, checked_at) values ($1, '2026-12-21', now())", w.FirmID)
 	if err := w.connect(t, who, w.MailboxID); err != nil {
 		t.Fatal(err)
+	}
+	// It must not wait a quarter of an hour before it looks with the new connection.
+	if n := w.one(t, "select count(*)::text from daily_runs where checked_at is null"); n != "1" {
+		t.Error("the monitor was not told to look again after the connection")
 	}
 	names := w.one(t, "select string_agg(name || '=' || account_reference, ', ' order by name) from integrations where provider = 'gmail'")
 	if want := "Closings mailbox=" + testkit.MailboxAddress + ", Closings mailbox (old@firm.example)=old@firm.example"; names != want {

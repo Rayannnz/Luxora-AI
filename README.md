@@ -1,6 +1,6 @@
-# Luxora AI
+# Lexora AI
 
-Luxora AI is an assistant for law firms that use Gmail and Clio. It watches the firm's follow-up tasks in Clio and drafts a reminder when someone has not answered. It also drafts answers to incoming email, and it asks a person when it is not sure.
+Lexora AI is an assistant for law firms that use Gmail and Clio. It watches the firm's follow-up tasks in Clio and drafts a reminder when someone has not answered. It also drafts answers to incoming email, and it asks a person when it is not sure.
 
 **What it never does:**
 

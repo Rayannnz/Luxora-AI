@@ -13,7 +13,7 @@ for (const [name, path] of SCREENS) {
     await page.getByRole("link", { name, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${path}$`));
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(name);
-    await expect(page).toHaveTitle(`${name} · Luxora AI`);
+    await expect(page).toHaveTitle(`${name} · Lexora AI`);
 
     // Settings has six screens in one.
     const tabs = await content(page).getByRole("tab").all();

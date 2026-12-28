@@ -19,11 +19,13 @@ const columns: ColumnDef<DataTableFeatures, ReviewItem>[] = [
     accessorKey: "id",
     header: "Item",
     cell: ({ row }) => (
-      <div className="flex min-w-48 flex-col gap-0.5">
+      <div className="flex max-w-xl min-w-64 flex-col gap-0.5 whitespace-normal">
         <Link href={`/dashboard/review/${row.original.id}`} className="w-fit font-medium underline underline-offset-4">
           {row.original.id}
         </Link>
-        <span className="text-muted-foreground text-sm">{row.original.title}</span>
+        <span className="text-sm">{row.original.title}</span>
+        {/* Why it waits, so that nobody has to open an item to find out. */}
+        <span className="text-muted-foreground text-sm">{row.original.reason}</span>
       </div>
     ),
   },

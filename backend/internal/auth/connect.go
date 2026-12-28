@@ -264,6 +264,12 @@ func (s *Service) saveConnection(ctx context.Context, who Who, provider, id, acc
 			scopes = $3, credentials_encrypted = $4, updated_at = now() where id = $1`, id, account, access, sealed); err != nil {
 			return err
 		}
+		// The follow-up monitor has looked today without this connection, and its report would
+		// say "not connected" until its next look, up to a quarter of an hour later. Forgetting
+		// when it last looked makes its next tick look at once.
+		if _, err := tx.Exec(ctx, "update daily_runs set checked_at = null where run_date = (select max(run_date) from daily_runs)"); err != nil {
+			return err
+		}
 		return audit.Record(ctx, tx, audit.Event{ActorID: who.ID, ActorName: who.Name, Type: "integration.connected",
 			ResourceType: "integration", ResourceID: id, Summary: fmt.Sprintf("%s was connected to %s.", name, account)})
 	})

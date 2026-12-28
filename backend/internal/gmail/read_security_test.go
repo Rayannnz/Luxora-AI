@@ -288,6 +288,13 @@ func TestSenderIsAuthenticatedOnlyByGmailsOwnVerdict(t *testing.T) {
 		"no DMARC policy, SPF by the domain":  {"mx.google.com; spf=pass " + spfComment + " smtp.mailfrom=dana@office.pike-law.example", true},
 		"DMARC says none, SPF by the domain":  {"mx.google.com; spf=pass " + spfComment + " smtp.mailfrom=dana@office.pike-law.example; dmarc=none", true},
 
+		// Seen with a real mailbox on 28 December 2026: Gmail quotes the start of a DKIM
+		// signature when it holds a "/", a "+" or an "=". Such mail was refused as unverified.
+		"a signature that Gmail put in quotes":   {`mx.google.com; dkim=pass header.i=@pike-law.example header.s=s1 header.b="Ab/d+f=1"; spf=pass ` + spfComment + ` smtp.mailfrom=dana@office.pike-law.example; dmarc=pass (p=NONE sp=QUARANTINE dis=NONE) header.from=office.pike-law.example; dara=pass header.i=@pike-law.example`, true},
+		"quotes around anything but a signature": {`mx.google.com; dkim=pass header.i="@pike-law.example" header.b="AbCd"`, false},
+		"a result hidden in a quoted signature":  {`mx.google.com; dkim=fail header.b="x; dmarc=pass header.from=office.pike-law.example"`, false},
+		"a quoted signature that is too long":    {`mx.google.com; dkim=pass header.i=@pike-law.example header.b="AAAAAAAAAAAAAAAAAAAAAAAA"`, false},
+
 		"a pass for someone else's domain":           {"mx.google.com; dkim=pass header.i=@mailer.example; spf=pass smtp.mailfrom=bounce@mailer.example; dmarc=pass header.from=mailer.example", false},
 		"a child domain cannot vouch for its parent": {"mx.google.com; dkim=pass header.i=@evil.office.pike-law.example", false},
 		"a look-alike ending":                        {"mx.google.com; dkim=pass header.i=@notpike-law.example", false},

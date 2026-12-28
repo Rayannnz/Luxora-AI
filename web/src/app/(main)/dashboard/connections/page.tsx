@@ -18,7 +18,7 @@ export default async function Page({ searchParams }: PageProps<"/dashboard/conne
       <div className="space-y-1">
         <h1 className="text-3xl tracking-tight">Connections</h1>
         <p className="text-muted-foreground text-sm">
-          Access is approved on Google's and Clio's own pages. Luxora AI never sees a password, and you can withdraw
+          Access is approved on Google's and Clio's own pages. Lexora AI never sees a password, and you can withdraw
           access at any time.
         </p>
       </div>

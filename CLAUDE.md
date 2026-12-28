@@ -4,7 +4,7 @@ Instructions for AI coding assistants working in this repository. People should 
 
 ## What this is
 
-Luxora AI is a Gmail + Clio task assistant for law firms. It watches a firm's follow-up tasks in Clio and its mailboxes, drafts reminder emails and answers in Gmail for staff to send, and proposes call tasks in Clio for staff to approve. Requirements: [PRD.md](PRD.md) (version 1.3).
+Lexora AI is a Gmail + Clio task assistant for law firms. It watches a firm's follow-up tasks in Clio and its mailboxes, drafts reminder emails and answers in Gmail for staff to send, and proposes call tasks in Clio for staff to approve. Requirements: [PRD.md](PRD.md) (version 1.3).
 
 It never changes anything in Clio without a person's approval. By default it never sends email either: every email stops as a draft. Since PRD 1.4 a firm's administrator can switch automatic sending on, and then the system sends the reminders it wrote and the answers that passed every check.
 
@@ -25,6 +25,7 @@ Before you change how something works, read its entry in [DECISIONS.md](DECISION
 - **Go 1.27 is installed** (since 24 December 2026). Run every Go command through `scripts/go` from the repository root all the same, not `go` directly: the script sets the test database's addresses and reads `backend/.env`. On a machine without Go it runs Go in Docker.
 - **There is no C compiler,** so the race detector runs in Docker: `LUXORA_GO=docker scripts/go test -race ./...`.
 - **The web app uses port 3100.** Windows reserves port 3000 here.
+- **Another program on this PC wanted port 3100 too** (found and settled on 28 December 2026). The owner's "hermes" gateway had its WhatsApp bridge on that port: about every five minutes it connected, asked for `/health`, and the web app ended. Its port is 3210 since that day. If a server here dies right after a `GET /health` it did not expect, look for another program that claims its port. This is very likely also why servers "died" here before.
 - **A server started as a background shell job dies.** `scripts/dev` starts the API, the worker and the web app detached, through PowerShell (rule 13). Start anything else that must stay up the same way.
 - **Nothing starts those three again after the PC restarts.** Docker brings the database container back by itself. Run `scripts/dev up` for the rest.
 - **The container `luxora-dev-db` is the test database server.** Never stop, remove or reset it. Stop only programs you started yourself.
@@ -45,9 +46,11 @@ scripts/go fmt ./...
 LUXORA_GO=docker scripts/go test -race ./...   # with the race detector, in Docker
 
 # The installation of this folder, as rule 13 asks: programs on Windows, the database in a container
-scripts/dev up                        # the web app at http://127.0.0.1:3100, the API at http://127.0.0.1:8080
+scripts/dev up                        # the web app at http://127.0.0.1:3100, the API at http://127.0.0.1:8080; then the live log
+                                      # Ctrl+C, or closing the terminal, ends the log only: the programs have no share in the terminal
 scripts/dev restart                   # after a backend change; the web app reloads by itself
-scripts/dev status                    # and: scripts/dev logs [api|worker|web], scripts/dev down
+scripts/dev logs                      # the live log of all three in the terminal, readable like next dev; Ctrl+C ends the view only
+scripts/dev status                    # and: scripts/dev web (only the web app again), scripts/dev down
 
 # A stub API in a container, for web work without a database
 scripts/dev-api up                    # answers from backend/contract/*.json, no database

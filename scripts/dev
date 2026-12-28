@@ -4,12 +4,15 @@
 # app shows at once, because Next.js reloads the page. A change to the backend shows after
 # "restart", which takes a few seconds. No image is built.
 #
-#   scripts/dev up        start the database container, then the API, the worker and the web app
+#   scripts/dev up        start the database container, then the API, the worker and the web app,
+#                         and go on to the live log. Ctrl+C ends the log, not the programs.
 #   scripts/dev restart   build the backend again and start the API and the worker again
 #   scripts/dev web       start the web app again, and nothing else
 #   scripts/dev down      stop the three programs; the database container keeps running
 #   scripts/dev status    what is running
-#   scripts/dev logs [api|worker|web]   the end of a program's output
+#   scripts/dev logs      the live log of all three in this terminal, readable, as "next dev"
+#                         writes its own. Ctrl+C ends the view; the programs keep running.
+#   scripts/dev logs api  only one of them: api, worker or web
 #
 # The settings are the installation's own: .env in the repository's root, as deploy/make-env
 # wrote it. The web app is at the address in that file (http://127.0.0.1:3100), the API at
@@ -66,31 +69,37 @@ settings() {
 
 # stop ends a program that this script started, and everything it started itself. The name is
 # checked first: after a restart of the PC the saved number may belong to another program.
-stop() { # name, program's name as Windows shows it
+stop() { # name
   local pid
   pid="$(cat "$run/$1.pid" 2>/dev/null || true)"
   rm -f "$run/$1.pid"
   [ -n "$pid" ] || return 0
-  DEV_PID="$pid" DEV_NAME="$2" powershell -NoProfile -Command '
+  DEV_PID="$pid" powershell -NoProfile -Command '
     $p = Get-Process -Id $env:DEV_PID -ErrorAction SilentlyContinue
-    if ($p -and $p.ProcessName -eq $env:DEV_NAME) { taskkill /PID $p.Id /T /F | Out-Null }' >/dev/null 2>&1 || true
+    if ($p -and $p.ProcessName -eq "cmd") { taskkill /PID $p.Id /T /F | Out-Null }' </dev/null >/dev/null 2>&1 || true
 }
 
 # start runs a program detached, with its output in .dev/<name>.log and .dev/<name>.err.
 #
-# PowerShell itself is given nothing to read from and nothing to write to. A program it starts
-# would otherwise keep the pipe of whoever called this script open, and that caller would wait
-# for as long as the program runs.
+# The program gets no part of the terminal this script runs in. It is started through cmd.exe
+# with no window and no console of the caller, and cmd.exe writes its output to the two files.
+# So Ctrl+C in that terminal, or closing it, ends the live log and nothing else. A program
+# that shared the terminal would get the Ctrl+C too: that is how the web app used to stop.
 start() { # name, directory, program, arguments that hold no space
   local name="$1" dir="$2" exe="$3"
   shift 3
-  DEV_EXE="$(cygpath -w "$exe")" DEV_DIR="$(cygpath -w "$dir")" DEV_ARGS="$(printf '%s\n' "$@")" \
+  DEV_EXE="$(cygpath -w "$exe")" DEV_DIR="$(cygpath -w "$dir")" DEV_ARGS="$*" \
     DEV_OUT="$(cygpath -w "$run/$name.log")" DEV_ERR="$(cygpath -w "$run/$name.err")" \
     DEV_PIDFILE="$(cygpath -w "$run/$name.pid")" \
     "${plain[@]}" powershell -NoProfile -Command '
-      $a = $env:DEV_ARGS -split "`n" | Where-Object { $_ -ne "" }
-      $p = Start-Process -FilePath $env:DEV_EXE -ArgumentList $a -WorkingDirectory $env:DEV_DIR -WindowStyle Hidden -PassThru `
-        -RedirectStandardOutput $env:DEV_OUT -RedirectStandardError $env:DEV_ERR
+      $q = [char]34
+      $i = New-Object System.Diagnostics.ProcessStartInfo
+      $i.FileName = $env:ComSpec
+      $i.Arguments = "/d /c " + $q + $q + $env:DEV_EXE + $q + " " + $env:DEV_ARGS + " > " + $q + $env:DEV_OUT + $q + " 2> " + $q + $env:DEV_ERR + $q + $q
+      $i.WorkingDirectory = $env:DEV_DIR
+      $i.UseShellExecute = $false
+      $i.CreateNoWindow = $true
+      $p = [System.Diagnostics.Process]::Start($i)
       [System.IO.File]::WriteAllText($env:DEV_PIDFILE, [string]$p.Id)' </dev/null >/dev/null 2>&1
   [ -s "$run/$name.pid" ] || { echo "$name could not be started." >&2; exit 1; }
 }
@@ -110,8 +119,8 @@ build() {
 }
 
 backend() { # stops the API and the worker, puts the new build in place, starts them again
-  stop api luxora
-  stop worker luxora
+  stop api
+  stop worker
   mv -f "$run/luxora.new.exe" "$run/luxora.exe"
   # As in compose.yaml: the migration alone connects as the owner of the tables.
   LUXORA_DATABASE_OWNER_URL="postgres://postgres:$LUXORA_DB_OWNER_PASSWORD@127.0.0.1:$db_port/luxora?sslmode=disable" \
@@ -131,11 +140,16 @@ backend() { # stops the API and the worker, puts the new build in place, starts 
 }
 
 web() {
-  stop web node
+  stop web
   (
     # The web app gets the API's address and nothing else, as in compose.yaml: no key, no password.
+    # The one thing more: the host of the installation's public address, when it is not this
+    # machine itself (a tunnel). The development server must be told to accept it.
+    host="${LUXORA_WEB_URL#*://}"
+    host="${host%%[:/]*}"
     for name in "${loaded[@]}"; do unset "$name"; done
     unset LUXORA_DATABASE_URL LUXORA_HTTP_ADDR
+    case "$host" in "" | 127.0.0.1 | localhost) ;; *) export LUXORA_DEV_ORIGIN="$host" ;; esac
     export LUXORA_API_URL="http://$api_address"
     start web "$root/web" "$(command -v node.exe || command -v node)" node_modules/next/dist/bin/next dev -p "$web_port" -H 127.0.0.1
   )
@@ -163,6 +177,12 @@ case "${1:-}" in
     web
     echo "Running on this machine: the web app at http://127.0.0.1:$web_port, the API at http://$api_address."
     echo "After a backend change: scripts/dev restart. The web app reloads by itself."
+    # In a terminal, go straight on to the live log, as "next dev" does. Ctrl+C ends the view
+    # only. When the output goes to a file or to another program, this ends here.
+    if [ -t 1 ]; then
+      exec "$(command -v node.exe || command -v node)" "$(cygpath -w "$root/scripts/dev-log.mjs")"
+    fi
+    echo "To watch all three live: scripts/dev logs"
     ;;
   restart)
     settings
@@ -179,9 +199,9 @@ case "${1:-}" in
     echo "The web app runs at http://127.0.0.1:$web_port."
     ;;
   down)
-    stop web node
-    stop worker luxora
-    stop api luxora
+    stop web
+    stop worker
+    stop api
     echo "Stopped. The database container still runs. The containers come back with: docker compose up -d"
     ;;
   status)
@@ -196,10 +216,11 @@ case "${1:-}" in
     curl -fs -o /dev/null --max-time 2 "http://$api_address/readyz" && echo "the API answers" || echo "the API does not answer"
     ;;
   logs)
-    tail -n 40 "$run/${2:-api}.err" "$run/${2:-api}.log" 2>/dev/null || echo "No output of ${2:-api} yet."
+    # The files in .dev/ keep every line as it was written. This shows them readable.
+    exec "$(command -v node.exe || command -v node)" "$(cygpath -w "$root/scripts/dev-log.mjs")" "${@:2}"
     ;;
   *)
-    echo "usage: scripts/dev up | restart | web | down | status | logs [api|worker|web]" >&2
+    echo "usage: scripts/dev up | restart | web | down | status | logs [api|worker|web]..." >&2
     exit 2
     ;;
 esac

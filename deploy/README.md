@@ -1,6 +1,6 @@
-# Running Luxora
+# Running Lexora
 
-Luxora watches a law firm's Clio tasks and Gmail, drafts follow-up reminders for staff to send, and queues for a person whatever it is unsure about. It sends email only where the firm's administrator switched that on in Settings, and it is off at first.
+Lexora watches a law firm's Clio tasks and Gmail, drafts follow-up reminders for staff to send, and queues for a person whatever it is unsure about. It sends email only where the firm's administrator switched that on in Settings, and it is off at first.
 
 This guide is for the person who installs and runs it. All commands are run from the folder that holds `compose.yaml`. On Windows, run the `deploy/...` scripts in Git Bash.
 
@@ -154,7 +154,7 @@ The trial starts with the stand-in AI, which answers at once with fixed sentence
 OpenRouter gives one key for models of several makers.
 
 1. Under **Settings** > **AI provider** choose "OpenRouter". The form puts the standard address, `https://openrouter.ai/api/v1`, into the address field by itself. The dropdown beside the field, "Standard addresses", offers the known addresses of the chosen provider.
-2. Press **Choose a model** beside the model's name. The list comes from OpenRouter, grouped by maker, and you can search it. It holds only models that support "structured outputs": Luxora asks every model for an answer in a fixed form, and asks OpenRouter to use only a provider that keeps to it. The list needs no key.
+2. Press **Choose a model** beside the model's name. The list comes from OpenRouter, grouped by maker, and you can search it. It holds only models that support "structured outputs": Lexora asks every model for an answer in a fixed form, and asks OpenRouter to use only a provider that keeps to it. The list needs no key.
 3. Paste the key into the key field yourself. The key is stored encrypted and is never shown again.
 4. Press **Check model**. It asks the model one small question with that key, sends no firm data and saves nothing. It says whether the key is accepted and the model answers in the fixed form; a refusal is shown under the field at fault.
 5. Save, and run the evaluation on the same screen before you rely on the model. The check shows that the model works, the evaluation how well.
@@ -165,13 +165,13 @@ What leaves the machine then: the parts of a conversation and the matter data th
 
 ## Automatic sending
 
-At first Luxora sends nothing: every email stops as a labelled draft in Gmail. An administrator can switch sending on under **Settings** > **Automatic sending**, separately for follow-up reminders and for answers to incoming email.
+At first Lexora sends nothing: every email stops as a labelled draft in Gmail. An administrator can switch sending on under **Settings** > **Automatic sending**, separately for follow-up reminders and for answers to incoming email.
 
 - A reminder is then sent as soon as it is written, when the conversation names the matter or the client and the AI was sure about it. Otherwise it stays a draft, and the daily report says why.
 - An answer is sent only when every check passed. One with a doubt stays a draft, and approving its item on the Review screen sends it.
 - More answers wait for a person than you may expect: when the matter was found by the sender's address alone, when the email is more than two days old, has attachments or mentions payments or bank details, and when the answer holds an amount or a long number.
 - Only what is written after the switch is turned on is sent. A draft that is already waiting in Gmail stays a draft.
-- Luxora never answers an out-of-office message or a mailing list by itself. It sends at most one answer a day by itself in one conversation, and three a day to one address.
+- Lexora never answers an out-of-office message or a mailing list by itself. It sends at most one answer a day by itself in one conversation, and three a day to one address.
 - It sends inside the firm's business hours only. The business hours do not know public holidays: on a holiday that is a working day in Settings, switch sending off or change the hours.
 - Every sending is in the audit log, and the daily report says for each reminder whether it was sent.
 - No new permission from Google is needed: the mailbox's existing connection covers it.

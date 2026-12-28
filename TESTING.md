@@ -220,6 +220,32 @@ Done on 23 and 24 December 2026 in the running demo (`docker compose --profile d
 
 The run found faults that no stand-in could show, among them a Clio application whose permissions had been cleared and a model that writes evidence ids with their quotes. They are fixed and have tests. [TASKS.md](TASKS.md), section 3, lists every line that was tried and every line that is still untried: custom fields, creating a task in the real Clio, withdrawn access, Bedrock and OpenAI.
 
+**With a hosted model, and sending switched on.** On 28 December 2026 the installation on this PC ran with the same accounts and `openai/gpt-6.1-terra` through OpenRouter. The replies were written by hand in the second mailbox, all inside one conversation:
+
+| Check | Result |
+|---|---|
+| New mail after three days off | 37 messages read in one check. 36 were skipped as unrelated. |
+| A reply to a follow-up is read and reported | Yes, eight of eight, each summary right. The unsent reminder draft was removed at the first one. |
+| A reply of 29,000 characters with its point at the end | Read in 5.5 seconds as a prompt of 7,952 tokens. The point was found. |
+| Every AI call | 19 of 19 valid at the first attempt, 2.6 to 10.1 seconds. |
+| A question the records cannot answer (has a courier arrived, has a deposit been received) | No answer written. An item for a person. |
+| A question the conversation answers, sending off | A labelled draft. |
+| The same with sending on | Sent by the system 14 seconds after the mailbox check found the email: to the other attorney only, the label on the sent message, one ledger entry, one audit record. |
+| A second answer in that conversation the same day | Held with "The system already sent an answer in this conversation today". Approved on its screen and sent once. |
+| A held draft that a person changed in Gmail (a blind copy added) | Not sent. The item closed with "The draft was changed in Gmail after this item was raised". |
+| Older drafts in the same conversation | Stayed drafts. |
+| Both sending switches after this round | Off. Two emails had been sent. |
+| An answer held for a payment word, sending on | Held with both reasons that applied. Approved and sent once. |
+| A fourth answer to the same address in 24 hours | Held: "The system has sent 3 answers to this address in the last 24 hours". |
+| Custom fields created in Clio: text, multi-line text, checkbox, picklist | All read at the next look, 15 minutes later at most. |
+| A matter with DEAD ticked | Its follow-up was skipped: "the matter's DEAD field is Yes". |
+| Two new tasks, "with title company" and "with lender attorney" | "Unclear who" while the fields were empty; the person came from the field once it was filled. |
+| "Which title company is handling the closing?" and "Who is the lender attorney?" | Each answered from the matter's field, held by the day's limits, approved and sent. |
+| "Does your file hold any special instructions?" | No answer written; an item for a person. The staff note in SPECIAL INSTRUCTIONS was not given to the model. |
+| Emails sent in the whole day | Five answers: one by the system itself, four after "Approve and send". No reminder was due. |
+
+The day found three faults of our own, all fixed with tests. A genuine reply was refused as "sender could not be verified", because Gmail had put the start of a DKIM signature in quotes (`TestSenderIsAuthenticatedOnlyByGmailsOwnVerdict` in `internal/gmail/read_security_test.go`). Every answer ended with a request for an update, because the firm's instructions, written for reminders, were given to answers too (`TestPromptHoldsOnlyWhatIsNeeded`). And items of the monitor that a later look no longer raised stayed in the queue (`TestCorrectionInClioIsPickedUpByTheNextLook`). Not seen: a reminder being sent, which is due on 29 December, and a change of a task made in Clio. [TASKS.md](TASKS.md), section 3, has each line.
+
 The trial setup with a real mailbox and a stand-in Clio ([deploy/README.md](deploy/README.md)) was started once with invented addresses. `TestTrialWithARealMailbox` runs it with the test's mailbox in the real one's place.
 
 ---

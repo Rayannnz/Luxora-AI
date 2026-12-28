@@ -1,4 +1,4 @@
-# Security of Luxora AI
+# Security of Lexora AI
 
 This document says what the system protects, how, and where in the code. It also says what it does not protect and what nobody has tested.
 

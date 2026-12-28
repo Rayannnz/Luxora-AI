@@ -964,7 +964,8 @@ func TestTwoPeopleInOneThreadGetOneDraft(t *testing.T) {
 	s.exec("update firms set ai_concurrent_jobs = 4")
 	marcus := core.Address{Name: "Marcus Harlow", Email: "marcus@home.example"}
 	matterID := s.matter("2026-0412")
-	s.Clio.AddRelatedContact(matterID, core.Contact{Name: marcus.Name, Email: marcus.Email, IsClient: true})
+	// As in Clio, the client belongs to the matter and is not among its related contacts.
+	s.Clio.SetClient(matterID, core.Contact{Name: marcus.Name, Email: marcus.Email})
 	s.task(matterID, "Follow up with seller attorney re: signed contract")
 	s.task(matterID, "Follow up with client re: signed contract")
 	s.sent(s.Mailbox.AddThread(), "2026-12-21", "Please send the signed contract.", dana, marcus)
@@ -1025,8 +1026,19 @@ func TestCorrectionInClioIsPickedUpByTheNextLook(t *testing.T) {
 	due := today
 	s.Clio.AddTask(core.Task{ProviderID: id, MatterProviderID: matterID, Name: "Follow up with seller attorney re: signed contract",
 		DueDate: &due, AssigneeID: "5", AssigneeName: "Jordan Lee"})
+	if n := s.count("select count(*) from review_items where status = 'pending' and dedupe_key like 'followup:person_unclear:%'"); n != 1 {
+		t.Fatalf("%d items about the unclear person wait, want 1", n)
+	}
 	if r := s.later(today); len(r.Exceptions) != 0 || len(r.Reminders) != 1 || len(s.Mailbox.Drafts()) != 1 {
 		t.Errorf("after the correction: %+v", r)
+	}
+	// The question the item asked is answered, so the item does not wait any longer.
+	if pending, withdrawn := s.count("select count(*) from review_items where status = 'pending'"),
+		s.count("select count(*) from review_items where status = 'superseded' and dedupe_key like 'followup:person_unclear:%'"); pending != 0 || withdrawn != 1 {
+		t.Errorf("after the correction %d items wait and %d were withdrawn, want 0 and 1", pending, withdrawn)
+	}
+	if n := s.count("select count(*) from audit_events where event_type = 'review.superseded'"); n != 1 {
+		t.Errorf("%d audit records of the withdrawn item, want 1", n)
 	}
 }
 

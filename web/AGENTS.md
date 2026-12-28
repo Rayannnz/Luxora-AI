@@ -2,7 +2,7 @@
 
 ## Project overview
 
-This is the Luxora AI web app: the Next.js front end of the Gmail + Clio task assistant described in `../PRD.md` (FR-15). Staff use it for the daily report and the review queue. Administrators use it for connections, settings, users, the audit log and failed jobs.
+This is the Lexora AI web app: the Next.js front end of the Gmail + Clio task assistant described in `../PRD.md` (FR-15). Staff use it for the daily report and the review queue. Administrators use it for connections, settings, users, the audit log and failed jobs.
 
 It is built from the template [arhamkhnz/next-shadcn-admin-dashboard](https://github.com/arhamkhnz/next-shadcn-admin-dashboard) at commit `3ec8ae6351bc60007d165209ce38563c4be0d804` (2026-12-23): Next.js 16, React 19, TypeScript, Tailwind CSS v4 and shadcn/ui in the `radix-nova` style. The template's demo screens were removed. Its licence is kept in `LICENSE.template`.
 

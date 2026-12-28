@@ -63,6 +63,9 @@ type group struct {
 	runDate core.Date
 	status  string
 	wanted  int
+	// severalFit is true when more than one conversation fitted this follow-up and the one in
+	// which the firm wrote last was taken (findThread).
+	severalFit bool
 	// last is what an earlier look of the day wrote, when hasLast is true.
 	last     core.DailyReport
 	hasLast  bool
@@ -782,6 +785,9 @@ func (g *group) reminderEntry(day int, history rules.ReminderHistory) (core.Repo
 	if note := g.loggedDates(history); note != "" {
 		entry.Reason += ". " + note
 	}
+	if g.severalFit {
+		entry.Reason += ". Several conversations fitted: the reminder is in the one the firm wrote in last"
+	}
 	return entry, nil
 }
 
@@ -1007,6 +1013,9 @@ func (g *group) mayBeSent(tied bool, answer *ai.FollowUpResult) (send bool, why 
 	switch {
 	case !g.firm.SendReminders:
 		return false, "", false
+	case g.severalFit:
+		// The latest of several conversations is a good guess, and a guess is not sent.
+		return false, "Not sent: a person must check that it is the right conversation", false
 	case !tied:
 		// The only conversation with this person is not proof that it is about this matter.
 		return false, "Not sent: the conversation names neither the matter nor the client, so a person must check that it is the right one", false
@@ -1471,6 +1480,21 @@ func (g *group) save(ctx context.Context, res result, status string) error {
 				}); err != nil {
 					return err
 				}
+			}
+		}
+
+		// A look that reached a result says all there is to do about this follow-up now. One
+		// that failed says nothing, so it withdraws nothing.
+		if status == "done" {
+			ids, keep := make([]string, len(tasks)), []string{}
+			for i, t := range tasks {
+				ids[i] = t.ID
+			}
+			if res.review != nil && res.review.DedupeKey != "" {
+				keep = append(keep, res.review.DedupeKey)
+			}
+			if err := withdraw(ctx, tx, ids, keep, res.review == nil && len(res.report.Responses) > 0, g.Clock.Now()); err != nil {
+				return err
 			}
 		}
 

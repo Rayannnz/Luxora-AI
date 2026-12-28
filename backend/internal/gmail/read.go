@@ -1339,8 +1339,13 @@ func senderAuthenticated(p *gmailapi.MessagePart, from core.Address) bool {
 // it is read strictly. Anything but the plain form Gmail writes for an ordinary address makes
 // the answer no.
 func gmailVouchesFor(value, domain string) bool {
-	// A quoted string or an escape can hold a ";" or a bracket. That would let a sender's
-	// own address pass as a result.
+	// Gmail writes the first characters of a DKIM signature as header.b, and puts them in
+	// quotes when one of them is a "/", a "+" or an "=". That happens to about one genuine
+	// message in five. Such a quoted piece holds only the letters of a signature, so it is
+	// taken out here, and it alone: no ";" and no bracket can hide in it.
+	value = quotedSignature.ReplaceAllString(value, "header.b=quoted")
+	// Any other quoted string, or an escape, can hold a ";" or a bracket. That would let a
+	// sender's own address pass as a result.
 	if strings.ContainsAny(value, `"\`) {
 		return false
 	}
@@ -1395,6 +1400,9 @@ func gmailVouchesFor(value, domain string) bool {
 }
 
 var checkName = regexp.MustCompile("^[a-z0-9-]+$")
+
+// quotedSignature is header.b with its value in quotes: nothing but base64 letters, and short.
+var quotedSignature = regexp.MustCompile(`\bheader\.b="[A-Za-z0-9+/=]{1,16}"`)
 
 func property(fields []string, name string) string {
 	for _, field := range fields[1:] {

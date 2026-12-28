@@ -32,8 +32,9 @@ type Client interface {
 	// Matters reads matters by id, each with its status and custom field values.
 	Matters(ctx context.Context, matterIDs []string) ([]core.Matter, error)
 
-	// RelatedContacts lists the contacts related to a matter with their roles. The client of
-	// the matter is included with IsClient set.
+	// RelatedContacts lists the contacts related to a matter with their roles, and the client
+	// of the matter with IsClient set. The client has no role unless the firm related the
+	// same contact to the matter too.
 	RelatedContacts(ctx context.Context, matterID string) ([]core.Contact, error)
 
 	// MatterNotes lists a matter's notes dated on or after since, newest first.
