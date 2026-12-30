@@ -16,7 +16,7 @@ export default async function Page({ searchParams }: PageProps<"/dashboard/conne
   return (
     <div className="flex flex-col gap-4 md:gap-6">
       <div className="space-y-1">
-        <h1 className="text-3xl tracking-tight">Connections</h1>
+        <h1 className="text-3xl font-semibold tracking-tight">Connections</h1>
         <p className="text-muted-foreground text-sm">
           Access is approved on Google's and Clio's own pages. Lexora AI never sees a password, and you can withdraw
           access at any time.

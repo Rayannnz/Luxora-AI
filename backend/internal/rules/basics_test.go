@@ -294,9 +294,10 @@ func TestKeys(t *testing.T) {
 	}
 	p := Person{ContactID: "7", Name: "Dana Reyes"}
 	keys := []string{
-		must(ReminderDraftKey("f", "t", date("2026-12-23"))),
-		must(ReminderDraftKey("f", "t", date("2026-12-24"))),
-		must(ReminderDraftKey("g", "t", date("2026-12-23"))),
+		must(ReminderDraftKey("f", "m", "t", date("2026-12-23"))),
+		must(ReminderDraftKey("f", "m", "t", date("2026-12-24"))),
+		must(ReminderDraftKey("g", "m", "t", date("2026-12-23"))),
+		must(ReminderDraftKey("f", "n", "t", date("2026-12-23"))), // the same thread id in another mailbox
 		must(ReplyDraftKey("f", "t")),
 		must(LabelKey("f", "t", core.LabelTaskDraft)),
 		must(LabelKey("f", "t", core.LabelEmailReplies)),
@@ -306,7 +307,7 @@ func TestKeys(t *testing.T) {
 		must(Key("x", map[string]string{"a": `1","b":"2`})),
 	}
 	slices.Sort(keys)
-	if len(slices.Compact(keys)) != 10 {
+	if len(slices.Compact(keys)) != 11 {
 		t.Error("two different actions share a key")
 	}
 	// Stored keys must keep working after an upgrade, so the exact value is pinned.
@@ -319,7 +320,7 @@ func TestKeys(t *testing.T) {
 		t.Error("renaming a contact changed the call task key")
 	}
 	for _, err := range []error{
-		second(ReplyDraftKey("f", "")), second(ReminderDraftKey("f", "t", core.Date{})),
+		second(ReplyDraftKey("f", "")), second(ReminderDraftKey("f", "m", "t", core.Date{})),
 		second(CallTaskKey("f", "m", Person{}, date("2026-12-14"))), second(CallTaskKey("f", "m", p, core.Date{})), second(Key("", nil)),
 	} {
 		if err == nil {

@@ -97,14 +97,14 @@ func TestSavedSettingsAreShownAgain(t *testing.T) {
 	}
 	put("ai", map[string]any{"provider": "bedrock", "endpoint": " https://bedrock.example.com/v1 ", "model": " model-a ", "apiKey": " sk-example ", "timeoutSeconds": 45, "contextTokens": 8192, "concurrentJobs": 3})
 	put("business-hours", map[string]any{"timezone": "America/Denver", "opensAt": "07:30", "closesAt": "16:45", "days": []string{"sun", "tue", "mon"}})
-	put("email-format", map[string]any{"signOffLine": " Example Law LLP ", "footer": " Line one.\r\nLine two. ", "followUpTaskRule": " chase "})
+	put("email-format", map[string]any{"signOffLine": " Example Law LLP ", "footer": " Line one.\r\nLine two. ", "followUpTaskRule": " chase ", "reminderDays": 1})
 	put("clio", map[string]any{"lawFirmName": " OTHER SIDE ", "attorneyRoles": []string{" Attorney "}, "gmailPollSeconds": 300})
 
 	body := s.want(t, 200, "", testkit.AdminEmail, "GET", "/v1/settings", nil)
 	for _, part := range []string{
 		`"ai":{"provider":"bedrock","endpoint":"https://bedrock.example.com/v1","model":"model-a","apiKey":"","hasSavedKey":true,"timeoutSeconds":45,"contextTokens":8192,"concurrentJobs":3}`,
 		`"businessHours":{"timezone":"America/Denver","opensAt":"07:30","closesAt":"16:45","days":["mon","tue","sun"]}`,
-		`"emailFormat":{"signOffLine":"Example Law LLP","footer":"Line one.\nLine two.","followUpTaskRule":"chase"}`,
+		`"emailFormat":{"signOffLine":"Example Law LLP","footer":"Line one.\nLine two.","followUpTaskRule":"chase","reminderDays":1}`,
 		`"clio":{"lawFirmName":"OTHER SIDE","lawFirmEmail":"","lawFirmTelephone":"","titleCompany":"","lenderAttorney":"","specialInstructions":"","dead":"","bankClosing":"","attorneyRoles":["Attorney"],"gmailPollSeconds":300}`,
 	} {
 		if !strings.Contains(body, part) {
@@ -227,7 +227,7 @@ func TestTheVersionsOfTheInstructions(t *testing.T) {
 type connectionLine struct {
 	ID, Provider, Name, Status string
 	Account, Note              *string
-	SendsReminders, CanRemove  bool
+	IsDefault, CanRemove       bool
 	LastCheckedAt              *time.Time
 }
 
@@ -242,13 +242,13 @@ func TestWhichMailboxCanBeRemoved(t *testing.T) {
 		"never connected":                  {"not_connected", "", false, ""},
 		"connected":                        {"connected", "a@firm.example", false, "connected"},
 		"needs reconnecting":               {"needs_reconnecting", "b@firm.example", false, "connected"},
-		"was connected":                    {"not_connected", "c@firm.example", false, "was_connected"},
-		"sends reminders":                  {"not_connected", "", true, "sends_reminders"},
+		"was connected":                    {"not_connected", "c@firm.example", false, ""},
+		"sends reminders":                  {"not_connected", "", true, "is_default"},
 		"sends reminders and is connected": {"connected", "d@firm.example", true, "connected"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s.exec(t, "update integrations set sends_reminders = not $1 where id = $2", c.sends, s.MailboxID)
-			id := s.one(t, `insert into integrations (firm_id, provider, name, status, account_reference, sends_reminders)
+			s.exec(t, "update integrations set is_default = not $1 where id = $2", c.sends, s.MailboxID)
+			id := s.one(t, `insert into integrations (firm_id, provider, name, status, account_reference, is_default)
 				values ($1, 'gmail', $2, $3, nullif($4, ''), $5) returning id::text`, s.FirmID, name, c.status, c.account, c.sends)
 			defer s.exec(t, "delete from integrations where id = $1", id)
 			list := read[struct{ Connections []connectionLine }](t, s, testkit.AdminEmail, "/v1/connections").Connections
@@ -327,7 +327,7 @@ func TestTwoMailboxesAddedAtOnce(t *testing.T) {
 	if got := add("One", "Two", "Three", "Four"); !slices.Equal(got, []int{204, 204, 204, 204}) {
 		t.Errorf("four names: %v", got)
 	}
-	if n := s.one(t, "select count(*)::text from integrations where firm_id = $1 and sends_reminders", s.otherID); n != "1" {
+	if n := s.one(t, "select count(*)::text from integrations where firm_id = $1 and is_default", s.otherID); n != "1" {
 		t.Errorf("%s mailboxes send reminders, want the first one only", n)
 	}
 	if got := add("Same", "SAME"); !slices.Equal(got, []int{204, 422}) {

@@ -1,0 +1,241 @@
+{
+  "matterId": "5f0c1a52-9d0e-4a8e-8a55-3d0d5f1c2a01",
+  "matter": "2026-12274 · Harlow purchase",
+  "matterNumber": "2026-12274",
+  "client": "Dana Harlow",
+  "threads": 3,
+  "hidden": 0,
+  "subjects": [
+    "Harlow purchase: payoff authorization",
+    "Harlow purchase: closing date",
+    "Harlow purchase: missing documents"
+  ],
+  "participants": [
+    "hbrandt@brandt-law.example.com",
+    "dana.harlow@example.com"
+  ],
+  "senders": [
+    {
+      "how": "delegation",
+      "name": "Jordan Lee",
+      "address": "jordan.lee@example.com"
+    },
+    {
+      "how": "delegation",
+      "name": "Sam Patel",
+      "address": "sam.patel@example.com"
+    },
+    {
+      "how": "unknown",
+      "name": "",
+      "address": "closings@example.com"
+    }
+  ],
+  "lastMessageAt": "2026-12-22T14:18:00Z",
+  "confidence": "high",
+  "reason": "Two conversations that are going on with hbrandt@brandt-law.example.com were written from different mailboxes or by different people of the firm.",
+  "status": "consolidation_requested",
+  "decidedBy": "Alex Morgan",
+  "decidedAt": "2026-12-19T15:30:00Z",
+  "conversations": [
+    {
+      "id": "7a1e0c11-4b6f-4e0b-9c1d-0a2b3c4d5e01",
+      "mailboxId": "gmail-closings",
+      "mailbox": "Closings mailbox",
+      "alsoIn": [],
+      "subject": "Harlow purchase: payoff authorization",
+      "how": "The firm follows up on this matter in this conversation.",
+      "linkConfidence": 1,
+      "participants": [
+        {
+          "email": "closings@example.com",
+          "name": "",
+          "role": "",
+          "firm": true
+        },
+        {
+          "email": "hbrandt@brandt-law.example.com",
+          "name": "Helen Brandt, Esq.",
+          "role": "Seller Attorney",
+          "firm": false
+        }
+      ],
+      "senders": [
+        {
+          "how": "delegation",
+          "name": "Jordan Lee",
+          "address": "jordan.lee@example.com"
+        },
+        {
+          "how": "unknown",
+          "name": "",
+          "address": "closings@example.com"
+        }
+      ],
+      "messages": 3,
+      "firstMessageAt": "2026-12-16T15:12:00Z",
+      "lastMessageAt": "2026-12-22T14:18:00Z",
+      "thread": [
+        {
+          "id": "msg-a1",
+          "from": "closings@example.com",
+          "to": "hbrandt@brandt-law.example.com",
+          "cc": "",
+          "sentAt": "2026-12-16T15:12:00Z",
+          "body": "Dear Counsel,\n\nPlease send the seller's signed payoff authorization.\n\nSample Law Firm",
+          "fromFirm": true,
+          "mailbox": "closings@example.com",
+          "sentBy": {
+            "how": "delegation",
+            "name": "Jordan Lee",
+            "address": "jordan.lee@example.com"
+          }
+        },
+        {
+          "id": "msg-a2",
+          "from": "hbrandt@brandt-law.example.com",
+          "to": "closings@example.com",
+          "cc": "",
+          "sentAt": "2026-12-17T18:02:00Z",
+          "body": "We are waiting for our client's signature and will send it this week.\n\nHelen Brandt, Esq.",
+          "fromFirm": false,
+          "mailbox": "closings@example.com",
+          "sentBy": null
+        },
+        {
+          "id": "msg-a4",
+          "from": "closings@example.com",
+          "to": "hbrandt@brandt-law.example.com",
+          "cc": "",
+          "sentAt": "2026-12-22T14:18:00Z",
+          "body": "Dear Counsel,\n\nThis is a further reminder about the seller's payoff authorization.\n\nSample Law Firm",
+          "fromFirm": true,
+          "mailbox": "closings@example.com",
+          "sentBy": {
+            "how": "unknown",
+            "name": "",
+            "address": "closings@example.com"
+          }
+        }
+      ],
+      "unavailable": ""
+    },
+    {
+      "id": "7a1e0c11-4b6f-4e0b-9c1d-0a2b3c4d5e02",
+      "mailboxId": "gmail-closings",
+      "mailbox": "Closings mailbox",
+      "alsoIn": [
+        "General mailbox"
+      ],
+      "subject": "Harlow purchase: closing date",
+      "how": "The matter's number is in the subject or the text.",
+      "linkConfidence": 0.95,
+      "participants": [
+        {
+          "email": "closings@example.com",
+          "name": "",
+          "role": "",
+          "firm": true
+        },
+        {
+          "email": "hbrandt@brandt-law.example.com",
+          "name": "Helen Brandt, Esq.",
+          "role": "Seller Attorney",
+          "firm": false
+        },
+        {
+          "email": "dana.harlow@example.com",
+          "name": "Dana Harlow",
+          "role": "Client",
+          "firm": false
+        }
+      ],
+      "senders": [
+        {
+          "how": "delegation",
+          "name": "Sam Patel",
+          "address": "sam.patel@example.com"
+        }
+      ],
+      "messages": 2,
+      "firstMessageAt": "2026-12-18T20:40:00Z",
+      "lastMessageAt": "2026-12-19T13:55:00Z",
+      "thread": [
+        {
+          "id": "msg-b1",
+          "from": "closings@example.com",
+          "to": "hbrandt@brandt-law.example.com",
+          "cc": "dana.harlow@example.com",
+          "sentAt": "2026-12-18T20:40:00Z",
+          "body": "Dear Counsel,\n\nCan the closing for matter 2026-12274 move to January 8?\n\nSample Law Firm",
+          "fromFirm": true,
+          "mailbox": "closings@example.com",
+          "sentBy": {
+            "how": "delegation",
+            "name": "Sam Patel",
+            "address": "sam.patel@example.com"
+          }
+        },
+        {
+          "id": "msg-b2",
+          "from": "hbrandt@brandt-law.example.com",
+          "to": "closings@example.com",
+          "cc": "dana.harlow@example.com",
+          "sentAt": "2026-12-19T13:55:00Z",
+          "body": "January 8 works for the seller.\n\nHelen Brandt, Esq.",
+          "fromFirm": false,
+          "mailbox": "closings@example.com",
+          "sentBy": null
+        }
+      ],
+      "unavailable": ""
+    },
+    {
+      "id": "7a1e0c11-4b6f-4e0b-9c1d-0a2b3c4d5e03",
+      "mailboxId": "gmail-closings",
+      "mailbox": "Closings mailbox",
+      "alsoIn": [],
+      "subject": "Harlow purchase: missing documents",
+      "how": "A person chose this matter for an email of this conversation.",
+      "linkConfidence": 0.58,
+      "participants": [],
+      "senders": [],
+      "messages": 0,
+      "firstMessageAt": null,
+      "lastMessageAt": null,
+      "thread": [],
+      "unavailable": "This conversation is no longer in the mailbox."
+    }
+  ],
+  "context": {
+    "state": "ready",
+    "text": "The firm asked the seller's attorney for the signed payoff authorization and reminded her. She answered that her client's signature is still missing. In a second conversation, which the buyer also reads, the firm asked to move the closing, and the seller's attorney agreed to January 8.",
+    "openPoints": [
+      "The signed payoff authorization has not been sent.",
+      "The buyer has not confirmed January 8."
+    ],
+    "model": "stand-in",
+    "note": "1 email could not be relied on and was left out. Read it below.",
+    "conversations": [
+      "7a1e0c11-4b6f-4e0b-9c1d-0a2b3c4d5e01",
+      "7a1e0c11-4b6f-4e0b-9c1d-0a2b3c4d5e02"
+    ]
+  },
+  "newThread": {
+    "state": "drafted",
+    "mailbox": "Closings mailbox",
+    "subject": "2026-12274: one conversation from now on",
+    "to": [
+      "hbrandt@brandt-law.example.com"
+    ],
+    "cc": [
+      "dana.harlow@example.com"
+    ],
+    "conversations": [
+      "7a1e0c11-4b6f-4e0b-9c1d-0a2b3c4d5e01",
+      "7a1e0c11-4b6f-4e0b-9c1d-0a2b3c4d5e02"
+    ],
+    "requestedBy": "Alex Morgan",
+    "problem": ""
+  }
+}

@@ -21,7 +21,7 @@ func (s *scene) sendings() int {
 // goes out: to the people of the firm's last message, in the conversation, with the label.
 func TestAReminderIsSentWhenSendingIsOn(t *testing.T) {
 	s := newScene(t, now)
-	s.exec("update firms set send_reminders = true")
+	s.exec("update integrations set send_reminders = true")
 	thread, matterID := s.asked("2026-12-18", "2026-12-21")
 	s.task(matterID, "Follow-Up with seller's attorney re: deposit receipt")
 	r := s.run(today)
@@ -77,7 +77,7 @@ func TestNothingIsSentUnlessTheFirmSwitchedItOn(t *testing.T) {
 		t.Errorf("report: %+v", r.Reminders)
 	}
 	// The other switch is not this one.
-	s.exec("update firms set send_answers = true")
+	s.exec("update integrations set send_answers = true")
 	s.Clock.Advance(24 * time.Hour)
 	s.run(core.MustDate("2026-12-24"))
 	if len(s.Mailbox.Sent()) != 0 {
@@ -94,7 +94,7 @@ func TestADraftWrittenForStaffIsNeverSent(t *testing.T) {
 	if len(s.Mailbox.Drafts()) != 1 {
 		t.Fatalf("%d drafts", len(s.Mailbox.Drafts()))
 	}
-	s.exec("update firms set send_reminders = true")
+	s.exec("update integrations set send_reminders = true")
 	s.Clock.Advance(24 * time.Hour)
 	r := s.run(core.MustDate("2026-12-24"))
 	if len(s.Mailbox.Sent()) != 0 || len(s.Mailbox.Drafts()) != 1 || s.sendings() != 0 {
@@ -119,7 +119,7 @@ func TestAReminderLeftUnsentIsSentAtTheNextLookUnlessAPersonChangedIt(t *testing
 				t.Fatalf("%d drafts", len(waiting))
 			}
 			// The state the job leaves when it dies after the draft and before the sending.
-			s.exec("update firms set send_reminders = true")
+			s.exec("update integrations set send_reminders = true")
 			s.exec("update follow_up_groups set draft_to_send = true where draft_id is not null")
 			if changed {
 				s.Mailbox.ChangeDraft(waiting[0].ID, map[string]string{"Cc": "<kim@elsewhere.example>"})
@@ -159,7 +159,7 @@ func TestADraftOfALookThatCouldNotFinishIsNotWrittenTwice(t *testing.T) {
 	}
 	// What such a look leaves: the draft and its mark, and nothing else.
 	s.exec("delete from reminder_events where event_type = 'reminder_drafted'")
-	s.exec("update firms set send_reminders = true")
+	s.exec("update integrations set send_reminders = true")
 	s.exec("update follow_up_groups set draft_to_send = true where draft_id is not null")
 	s.Clock.Advance(24 * time.Hour)
 	r := s.run(core.MustDate("2026-12-24"))
@@ -177,7 +177,7 @@ func TestADraftOfALookThatCouldNotFinishIsNotWrittenTwice(t *testing.T) {
 // goes out by itself only into a conversation that names the matter or the client.
 func TestAReminderIsNotSentIntoAConversationThatDoesNotNameTheMatter(t *testing.T) {
 	s := newScene(t, now)
-	s.exec("update firms set send_reminders = true")
+	s.exec("update integrations set send_reminders = true")
 	matterID := s.matter("2026-0412")
 	s.task(matterID, "Follow up with seller attorney re: signed contract")
 	thread := s.Mailbox.AddThread()
@@ -201,7 +201,7 @@ func TestAReminderTheAIWasNotSureOfIsNotSent(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newScene(t, now)
-			s.exec("update firms set send_reminders = true")
+			s.exec("update integrations set send_reminders = true")
 			thread, _ := s.asked("2026-12-18", "2026-12-21")
 			reply := s.received(thread, "2026-12-22", "Here it is, see attached.", dana, true)
 			s.script(swap(answer("unrelated", reply, "", "We are still waiting for the signed contract."), change[0], change[1]))
@@ -234,7 +234,7 @@ func swap(a aifake.Answer, from, to string) aifake.Answer {
 // what was sent is on record once, labelled, and in the report as the reminder it is.
 func TestALostAnswerFromGmailStillLeavesARecordOfTheReminder(t *testing.T) {
 	s := newScene(t, now)
-	s.exec("update firms set send_reminders = true")
+	s.exec("update integrations set send_reminders = true")
 	thread, _ := s.asked("2026-12-18", "2026-12-21")
 	s.Mailbox.FailNext(1, gmailfake.Failure{Method: "drafts.send", Status: 500, Reason: "backendError", After: true})
 	r := s.run(today)
@@ -261,7 +261,7 @@ func TestALostAnswerFromGmailStillLeavesARecordOfTheReminder(t *testing.T) {
 // stays the person's answer, and no reminder follows.
 func TestTheSystemsOwnAnswerIsNotAReminder(t *testing.T) {
 	s := newScene(t, now)
-	s.exec("update firms set send_reminders = true")
+	s.exec("update integrations set send_reminders = true")
 	thread, _ := s.asked("2026-12-18", "2026-12-21")
 	reply := s.received(thread, "2026-12-22", "The signed contract is attached.", dana, true)
 	// What the reply workflow leaves when it has answered by itself: a sent message, and its

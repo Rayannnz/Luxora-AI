@@ -72,11 +72,11 @@ func TestRemindersMoveToAnotherMailbox(t *testing.T) {
 	s.begin(wednesday + " 09:00")
 	o.draftIn(first.thread, taskLabel)
 
-	s.want(403, "administrators_only", o.staff, "POST", "/v1/connections/"+secondID+"/send-reminders", nil)
-	s.want(204, "", o.admin, "POST", "/v1/connections/"+secondID+"/send-reminders", nil)
+	s.want(403, "administrators_only", o.staff, "POST", "/v1/connections/"+secondID+"/make-default", nil)
+	s.want(204, "", o.admin, "POST", "/v1/connections/"+secondID+"/make-default", nil)
 	for _, c := range o.connections() {
-		if c.SendsReminders != (c.ID == secondID) {
-			t.Errorf("%s sends reminders: %t", c.Name, c.SendsReminders)
+		if c.IsDefault != (c.ID == secondID) {
+			t.Errorf("%s sends reminders: %t", c.Name, c.IsDefault)
 		}
 	}
 	next := o.followUpIn(second, wednesday, "2026-0102", priya, "title report", 2)

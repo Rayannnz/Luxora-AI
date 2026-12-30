@@ -1,4 +1,14 @@
-import { ClipboardList, Inbox, type LucideIcon, Plug, RotateCcw, ScrollText, Settings, Users } from "lucide-react";
+import {
+  ClipboardList,
+  Inbox,
+  type LucideIcon,
+  MessagesSquare,
+  Plug,
+  RotateCcw,
+  ScrollText,
+  Settings,
+  Users,
+} from "lucide-react";
 
 export type NavBadge = "new" | "updated" | "soon";
 
@@ -56,6 +66,12 @@ export const sidebarItems: NavGroup[] = [
         title: "Review",
         url: "/dashboard/review",
         icon: Inbox,
+      },
+      {
+        id: "conversations",
+        title: "Conversations",
+        url: "/dashboard/conversations",
+        icon: MessagesSquare,
       },
     ],
   },

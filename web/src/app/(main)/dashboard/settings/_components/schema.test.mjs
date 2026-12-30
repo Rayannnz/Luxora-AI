@@ -1,6 +1,8 @@
 // Run with `npm test`. Node's own test runner, no extra dependency.
 
-import { saveAiProvider, saveBusinessHours, saveClioSettings, saveEmailFormat, saveSending } from "./actions.ts";
+import { saveSending } from "../../connections/_components/actions.ts";
+import { sendingSchema } from "../../connections/_components/schema.ts";
+import { saveAiProvider, saveBusinessHours, saveClioSettings, saveEmailFormat } from "./actions.ts";
 import {
   AI_ENDPOINTS,
   AI_PROVIDERS,
@@ -9,7 +11,6 @@ import {
   clioSchema,
   endpointFor,
   isSameAiTarget,
-  sendingSchema,
   withSavedKeyRule,
 } from "./schema.ts";
 import assert from "node:assert/strict";
@@ -184,13 +185,17 @@ test("the settings actions check their input on the server", async () => {
     "closesAt",
     "days",
   ]);
-  assert.deepEqual(await refused(saveEmailFormat({ signOffLine: "", footer: "", followUpTaskRule: "x" })), [
-    "invalid",
-    "signOffLine",
-  ]);
+  assert.deepEqual(
+    await refused(saveEmailFormat({ signOffLine: "", footer: "", followUpTaskRule: "x", reminderDays: 3 })),
+    ["invalid", "signOffLine"],
+  );
+  assert.deepEqual(
+    await refused(saveEmailFormat({ signOffLine: "Example Law", footer: "", followUpTaskRule: "x", reminderDays: 0 })),
+    ["invalid", "reminderDays"],
+  );
   assert.deepEqual(await refused(saveClioSettings({ ...clio, gmailPollSeconds: 30 })), ["invalid", "gmailPollSeconds"]);
-  assert.deepEqual(await refused(saveSending("answers", "true")), ["invalid", "answers"]);
-  assert.deepEqual(await refused(saveSending("reminders", 1)), ["invalid", "reminders"]);
-  assert.deepEqual(await refused(saveSending("firmId", true)), ["invalid", "reminders"]);
+  assert.deepEqual(await refused(saveSending("c-1", "answers", "true")), ["invalid", "answers"]);
+  assert.deepEqual(await refused(saveSending("c-1", "reminders", 1)), ["invalid", "reminders"]);
+  assert.deepEqual(await refused(saveSending("c-1", "firmId", true)), ["invalid", "reminders"]);
   assert.deepEqual(await refused(saveAiProvider(local)), ["unreachable"]);
 });

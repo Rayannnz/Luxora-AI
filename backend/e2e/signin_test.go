@@ -136,7 +136,7 @@ func TestANewFirmFromSignInToItsFirstReport(t *testing.T) {
 	s.want(204, "", o.admin, "PUT", "/v1/settings/ai", map[string]any{"provider": "local", "endpoint": o.aiURL + "/v1", "model": "stand-in", "apiKey": "",
 		"timeoutSeconds": 30, "contextTokens": 16384, "concurrentJobs": 1})
 	s.want(204, "", o.admin, "PUT", "/v1/settings/email-format",
-		map[string]string{"signOffLine": o.signOff, "footer": o.footer, "followUpTaskRule": "follow up"})
+		map[string]any{"signOffLine": o.signOff, "footer": o.footer, "followUpTaskRule": "follow up", "reminderDays": 3})
 	s.want(204, "", o.admin, "POST", "/v1/instructions", map[string]string{"text": "Write a short, polite reminder."})
 	s.want(204, "", o.admin, "POST", "/v1/instructions/v1/activate", nil)
 	for _, label := range []string{taskLabel, mailLabel} {

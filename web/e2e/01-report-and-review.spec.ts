@@ -111,6 +111,10 @@ test("the proposed call task shows its conversation, its evidence and what would
   for (const [i, days] of [-8, -6, -3, -1].entries()) {
     await expect(emails.nth(i)).toContainText(`${printed(firmDate(days))}, 10:00 AM`);
     await expect(emails.nth(i)).toContainText("helen.brandt@brandt-law.example");
+    // Nothing proves which person sent these from the firm's mailbox, and the screen says so (PRD FR-16).
+    await expect(emails.nth(i)).toContainText(
+      "Sent from closings@example.com — individual sender unknown · mailbox closings@example.com",
+    );
   }
   await expect(emails.first()).not.toContainText("following up");
   await expect(emails.last()).toContainText("We are following up on our earlier email.");

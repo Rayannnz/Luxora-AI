@@ -136,9 +136,27 @@ test("logging out leads to the sign-in page, where the demo has no Google to go 
   await expect(page).toHaveURL(/\/auth\/sign-in/);
   await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
 
-  await page.getByRole("button", { name: /Continue with Google/ }).click();
+  await page.getByRole("button", { name: /Sign in with Google/ }).click();
   await expect(page.getByRole("main").getByRole("alert")).toContainText("This is not set up on this installation yet.");
   await expect(page).toHaveURL(/127\.0\.0\.1:\d+\/auth\/sign-in/);
+});
+
+test("the sign-in page takes an email address and a password, and keeps both out of the address", async ({ page }) => {
+  await page.goto("/auth/sign-in");
+  const password = page.getByLabel("Password", { exact: true });
+  await page.getByLabel("Email").fill("alex.morgan@example.com");
+  await password.fill("an invented password");
+  await expect(password).toHaveAttribute("type", "password");
+  await page.getByRole("button", { name: "Show the password" }).click();
+  await expect(password).toHaveAttribute("type", "text");
+  await page.getByRole("button", { name: "Hide the password" }).click();
+  await expect(password).toHaveAttribute("type", "password");
+
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  // The copy signs everyone in as its administrator, so it has no sign-in that could accept or refuse a password.
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("This is not set up on this installation yet.");
+  expect(page.url()).not.toContain("invented");
+  expect(page.url()).not.toContain("alex.morgan");
 });
 
 test("the sign-in page explains a refusal, and never shows text from a link", async ({ page }) => {

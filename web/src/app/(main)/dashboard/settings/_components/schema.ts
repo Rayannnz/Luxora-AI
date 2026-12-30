@@ -138,17 +138,11 @@ export const emailFormatSchema = z.object({
   signOffLine: z.string().trim().min(1, "Enter the sign-off line.").max(100, "Keep it under 100 characters."),
   footer: z.string().trim().max(2000, "Keep it under 2,000 characters."),
   followUpTaskRule: z.string().trim().min(1, "Enter the text that a follow-up task name contains."),
+  /** After this many reminder days with no reply, a call task replaces the next reminder. */
+  reminderDays: wholeNumber("the number of reminder days", 1, 10),
 });
 
 export type EmailFormatValues = z.infer<typeof emailFormatSchema>;
-
-/** What the system may send without a person (PRD FR-09), as the Settings screen shows it. A change is saved one switch at a time (`saveSending`). */
-export const sendingSchema = z.object({
-  reminders: z.boolean("Choose on or off."),
-  answers: z.boolean("Choose on or off."),
-});
-
-export type SendingValues = z.infer<typeof sendingSchema>;
 
 /** The Clio custom fields the product reads. The form shows them in this order. */
 export const CLIO_FIELDS = [

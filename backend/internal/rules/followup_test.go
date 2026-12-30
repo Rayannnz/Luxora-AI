@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -84,6 +85,99 @@ func TestMatterExclusion(t *testing.T) {
 	} {
 		if got := MatterExclusion(testFirm(), c.matter); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// PRD section 16, question 23: a matter is followed up from the mailbox that handles one of its
+// fields, and from the default mailbox otherwise.
+func TestMatterMailbox(t *testing.T) {
+	fields := func(pairs ...string) core.Matter {
+		m := core.Matter{ProviderID: "1"}
+		for i := 0; i < len(pairs); i += 2 {
+			m.CustomFields = append(m.CustomFields, core.CustomField{Name: pairs[i], Value: pairs[i+1]})
+		}
+		return m
+	}
+	closings := Mailbox{ID: "closings", Name: "Closings", Default: true}
+	bank := Mailbox{ID: "bank", Name: "Bank Closings", Fields: []string{"Bank Closing"}}
+	refi := Mailbox{ID: "refi", Name: "Refinance", Fields: []string{"REFINANCE", "HELOC"}}
+	all := []Mailbox{closings, bank, refi}
+	for _, c := range []struct {
+		name      string
+		matter    core.Matter
+		mailboxes []Mailbox
+		want      string
+		claimed   bool
+		review    string // part of the reason, when a person must look
+		noDefault bool
+	}{
+		{"no field: the default mailbox", fields(), all, "closings", false, "", false},
+		{"its field is yes", fields("BANK CLOSING", "Yes"), all, "bank", true, "", false},
+		{"its field is no", fields("BANK CLOSING", "No"), all, "closings", false, "", false},
+		{"the second of a mailbox's fields", fields("heloc", " y "), all, "refi", true, "", false},
+		{"two fields of one mailbox", fields("REFINANCE", "Yes", "HELOC", "Yes"), all, "refi", true, "", false},
+		{"two mailboxes claim it", fields("BANK CLOSING", "Yes", "REFINANCE", "Yes"), all, "", false, "Bank Closings and Refinance", false},
+		{"neither yes nor no", fields("BANK CLOSING", "ask Jordan"), all, "", false, "BANK CLOSING field holds neither", false},
+		{"the default mailbox may claim too", fields("BANK CLOSING", "Yes"), []Mailbox{{ID: "closings", Default: true, Fields: []string{"BANK CLOSING"}}}, "closings", true, "", false},
+		{"claimed, with no default mailbox", fields("BANK CLOSING", "Yes"), []Mailbox{bank}, "bank", true, "", false},
+		{"not claimed, with no default mailbox", fields(), []Mailbox{bank}, "", false, "", true},
+		{"two default mailboxes", fields(), []Mailbox{closings, {ID: "other", Default: true}}, "", false, "", true},
+		{"no mailbox at all", fields(), nil, "", false, "", true},
+	} {
+		id, claimed, err := MatterMailbox(c.matter, c.mailboxes)
+		var review *ReviewError
+		switch {
+		case c.noDefault:
+			if !errors.Is(err, ErrNoDefaultMailbox) {
+				t.Errorf("%s: %v, want no default mailbox", c.name, err)
+			}
+		case c.review != "":
+			if !errors.As(err, &review) || !strings.Contains(strings.ToUpper(review.Reason), strings.ToUpper(c.review)) {
+				t.Errorf("%s: %v, want a person to look: %s", c.name, err, c.review)
+			}
+		case err != nil || id != c.want || claimed != c.claimed:
+			t.Errorf("%s: %q claimed %t (%v), want %q claimed %t", c.name, id, claimed, err, c.want, c.claimed)
+		}
+	}
+}
+
+// A bank closing is left out until a mailbox handles it. Everything else that leaves a matter out
+// still does.
+func TestFollowUpMailbox(t *testing.T) {
+	fields := func(pairs ...string) core.Matter {
+		m := core.Matter{ProviderID: "1"}
+		for i := 0; i < len(pairs); i += 2 {
+			m.CustomFields = append(m.CustomFields, core.CustomField{Name: pairs[i], Value: pairs[i+1]})
+		}
+		return m
+	}
+	closings := Mailbox{ID: "closings", Name: "Closings", Default: true}
+	bank := Mailbox{ID: "bank", Name: "Bank Closings", Fields: []string{"BANK CLOSING"}}
+	refi := Mailbox{ID: "refi", Name: "Refinance", Fields: []string{"REFINANCE"}}
+	closed := fields("BANK CLOSING", "Yes")
+	closed.Status = "Closed"
+	for _, c := range []struct {
+		name      string
+		matter    core.Matter
+		mailboxes []Mailbox
+		mailbox   string
+		why       Exclusion
+		review    bool
+	}{
+		{"an ordinary matter", fields("DEAD", "No"), []Mailbox{closings, bank}, "closings", NotExcluded, false},
+		{"a bank closing nobody handles", fields("BANK CLOSING", "Yes"), []Mailbox{closings}, "closings", ExcludedBankClosing, false},
+		{"a bank closing with its mailbox", fields("BANK CLOSING", "Yes"), []Mailbox{closings, bank}, "bank", NotExcluded, false},
+		{"handled, but dead", fields("BANK CLOSING", "Yes", "DEAD", "Yes"), []Mailbox{closings, bank}, "bank", ExcludedDead, false},
+		{"handled, but closed", closed, []Mailbox{closings, bank}, "bank", ExcludedClosed, false},
+		{"handled, and DEAD is unclear", fields("BANK CLOSING", "Yes", "DEAD", "ask Sam"), []Mailbox{closings, bank}, "bank", ExcludedUnclear, false},
+		{"a bank closing two mailboxes claim", fields("BANK CLOSING", "Yes", "REFINANCE", "Yes"), []Mailbox{closings, bank, refi}, "", NotExcluded, true},
+		{"a dead matter two mailboxes claim", fields("DEAD", "Yes", "BANK CLOSING", "Yes", "REFINANCE", "Yes"), []Mailbox{closings, bank, refi}, "", ExcludedDead, false},
+	} {
+		id, why, err := FollowUpMailbox(testFirm(), c.matter, c.mailboxes)
+		var review *ReviewError
+		if id != c.mailbox || why != c.why || errors.As(err, &review) != c.review || (err != nil) != c.review {
+			t.Errorf("%s: mailbox %q, %q, %v; want %q, %q, a person %t", c.name, id, why, err, c.mailbox, c.why, c.review)
 		}
 	}
 }
@@ -406,7 +500,7 @@ func TestDecide(t *testing.T) {
 		{ResponseNone, Engagement{}, 3, ActionReview, 0},
 		{ResponseUnknown, none, 0, ActionReview, 0},
 	} {
-		if got := Decide(Response{}, c.response, c.engagement, c.days); got.Action != c.want || got.ReminderDay != c.day || got.Reason == "" {
+		if got := Decide(Response{}, c.response, c.engagement, c.days, DefaultReminderDays); got.Action != c.want || got.ReminderDay != c.day || got.Reason == "" {
 			t.Errorf("Decide(%q, %q, %d) = %+v", c.response, c.engagement.Status, c.days, got)
 		}
 	}
@@ -421,7 +515,7 @@ func TestThreeRemindersThenACall(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d := Decide(Response{}, ResponseNone, Engagement{Status: EngagementNone}, len(h.Days))
+		d := Decide(Response{}, ResponseNone, Engagement{Status: EngagementNone}, len(h.Days), DefaultReminderDays)
 		got = append(got, string(d.Action))
 		if d.Action == ActionRemind {
 			messages = append(messages, mail("r", mailbox, "dana@reyes.example.com", day+" 09:30"))
@@ -575,7 +669,7 @@ func TestUnverifiedReply(t *testing.T) {
 		if len(found.FromPerson) > 0 {
 			judged = ResponseReceived
 		}
-		d := Decide(found, judged, none, len(h.Days))
+		d := Decide(found, judged, none, len(h.Days), DefaultReminderDays)
 		if len(found.Unverified) != c.unverified || len(found.FromOthers) != 0 || len(h.Days) != c.days || round != c.round || d.Action != c.want {
 			t.Errorf("%s: %d unverified, days %v, round %q, %s", c.name, len(found.Unverified), h.Days, round, d.Action)
 		}
@@ -585,7 +679,7 @@ func TestUnverifiedReply(t *testing.T) {
 	for _, days := range []int{0, 2, 3, 9} {
 		for _, judged := range []ResponseStatus{ResponseUnknown, ResponseNone} {
 			for _, status := range []EngagementStatus{EngagementUnknown, EngagementNone, EngagementFound} {
-				if d := Decide(waiting, judged, Engagement{Status: status}, days); d.Action != ActionUnverifiedReply {
+				if d := Decide(waiting, judged, Engagement{Status: status}, days, DefaultReminderDays); d.Action != ActionUnverifiedReply {
 					t.Errorf("%d days, judged %q, engagement %q: %s", days, judged, status, d.Action)
 				}
 			}
@@ -615,5 +709,34 @@ func TestFirmAtPublicProvider(t *testing.T) {
 	r, err := FindResponse(th, dana, []string{"examplelaw@gmail.com"})
 	if err != nil || len(r.Unverified) != 1 {
 		t.Errorf("%+v, %v", r, err)
+	}
+}
+
+// A firm chooses after how many reminder days a call replaces the next reminder (Settings).
+func TestTheFirmChoosesWhenToCall(t *testing.T) {
+	none := Engagement{Status: EngagementNone}
+	for _, c := range []struct {
+		days, callAfter int
+		want            Action
+		day             int
+	}{
+		{0, 1, ActionRemind, 1}, {1, 1, ActionCallTask, 0},
+		{1, 2, ActionRemind, 2}, {2, 2, ActionCallTask, 0},
+		{2, 3, ActionRemind, 3}, {3, 3, ActionCallTask, 0},
+		{4, 5, ActionRemind, 5}, {5, 5, ActionCallTask, 0}, {7, 5, ActionCallTask, 0},
+		{9, MostReminderDays, ActionRemind, 10}, {10, MostReminderDays, ActionCallTask, 0},
+		// A number that is none counts as three: nobody is called before any reminder.
+		{0, 0, ActionRemind, 1}, {2, 0, ActionRemind, 3}, {3, 0, ActionCallTask, 0}, {0, -4, ActionRemind, 1},
+	} {
+		if d := Decide(Response{}, ResponseNone, none, c.days, c.callAfter); d.Action != c.want || d.ReminderDay != c.day {
+			t.Errorf("%d reminder days, call after %d: %+v, want %s on day %d", c.days, c.callAfter, d, c.want, c.day)
+		}
+	}
+	// A firm that calls after one reminder day reads "1 reminder day", not "1 reminder days".
+	if d := Decide(Response{}, ResponseNone, none, 1, 1); d.Reason != "No reply after 1 reminder day." {
+		t.Errorf("after one: %q", d.Reason)
+	}
+	if d := Decide(Response{}, ResponseNone, none, 3, 3); d.Reason != "No reply after 3 reminder days." {
+		t.Errorf("after three: %q", d.Reason)
 	}
 }

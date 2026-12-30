@@ -9,7 +9,7 @@ import { ClioForm } from "./_components/clio-form";
 import { getSettings } from "./_components/data";
 import { EmailFormatForm } from "./_components/email-format-form";
 import { Instructions } from "./_components/instructions";
-import { SendingForm } from "./_components/sending-form";
+import { ResetData } from "./_components/reset-data";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -19,9 +19,10 @@ export default async function Page() {
   return (
     <div className="flex flex-col gap-4">
       <div className="space-y-1">
-        <h1 className="text-3xl tracking-tight">Settings</h1>
+        <h1 className="text-3xl font-semibold tracking-tight">Settings</h1>
         <p className="text-muted-foreground text-sm">
-          These settings belong to this firm. Changes are recorded in the audit log.
+          These settings belong to this firm. Changes are recorded in the audit log. Automatic sending is switched on
+          for each mailbox by itself, on the Connections screen.
         </p>
       </div>
       <Tabs defaultValue="ai" className="gap-4">
@@ -29,9 +30,9 @@ export default async function Page() {
           <TabsTrigger value="ai">AI provider</TabsTrigger>
           <TabsTrigger value="hours">Business hours</TabsTrigger>
           <TabsTrigger value="email">Email format</TabsTrigger>
-          <TabsTrigger value="sending">Automatic sending</TabsTrigger>
           <TabsTrigger value="clio">Clio and Gmail</TabsTrigger>
           <TabsTrigger value="instructions">Instructions</TabsTrigger>
+          <TabsTrigger value="data">Data</TabsTrigger>
         </TabsList>
         <TabsContent value="ai" className="flex flex-col gap-4">
           <AiProviderForm saved={settings.ai} />
@@ -43,14 +44,14 @@ export default async function Page() {
         <TabsContent value="email">
           <EmailFormatForm saved={settings.emailFormat} />
         </TabsContent>
-        <TabsContent value="sending">
-          <SendingForm saved={settings.sending} />
-        </TabsContent>
         <TabsContent value="clio">
           <ClioForm saved={settings.clio} />
         </TabsContent>
         <TabsContent value="instructions">
           <Instructions versions={settings.instructions} />
+        </TabsContent>
+        <TabsContent value="data">
+          <ResetData />
         </TabsContent>
       </Tabs>
     </div>

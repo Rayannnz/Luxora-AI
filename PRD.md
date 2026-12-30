@@ -3,10 +3,20 @@
 ## AI-Powered Gmail + Clio Task Assistant
 
 **Document status:** Draft for discovery and technical validation\
-**Version:** 1.4\
-**Date:** December 25, 2026\
+**Version:** 1.9\
+**Date:** December 30, 2026\
 **Product type:** Legal-operations automation, used by us and given to other law firms\
 **Primary users:** Law-firm staff and authorized administrators
+
+**Changes in version 1.9:** users can also sign in with an email address and a password, where until now it was Google only (FR-15). An administrator gives a person the password, and nobody signs up. The web app takes the look of the sign-in design the owner chose: its colours, font, logo and sign-in page.
+
+**Changes in version 1.8:** the number of reminder days before a call task is a setting of each firm, from 1 to 10 (section 6A, steps 8 and 9). It was fixed at three, and every firm starts with three. An administrator changes it in Settings.
+
+**Changes in version 1.7:** an administrator can delete a mailbox that is not connected, and its data is deleted with it. An administrator can also reset the firm's data: the work the system did and kept is deleted, with the audit log, and users, settings and connections stay (FR-15). Neither changes anything in Gmail or Clio.
+
+**Changes in version 1.6:** every email of the firm that the web app shows says who sent it, when that is proven, and "individual sender unknown" when it is not (FR-16). A new screen, Conversations, lists the matters that have more than one email conversation, shows them together, and lets staff say what they are. From there staff can have the AI write what the conversations say, and start one new conversation with the people in them: the system writes it as a draft in Gmail, and a person sends it (FR-17).
+
+**Changes in version 1.5:** automatic sending is switched on for each mailbox by itself, where version 1.4 had one pair of switches for the firm (FR-09). The web app has a mailbox switcher, which narrows the daily report and the review queue to one mailbox (FR-15). An administrator can limit a staff member to chosen mailboxes; the server then holds the work of the other mailboxes back from them (section 5). Bank-closing matters now get follow-up reminders (the firm's answer to question 23, section 16). A firm has several mailboxes, and each matter is followed up from one of them: a mailbox can be set to handle the matters with Yes in a Clio matter field, such as BANK CLOSING, and every other matter is followed up from the firm's default mailbox (section 6A, step 1). Until a mailbox handles bank closings they are skipped as before, and the daily report says so.
 
 **Changes in version 1.4:** the system may now send email itself, where until now every email stopped as a draft that staff sent from Gmail. Sending is a setting of each firm, off until the firm's administrator switches it on, with one switch for follow-up reminders and one for answers to incoming email. Only a labelled draft that the system itself made is sent, once, inside business hours. An answer is sent only when every check passed; an answer with a doubt stays a draft and is sent when a person approves it. Automatic mail is never answered automatically, and at most one answer a day is sent automatically in one conversation (sections 1, 4 and 6, FR-01, FR-09, sections 13 and 17). The firm asked for this as the "later phase" of version 1.3. Version 1.3 is kept as `PRD-v1.3-backup.md`.
 
@@ -24,7 +34,7 @@ Build an automation that monitors a law firm's Gmail inbox and Clio Manage works
 
 In this document, **external email** means an email to anyone outside the firm: the other side's attorney, a client, a title company, a lender, a surveyor, or an agent. Most of the firm's follow-ups go to the other side's attorney, not to the firm's own clients.
 
-The core daily job is the **follow-up reminder workflow** (section 6A). For every open Clio follow-up task, the system checks whether the other party has replied. If not, and staff have not already contacted them today, it prepares a short reminder in the existing email thread. After three reminder days with no reply, it creates a high-priority call task in Clio.
+The core daily job is the **follow-up reminder workflow** (section 6A). For every open Clio follow-up task, the system checks whether the other party has replied. If not, and staff have not already contacted them today, it prepares a short reminder in the existing email thread. After three reminder days with no reply, it creates a high-priority call task in Clio. A firm's administrator can choose another number than three, from 1 to 10.
 
 The system should remain available 24/7 to receive events and queue work, while normal AI processing and business actions are restricted to **9:00 AM--7:00 PM America/New_York**. Events received outside this window are queued for the next permitted processing window, except for explicitly configured operational alerts.
 
@@ -38,7 +48,7 @@ Version 1.2 replaces the earlier n8n, Node.js, Redis, and BullMQ design.
 
 -   **Go backend:** one program that runs as the API, as a background worker, or as both. It holds the integrations, business rules, matching, validation, authorization, and audit controls.
 -   **PostgreSQL:** the only data store. It holds application state, mappings, approvals, audit records, and the background job queue (River). There is no Redis.
--   **Next.js web app:** settings, review, the daily report, and logs. Users sign in with Google.
+-   **Next.js web app:** settings, review, the daily report, and logs. Users sign in with Google, or with an email address and a password.
 -   **Gmail API:** mailbox change checks, message/thread retrieval, draft creation, and Gmail label application.
 -   **Clio Manage API:** task, matter, and relevant custom-field retrieval; authorized task updates.
 -   **AI provider, chosen per firm:** a local Qwen model (through Ollama), AWS Bedrock, the OpenAI API, or OpenRouter. There is no automatic fallback from a local model to a cloud provider.
@@ -175,6 +185,7 @@ Needs to: - Connect and authorize Gmail and Clio. - Configure business hours and
 -   Separate read permissions from write permissions wherever supported.
 -   Require explicit authorization for sending emails, applying Gmail labels, and changing Clio records.
 -   Do not expose one user's mailbox or matter data to unauthorized users.
+-   An administrator can limit a staff member to chosen mailboxes (version 1.5). That person then sees the daily report and the review items of those mailboxes only, and can neither open nor decide an item of another mailbox. The server enforces it. Until an administrator sets a limit, every staff member sees every mailbox of the firm. Administrators always do.
 -   Never expose one firm's data to another firm.
 -   Keep credentials and refresh tokens out of job payloads and logs.
 
@@ -254,15 +265,15 @@ Staff move each task to the next day as they finish with it. What the monitor di
 
 For each open follow-up task:
 
-1.  **Select.** Keep tasks that are due today or overdue and whose name contains "follow up" (any capitalisation). Skip tasks on closed matters and on matters whose DEAD field is Yes. Bank-closing matters are handled only after the firm confirms the mailbox (section 16).
+1.  **Select.** Keep tasks that are due today or overdue and whose name contains "follow up" (any capitalisation). Skip tasks on closed matters and on matters whose DEAD field is Yes. **Choose the mailbox** (version 1.5): a firm can have several mailboxes, and a matter is followed up from exactly one. An administrator can give a mailbox the matters with Yes in a Clio matter field, for example BANK CLOSING for the mailbox that handles bank closings. Every other matter is followed up from the firm's default mailbox. The conversation is looked for in that mailbox and the reminder is written there. A bank-closing matter that no mailbox handles is skipped, and the report says that a mailbox must be chosen. A matter that two mailboxes claim goes to manual review. A follow-up that already has its reminder for the day stays in its mailbox until the next day, whatever is changed.
 2.  **Group.** Several follow-up tasks for the same person on the same matter produce one reminder that covers all outstanding items.
 3.  **Identify the person.** From the task name: the other side's attorney (the matter's related contact with the role Seller Attorney or Buyer Attorney, with the LAW FIRM custom fields), the client (or the Contact Person when the client is a company), or a named third party such as a title company, lender, or surveyor.
 4.  **Find the thread.** Locate the existing Gmail conversation in which the firm asked for the outstanding items. If there is no thread, or more than one could be right, take no action and list the task for manual review.
 5.  **Check for a response.** Read the whole thread. If the person, or someone from their office, replied about the outstanding items after the firm's last message, write no reminder and report the response, including whether staff must act. An email about another matter or subject is not a response. When the reply arrives after a reminder was drafted and before staff have sent it, the system takes the unsent draft back and withdraws a call task that is still only proposed. It removes only the draft it wrote itself, and only while the draft still reads as it was written. A draft that a person has changed stays, and staff are told to delete it.
 6.  **Check staff engagement today.** Write no reminder if staff already contacted the person today: a message sent in the thread today, a matter note dated today, or today's date logged in the task description or the SPECIAL INSTRUCTIONS field. This rule takes priority over the reminder schedule. If it cannot be checked, write no reminder.
 7.  **Count reminder days.** A reminder day is a New York calendar date, after the original request, on which the firm sent a message in the thread asking for the outstanding items, with no reply since. Count only messages that were really sent. Compare with the dates staff log in the task description and report any difference.
-8.  **Remind (0, 1, or 2 reminder days).** Create one reply in the same thread, to the same recipients as the firm's most recent message, in the format defined in FR-12. At most one reminder per thread per day, however often the follow-up is looked at.
-9.  **Escalate (3 or more reminder days).** Write no further reminder. Create, or in the first release propose, a High-priority Clio task "Call {person} - {reason}", due the next business day, assigned to the original task's assignee, on the same matter, with the reminder dates and the phone number from LAW FIRM TELEPHONE. Never create a second call task while one is pending. Never complete or edit the original task.
+8.  **Remind (fewer reminder days than the firm's number, which is 3 unless an administrator changed it).** Create one reply in the same thread, to the same recipients as the firm's most recent message, in the format defined in FR-12. At most one reminder per thread per day, however often the follow-up is looked at.
+9.  **Escalate (the firm's number of reminder days, or more).** Write no further reminder. Create, or in the first release propose, a High-priority Clio task "Call {person} - {reason}", due the next business day, assigned to the original task's assignee, on the same matter, with the reminder dates and the phone number from LAW FIRM TELEPHONE. Never create a second call task while one is pending. Never complete or edit the original task.
 10. **Report.** Keep the daily report defined in FR-12 up to date.
 
 ------------------------------------------------------------------------
@@ -383,7 +394,7 @@ The MVP shall: - Create a reviewable recommendation. - Allow authorized users to
 
 **Automatic sending (version 1.4).** The firm asked for sending after the review period, and it is built as a setting of each firm. The rules:
 
--   **The firm decides.** Two switches in Settings, "Send reminders" and "Send answers", both off for every firm until its administrator switches them on. Only an administrator can, the screen asks before a switch is turned on, and the audit log records who did it.
+-   **The firm decides, for each mailbox.** Two switches on each mailbox, "Send reminders" and "Send answers", both off for every mailbox until the firm's administrator switches them on (version 1.5; in version 1.4 the firm had one pair for all its mailboxes). A firm can let one mailbox send and keep another on drafts. Only an administrator can, the screen asks before a switch is turned on, and the audit log records who did it.
 -   **Only a draft that the system itself made is sent,** by sending that draft in Gmail. The system never writes a message into the mailbox as sent and never sends a message that was not first a labeled draft in the conversation. A draft that a person changed, sent or deleted is left to that person. Changed means its words, its recipients, a blind copy or an attachment.
 -   **Only what was written to be sent.** A draft that was waiting when a switch was turned on, or that was held back because of a doubt, is never sent by the system later.
 -   **Once.** Each sending has an idempotency key of its own. An email that two of the firm's mailboxes received is answered once. When Gmail's answer to a sending is lost, the system finds the sent message afterwards, records it, and does not send again.
@@ -452,7 +463,42 @@ Ollama, OpenAI, AWS Bedrock, and OpenRouter all accept the same OpenAI-style cha
 
 ### FR-15: Web app
 
-The system shall provide a web app (Next.js) in which: - Users sign in with Google. Signing in does not connect a mailbox. - An administrator connects Gmail and Clio by approving access on Google's and Clio's own consent pages. The product never sees a password, and access can be withdrawn at any time. - Administrators choose the AI provider, set business hours, manage instruction versions, and manage user roles. - Staff see the daily report, the items that need review, and proposed Clio changes to approve or reject. - Administrators see the audit log and failed jobs, and can replay a failed job safely.
+The system shall provide a web app (Next.js) in which: - Users sign in with Google, or with their email address and a password that an administrator gave them. Nobody signs up. Signing in does not connect a mailbox. - An administrator connects Gmail and Clio by approving access on Google's and Clio's own consent pages. The product never sees a Gmail or Clio password, and access can be withdrawn at any time. - Administrators choose the AI provider, set business hours, manage instruction versions, and manage user roles. - Staff see the daily report, the items that need review, and proposed Clio changes to approve or reject. - Administrators see the audit log and failed jobs, and can replay a failed job safely.
+
+**Added in version 1.7: deleting a mailbox, and resetting the data.** Both are for an administrator, both ask first, and neither can be undone or changes anything in Gmail or Clio.
+
+-   **Deleting a mailbox deletes its data.** A mailbox that is not connected can be deleted. The system then keeps nothing about it: its review items and their approvals, the emails it noted, its conversations and the AI's text about them, its follow-ups with their reminder history, its lines in the stored daily reports, and the record of what was drafted, sent or labelled in it. The audit log gets one line that says who deleted it. The default mailbox can be deleted only while no other mailbox is connected; otherwise that one is made the default first.
+-   **Resetting the data** empties the firm's work: the daily reports, the review queue, the follow-ups, the noted emails, the conversations of matters, the system's copy of Clio's tasks and matters, the record of what it did, and the audit log, which afterwards holds one line about the reset. Users, settings, instructions and connections stay. Automatic sending is switched off for every mailbox, because the system no longer knows which reminders it already wrote and writes them again: as drafts they cannot reach anyone a second time.
+
+### FR-16: Who sent an email
+
+Several people can send from one firm mailbox. For each email that was sent from a connected mailbox, the web app shows who sent it and how the system knows:
+
+-   The system sent it after a named person approved it, or sent it by itself (its own record of what it sent).
+-   Gmail names a delegate: a person who signed in as themselves and sent from the firm mailbox they have delegated access to. The firm can switch this mark off in Gmail; then nothing names the person.
+-   The mailbox is one user's own account.
+-   Otherwise: "Sent from the mailbox's address, individual sender unknown." When several people sign in to one mailbox with its password, Gmail knows the account and not the person.
+
+The system never takes a person from a name in the From line or from a signature. For email that arrived, it shows the From address and names nobody. The people it can name are the firm's users (section 5). A list of delegates, Google's audit log and the Google Workspace directory need the firm's Workspace administrator and are not read.
+
+### FR-17: The conversations of a matter
+
+Different staff can write to the same person about the same matter in separate email conversations. The system shall:
+
+-   Keep, for each matter, which conversations in the firm's mailboxes belong to it. A conversation belongs to a matter when the reply workflow matched an email of it (FR-05), when the firm follows up on the matter in it, or when the firm itself wrote in it and its own words name the matter's number, or its recipient is a contact of that matter and of no other. A subject that looks alike is never enough.
+-   Keep who is in a conversation and when, and never what was said. The emails are read from Gmail when a person opens the matter.
+-   List every open matter with two or more conversations on the Conversations screen: matter, client, number of conversations, subjects, participants, who of the firm wrote (FR-16), the last email, why it is listed, and its status. The matters whose conversations most look like one that was split come first: the same outside person, written to from different mailboxes or by different people of the firm.
+-   Count the same conversation in two mailboxes of the firm once.
+-   Let staff say: reviewed, keep separate, or, for one conversation, not this matter's. A matter that was reviewed or kept separate is open again when another conversation joins it.
+-   Never alter or delete an original conversation. Gmail cannot join conversations, and the system does not copy old emails into a new one.
+-   Respect the mailboxes a staff member may see (section 5): of conversations in other mailboxes only the number is told.
+-   **Context.** On request, have the firm's AI write what chosen conversations of the matter say: who asked for what, what was answered, and what is still open. It is shown on top of the matter's page, marked as written by AI, to staff who may see every conversation it was written from. It is part of no email. An email from outside that cannot be relied on (FR-06) is not given to the AI, and the page says how many were left out.
+-   **One new conversation.** Let a staff member start one new conversation in place of chosen conversations of a matter:
+    -   They choose the conversations, and which of the people in them to write to. Each person is shown with their role on the matter, or as no contact of the matter. Nobody else can be added.
+    -   A confirmation shows the conversations it replaces, the people, the mailbox, the subject and the text, which the person can change, and says that a draft is created and nothing is sent. It warns when the chosen people were never in one conversation together, because one email shows each of them who the others are.
+    -   The system creates the email once, as a draft in that mailbox, inside business hours (FR-10), with the firm's closing line and footer (FR-12). The matter's status is "Consolidation requested".
+    -   The system never sends this draft, also when automatic sending is on (FR-09). A person reads it in Gmail and sends it there.
+    -   When the draft was sent, the status is "Consolidation completed", the new conversation is one of the matter's, and the sent email carries the label Email Replies (FR-08). When the draft was deleted in Gmail, the request ends and the matter counts as reviewed.
 
 ### Adding features later
 
@@ -815,7 +861,7 @@ The MVP is ready for a controlled pilot when all of the following are true:
 -   [ ] A follow-up task whose person has replied gets no reminder.
 -   [ ] A follow-up task gets no reminder when staff engaged that day.
 -   [ ] At most one reminder is created per thread per day, and drafts are not counted as reminders.
--   [ ] After three reminder days without a reply, one High-priority call task is created or proposed, and never duplicated.
+-   [ ] After three reminder days without a reply, or the number the firm chose, one High-priority call task is created or proposed, and never duplicated.
 -   [ ] Every AI-drafted email ends with "Regards," and the firm's sign-off line ("Baksh Law Closing" for the first firm), with no personal name after "Regards,".
 -   [ ] The daily report is kept up to date through the day and reports tool failures as errors.
 -   [ ] A follow-up is looked at again when an email arrives in its conversation, and within 15 minutes of a change to its task or matter in Clio. A follow-up that has not changed is not analysed again.
@@ -930,7 +976,8 @@ These questions must be answered before implementation is finalized.
 
 -   Question 1: the product is Clio Manage.
 -   Question 3: custom fields are on the matter. The other side's attorney is a related contact with a role.
--   Question 6: there are three firm mailboxes. Reminders are sent from the Closings mailbox.
+-   Question 6: there are three firm mailboxes. Reminders are sent from the Closings mailbox, which is the firm's default mailbox since version 1.5.
+-   Question 23 (answered December 29, 2026): bank-closing matters get reminders. They come from the mailbox that the firm sets to handle the bank-closing field (section 6A, step 1). An answer to an email about a bank-closing matter still stays a draft where answers are sent (FR-09).
 -   Question 9: drafts go in the original thread, to the same recipients as the firm's last message.
 -   Question 10, in part: the two labels are confirmed by the firm. Whether they already exist in Gmail is still to check.
 -   Question 13: a reminder reply in the thread, a call task after three reminder days, and the daily report (section 6A).
@@ -954,14 +1001,13 @@ These questions must be answered before implementation is finalized.
 -   19: alerts go to the audit log, the program's log, and an address the installer can set.
 -   20 and 22: nothing is deleted. There is no retention period yet.
 -   21: two roles, administrator and staff. There is no access per matter.
--   23: bank-closing matters get no reminders. Emails about them are still answered with a draft.
 -   25: a reminder is due on every working day on which the task is due or overdue.
 -   28: each installation uses its own Google and Clio app.
 -   29: the model name is a setting.
 
 **New questions:**
 
--   23\. Should bank-closing matters be included, and are their emails sent from the Bank Closings mailbox? They are a large share of the open follow-ups.
+-   23\. Should bank-closing matters be included, and are their emails sent from the Bank Closings mailbox? They are a large share of the open follow-ups. Answered above: yes, from the mailbox the firm chooses.
 -   24\. Do Clio webhooks cover task changes, or must tasks be polled? Answered above.
 -   25\. Should the same person be reminded every business day, or every three to four days as staff do now?
 

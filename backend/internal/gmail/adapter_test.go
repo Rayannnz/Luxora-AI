@@ -164,6 +164,48 @@ func TestSearchThreads(t *testing.T) {
 	equal(t, "none", len(must[[]string](t)(client.SearchThreads(ctx, "nothing-like-this", 10))), 0)
 }
 
+// PRD FR-17: one new conversation with the people of a matter's earlier conversations. The
+// draft answers no message, so Gmail gives it a conversation of its own. Nothing is sent.
+func TestADraftThatBeginsANewConversation(t *testing.T) {
+	client, mailbox := connect(t)
+	ctx := t.Context()
+	old := mailbox.AddThread(gmailfake.Message{From: office, To: []core.Address{dana}, Subject: "Earlier", Labels: []string{"SENT"}})
+	to, cc := []core.Address{dana, omar}, []core.Address{{Email: "clerk@example.com"}}
+	subject := "2026-0377 Delgado purchase — " + strings.Repeat("très important ", 6) + "fin"
+	body := "Dear all,\n\nPlease use this conversation from now on.\n\nRegards,\nExample Law"
+
+	draft := must[gmail.Draft](t)(client.CreateDraft(ctx, to, cc, "  "+subject+" ", body))
+	if draft.ThreadID == "" || draft.ThreadID == old {
+		t.Fatalf("the draft is in conversation %q, want a new one", draft.ThreadID)
+	}
+	equal(t, "draft", mailbox.Drafts(), []gmailfake.Draft{{ID: draft.ID, MessageID: draft.MessageID, ThreadID: draft.ThreadID,
+		To: to, Cc: cc, Subject: subject, Body: body, References: []string{}}})
+	equal(t, "sent", len(mailbox.Sent()), 0)
+	read := must[core.Thread](t)(client.Thread(ctx, draft.ThreadID)).Messages
+	if len(read) != 1 || !read[0].IsDraft || len(read[0].References) != 0 {
+		t.Errorf("the new conversation: %+v", read)
+	}
+
+	// Refused before Gmail is asked, without quoting what was given.
+	for name, try := range map[string]func() error{
+		"no recipient": func() error { _, err := client.CreateDraft(ctx, nil, cc, subject, body); return err },
+		"no subject":   func() error { _, err := client.CreateDraft(ctx, to, nil, " ", body); return err },
+		"a line break in subject": func() error {
+			_, err := client.CreateDraft(ctx, to, nil, "Private\r\nBcc: x@evil.example", body)
+			return err
+		},
+		"a recipient that is none": func() error {
+			_, err := client.CreateDraft(ctx, []core.Address{{Email: "private words"}}, nil, subject, body)
+			return err
+		},
+	} {
+		if err := try(); err == nil || strings.Contains(err.Error(), "Private") || strings.Contains(err.Error(), "private words") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	equal(t, "drafts after the refusals", len(mailbox.Drafts()), 1)
+}
+
 func TestReplyDraft(t *testing.T) {
 	client, mailbox := connect(t)
 	ctx := t.Context()
@@ -327,18 +369,23 @@ func TestRateLimitsAndOtherFailures(t *testing.T) {
 	for _, c := range []struct {
 		failure gmailfake.Failure
 		wait    time.Duration // 0 when it is not a rate limit
+		limit   string        // which limit the log names
 	}{
-		{gmailfake.Failure{Status: 429, RetryAfter: 30 * time.Second}, 30 * time.Second},
-		{gmailfake.Failure{Status: 429}, time.Minute},
-		{gmailfake.Failure{Status: 403, Reason: "userRateLimitExceeded"}, time.Minute},
-		{gmailfake.Failure{Status: 403, Reason: "rateLimitExceeded"}, time.Minute},
-		{gmailfake.Failure{Status: 403, Reason: "insufficientPermissions"}, 0},
-		{gmailfake.Failure{Status: 500, Reason: "backendError"}, 0},
+		{gmailfake.Failure{Status: 429, RetryAfter: 30 * time.Second}, 30 * time.Second, "429"},
+		{gmailfake.Failure{Status: 429}, time.Minute, "429"},
+		{gmailfake.Failure{Status: 403, Reason: "userRateLimitExceeded"}, time.Minute, "403 userRateLimitExceeded"},
+		{gmailfake.Failure{Status: 403, Reason: "rateLimitExceeded"}, time.Minute, "403 rateLimitExceeded"},
+		// Only Google's sentence tells this limit from the others. It is looked at, never copied.
+		{gmailfake.Failure{Status: 429, Reason: "rateLimitExceeded", Message: "Too many concurrent requests for user PRIVATE"}, time.Minute,
+			"429 rateLimitExceeded, too many at once"},
+		{gmailfake.Failure{Status: 403, Reason: "insufficientPermissions"}, 0, ""},
+		{gmailfake.Failure{Status: 500, Reason: "backendError"}, 0, ""},
 	} {
 		mailbox.FailNext(1, c.failure)
 		_, err := client.Profile(t.Context())
 		var limit *gmail.RateLimitError
-		if errors.As(err, &limit) != (c.wait > 0) || (limit != nil && limit.RetryAfter != c.wait) || err == nil {
+		if errors.As(err, &limit) != (c.wait > 0) || (limit != nil && (limit.RetryAfter != c.wait || limit.Limit != c.limit)) || err == nil ||
+			strings.Contains(err.Error(), "PRIVATE") {
 			t.Errorf("%+v: got %v", c.failure, err)
 		}
 	}

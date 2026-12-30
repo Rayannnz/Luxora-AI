@@ -71,14 +71,12 @@ func LoadFirm(ctx context.Context, tx pgx.Tx) (core.Firm, error) {
 		select id::text, name, timezone, to_char(opens_at, 'HH24:MI'), to_char(closes_at, 'HH24:MI'),
 		       working_days, sign_off_line, footer, follow_up_task_rule, attorney_roles, custom_field_names,
 		       ai_provider, ai_endpoint, ai_model, ai_key_encrypted is not null,
-		       ai_timeout_seconds, ai_context_tokens, ai_concurrent_jobs, gmail_poll_seconds,
-		       send_reminders, send_answers
+		       ai_timeout_seconds, ai_context_tokens, ai_concurrent_jobs, gmail_poll_seconds, reminder_days
 		from firms where id = current_firm()`).Scan(
 		&f.ID, &f.Name, &f.Timezone, &f.OpensAt, &f.ClosesAt,
 		&f.WorkingDays, &f.SignOffLine, &f.Footer, &f.FollowUpTaskRule, &f.AttorneyRoles, &f.CustomFieldNames,
 		&f.AI.Provider, &f.AI.Endpoint, &f.AI.Model, &f.AI.HasKey,
-		&f.AI.TimeoutSeconds, &f.AI.ContextTokens, &f.AI.ConcurrentJobs, &f.GmailPollSeconds,
-		&f.SendReminders, &f.SendAnswers)
+		&f.AI.TimeoutSeconds, &f.AI.ContextTokens, &f.AI.ConcurrentJobs, &f.GmailPollSeconds, &f.ReminderDays)
 	if err != nil {
 		return core.Firm{}, fmt.Errorf("db: loading the firm: %w", err)
 	}

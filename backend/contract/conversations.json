@@ -1,0 +1,81 @@
+[
+  {
+    "matterId": "5f0c1a52-9d0e-4a8e-8a55-3d0d5f1c2a01",
+    "matter": "2026-12274 · Harlow purchase",
+    "matterNumber": "2026-12274",
+    "client": "Dana Harlow",
+    "threads": 3,
+    "hidden": 0,
+    "subjects": [
+      "Harlow purchase: payoff authorization",
+      "Harlow purchase: closing date",
+      "Harlow purchase: missing documents"
+    ],
+    "participants": [
+      "hbrandt@brandt-law.example.com",
+      "dana.harlow@example.com"
+    ],
+    "senders": [
+      {
+        "how": "delegation",
+        "name": "Jordan Lee",
+        "address": "jordan.lee@example.com"
+      },
+      {
+        "how": "delegation",
+        "name": "Sam Patel",
+        "address": "sam.patel@example.com"
+      },
+      {
+        "how": "unknown",
+        "name": "",
+        "address": "closings@example.com"
+      }
+    ],
+    "lastMessageAt": "2026-12-22T14:18:00Z",
+    "confidence": "high",
+    "reason": "Two conversations that are going on with hbrandt@brandt-law.example.com were written from different mailboxes or by different people of the firm.",
+    "status": "open"
+  },
+  {
+    "matterId": "5f0c1a52-9d0e-4a8e-8a55-3d0d5f1c2a02",
+    "matter": "2026-12283 · Ibarra sale",
+    "matterNumber": "2026-12283",
+    "client": "Luis Ibarra",
+    "threads": 2,
+    "hidden": 0,
+    "subjects": [
+      "Ibarra sale: survey",
+      "Ibarra sale: title report"
+    ],
+    "participants": [
+      "tvarga@varga-law.example.com"
+    ],
+    "senders": [
+      {
+        "how": "delegation",
+        "name": "Jordan Lee",
+        "address": "jordan.lee@example.com"
+      }
+    ],
+    "lastMessageAt": "2026-12-21T16:05:00Z",
+    "confidence": "medium",
+    "reason": "More than one conversation with tvarga@varga-law.example.com.",
+    "status": "keep_separate"
+  },
+  {
+    "matterId": "5f0c1a52-9d0e-4a8e-8a55-3d0d5f1c2a03",
+    "matter": "2026-12290 · Okafor refinance",
+    "matterNumber": "2026-12290",
+    "client": "",
+    "threads": 1,
+    "hidden": 1,
+    "subjects": [],
+    "participants": [],
+    "senders": [],
+    "lastMessageAt": null,
+    "confidence": "low",
+    "reason": "The conversations are with different people.",
+    "status": "reviewed"
+  }
+]

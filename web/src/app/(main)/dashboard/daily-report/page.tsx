@@ -5,6 +5,9 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { formatDate, formatDateTime } from "@/lib/utils";
 
+import { activeMailbox, getMailboxes } from "../_components/mailbox";
+import { MailboxLine, mailboxNames } from "../_components/mailbox-line";
+import { getMe } from "../_components/me";
 import { AutoRefresh } from "./_components/auto-refresh";
 import { getDailyReport } from "./_components/data";
 import { ReportCounts } from "./_components/report-counts";
@@ -15,12 +18,14 @@ export const metadata: Metadata = { title: "Daily report" };
 const TIME_ONLY: Intl.DateTimeFormatOptions = { timeStyle: "short" };
 
 export default async function Page() {
-  const report = await getDailyReport();
+  const mailbox = await activeMailbox();
+  const [report, mailboxes, me] = await Promise.all([getDailyReport(mailbox), getMailboxes(), getMe()]);
 
   if (!report) {
     return (
       <div className="flex flex-col gap-4 md:gap-6">
-        <h1 className="text-3xl tracking-tight">Daily report</h1>
+        <h1 className="text-3xl font-semibold tracking-tight">Daily report</h1>
+        <MailboxLine />
         <AutoRefresh />
         <Empty className="min-h-96 border">
           <EmptyHeader>
@@ -41,7 +46,8 @@ export default async function Page() {
   return (
     <div className="flex flex-col gap-4 md:gap-6">
       <div className="space-y-1">
-        <h1 className="text-3xl tracking-tight">Daily report</h1>
+        <h1 className="text-3xl font-semibold tracking-tight">Daily report</h1>
+        <MailboxLine />
         <p className="text-muted-foreground text-sm">
           Follow-ups for {formatDate(report.date)}, kept up to date through the day: Clio is checked every 15 minutes,
           and a follow-up is looked at again when an email arrives in its conversation. First check{" "}
@@ -59,15 +65,15 @@ export default async function Page() {
 
       {/* A failed integration is an error to act on. It must never read as "no reminders needed" (PRD FR-12). */}
       {report.errors.map((error) => (
-        <Alert key={error.message} variant="destructive">
+        <Alert key={`${error.source} ${error.mailboxId} ${error.message}`} variant="destructive">
           <TriangleAlert aria-hidden="true" />
           <AlertTitle>{error.source} error</AlertTitle>
           <AlertDescription>{error.message}</AlertDescription>
         </Alert>
       ))}
 
-      <ReportCounts report={report} />
-      <ReportSections report={report} />
+      <ReportCounts report={report} ofOneMailbox={mailbox !== null || !me.allMailboxes} />
+      <ReportSections report={report} mailboxNames={mailboxNames(mailbox, mailboxes)} />
     </div>
   );
 }

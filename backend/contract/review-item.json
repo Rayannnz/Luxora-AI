@@ -14,36 +14,75 @@
   "model": "qwen2.5:14b (local)",
   "thread": [
     {
+      "id": "msg-a0",
+      "from": "hbrandt@brandt-law.example.com",
+      "to": "closings@example.com",
+      "cc": "",
+      "sentAt": "2026-12-15T19:40:00Z",
+      "body": "Dear Counsel,\n\nWe represent the seller in this matter. Please direct all correspondence about the closing to this office.\n\nHelen Brandt, Esq.",
+      "fromFirm": false,
+      "mailbox": "closings@example.com",
+      "sentBy": null
+    },
+    {
       "id": "msg-a1",
       "from": "closings@example.com",
       "to": "hbrandt@brandt-law.example.com",
+      "cc": "",
       "sentAt": "2026-12-16T15:12:00Z",
       "body": "Dear Counsel,\n\nPlease send the seller's signed payoff authorization for 231 Fenwick Avenue so that we can order the payoff letter.\n\nRegards,\nBaksh Law Closing",
-      "fromFirm": true
+      "fromFirm": true,
+      "mailbox": "closings@example.com",
+      "sentBy": {
+        "how": "delegation",
+        "name": "Jordan Lee",
+        "address": "jordan.lee@example.com"
+      }
     },
     {
       "id": "msg-a2",
       "from": "closings@example.com",
       "to": "hbrandt@brandt-law.example.com",
+      "cc": "",
       "sentAt": "2026-12-18T14:31:00Z",
       "body": "Dear Counsel,\n\nWe are following up on the seller's payoff authorization for 231 Fenwick Avenue. Could you please send it or let us know when to expect it?\n\nRegards,\nBaksh Law Closing",
-      "fromFirm": true
+      "fromFirm": true,
+      "mailbox": "closings@example.com",
+      "sentBy": {
+        "how": "delegation",
+        "name": "",
+        "address": "temp@staffing.example.com"
+      }
     },
     {
       "id": "msg-a3",
       "from": "closings@example.com",
       "to": "hbrandt@brandt-law.example.com",
+      "cc": "",
       "sentAt": "2026-12-21T14:22:00Z",
       "body": "Dear Counsel,\n\nWe are following up again on the seller's payoff authorization for 231 Fenwick Avenue. Please let us know its status.\n\nRegards,\nBaksh Law Closing",
-      "fromFirm": true
+      "fromFirm": true,
+      "mailbox": "closings@example.com",
+      "sentBy": {
+        "how": "automatic",
+        "name": "",
+        "address": ""
+      }
     },
     {
       "id": "msg-a4",
       "from": "closings@example.com",
       "to": "hbrandt@brandt-law.example.com",
+      "cc": "",
       "sentAt": "2026-12-22T14:18:00Z",
       "body": "Dear Counsel,\n\nThis is a further reminder about the seller's payoff authorization for 231 Fenwick Avenue. We would appreciate an update.\n\nRegards,\nBaksh Law Closing",
-      "fromFirm": true
+      "fromFirm": true,
+      "mailbox": "closings@example.com",
+      "sentBy": {
+        "how": "unknown",
+        "name": "",
+        "address": "closings@example.com"
+      }
     }
   ],
   "customFields": [
@@ -127,5 +166,6 @@
     ],
     "note": "The original follow-up task is not completed or edited."
   },
-  "approvalSends": false
+  "approvalSends": false,
+  "mailboxId": "gmail-closings"
 }

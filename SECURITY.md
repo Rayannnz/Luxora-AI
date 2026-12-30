@@ -70,7 +70,7 @@ The system does not defend against whoever controls the server. That person has 
 - **One way in.** `WithFirm` in `db/db.go` starts a transaction and sets the current firm for that transaction only. With no firm set, `luxora_app` sees no rows.
 - **Linked rows.** References between firm tables include `firm_id`. A row cannot point to another firm's row.
 - **Start-up check.** `CheckApplicationRole` in `db/db.go` refuses a superuser, a role with `BYPASSRLS`, and a role that owns tables. The API and the worker then do not start. It does not check which other roles `luxora_app` is a member of.
-- **Append-only audit log.** `luxora_app` can add and read audit events. It cannot change or delete them. The owner can.
+- **Append-only audit log.** `luxora_app` can add and read audit events. It cannot change or delete them. The owner can. One function, `clear_audit_events()`, removes the audit events of the caller's own firm. It exists for the reset that an administrator starts in Settings (`DECISIONS.md` 8.6), and it runs with the owner's rights, so its own condition on the firm is the separation, not row-level security.
 
 Tests: `db/db_test.go`. One test fails if a new firm table has no row-level security.
 
@@ -85,6 +85,8 @@ They run with the owner's rights. Only `luxora_app` may call them.
 | `auth_use_session` | One user, found by the hash of a session token | Every request |
 
 The last versions are in migrations `0001`, `0600` and `0620`.
+
+`clear_audit_events` (migration `0800`) also runs with the owner's rights, for another reason: the program's role may not delete an audit line. It does not cross firms.
 
 **The job queue's tables**
 - The queue (River) has its own schema, `river`. **Its tables have no row-level security.**
@@ -134,13 +136,23 @@ The last versions are in migrations `0001`, `0600` and `0620`.
 ## 5. Who is calling
 
 **Sign-in with Google** (`auth/signin.go`, `auth/auth.go`)
-- Users sign in with a Google account. The product has no passwords.
+- Users sign in with a Google account, or with a password (below).
 - Google must say that the address is verified. The address must already belong to a user that an administrator added.
 - The first sign-in ties the user to that Google account. Another Google account with the same address is refused later.
 - The flow uses `state`, a nonce and PKCE. An answer that arrives in another browser is refused.
 - After sign-in, the browser can go only to a page of this site (`isLocalPath`).
 - Every refusal of an account has the same words. The server log has the reason.
 - Signing in does not give access to anyone's mailbox.
+
+**Sign-in with a password** (`auth/password.go`, `api/passwords.go`; DECISIONS.md 11.7)
+- An administrator gives a person their password on the Users screen. Nobody signs up, and nothing is emailed.
+- Only bcrypt's hash is stored (`users.password_hash`). A backup holds the hashes.
+- A password is in no log, audit record, error message or address of a page. The web app's server sends it to the API (`web/src/app/(main)/auth/password/route.ts`); the browser never calls the API.
+- An unknown address, a missing password, a wrong password and a locked address get the same answer, after the same work.
+- Five wrong passwords in a row lock the password of that address for 15 minutes. The lock is written to the audit log.
+- A new password from an administrator signs the person out everywhere. Changing one's own needs the current one and ends the other sessions.
+- A password proves nobody's address. A firm that was accepted in a session that began with a password is asked for again at the person's first sign-in with Google, and after that only a session that began with Google can answer (`acceptFirm` in `api/access.go`, DECISIONS.md 11.3).
+- Limits: there is no second factor. The lock is per address and there is no limit per caller. An administrator who sets a password knows it until the person changes it. Anyone who knows an address can lock its password for 15 minutes; sign-in with Google still works then.
 
 **The session** (`auth/session.go`, `web/src/lib/session.ts`)
 - The token is 32 random bytes. A session ends after 12 hours without use. It ends after 7 days in every case.
@@ -154,6 +166,22 @@ The last versions are in migrations `0001`, `0600` and `0620`.
 - One approval is enough. The system does not ask for a second person.
 - There is no access per matter.
 
+**Mailboxes a staff member may see** (`mayUse`, `chosenMailbox` and `itemAllowed` in `api/read.go`; `setMailboxes` in `api/settings.go`)
+- An administrator can limit a staff member to chosen mailboxes of the firm (`users.all_mailboxes`, `user_mailboxes`, migration `0760`). Nobody is limited until an administrator does it.
+- The API holds the rest back, not the screen: the list of mailboxes, the daily report and the review queue hold those mailboxes' share only, and `?mailbox=` with another mailbox's id is a 404.
+- A review item of another mailbox answers 404 for reading and for deciding, with the same words as an item that does not exist. A decision is checked before anything else is.
+- The limit is read from the database at every request, so it holds from the person's next click. Nobody needs to sign in again.
+- Administrators always see every mailbox. A change is in the audit log (`user.mailboxes_changed`).
+- What a limited person still sees: how many tasks were read from Clio, and a failure of Clio or the AI. Both concern every mailbox.
+- It limits what the product shows. It does not limit the Gmail account: whoever can sign in to that mailbox at Google reads its mail there.
+- The Conversations screen (`api/conversations.go`) follows the same limits: a person sees the conversations of their mailboxes, a number for the rest, and a 404 for a matter with none of theirs. They cannot take a conversation of another mailbox off a matter.
+
+**Who sent an email, and the conversations of a matter** (`rules/attribution.go`, `rules/threads.go`, `internal/conversations`)
+- A person is named as the sender of a firm email only on proof: the system's own ledger, Gmail's mark of a delegate, or a mailbox that is one user's own. Only for mail with Gmail's SENT label in a connected mailbox. A header on mail that arrived names nobody, and a name in a From line or a signature is never used.
+- For a matter's conversations the database keeps subjects, addresses, Message-ID headers and times (`matter_threads`). It keeps no email text. The text is read from Gmail when a person opens the matter, and is shown as plain text.
+- **One exception: the context.** When a person asks for it, the firm's AI writes a summary of chosen conversations, and that summary is kept with the matter (`matter_conversations.context_text`). It is as private as the emails. The AI is given only messages that can be relied on. A person sees the context only when they may see every conversation it was written from, and an answer is saved only under the request it was written for (`ContextArgs.Conversations`), so a slow answer cannot land under a later request for fewer conversations. It is shown as plain text and is part of no email. A database backup therefore holds these summaries.
+- **One new conversation** (`internal/conversations/newthread.go`) writes to Gmail twice: one draft that a person asked for, and the label on it after a person sent it. It is never sent by the system (`DECISIONS.md` 14.8). Its recipients can only be people who are already in the conversations the person chose, and its mailbox one the person may use. The text the person wrote is kept only until the draft exists.
+
 **Accepting a firm**
 - An administrator can add any address. So being added is not consent.
 - At first sign-in, the person must accept the firm. Until then they can only see who they are, accept, or sign out.
@@ -164,6 +192,14 @@ The last versions are in migrations `0001`, `0600` and `0620`.
 - The firm's last administrator cannot be removed.
 - An approval of a removed user that was not carried out yet is refused (`carryOut` in `review/carryout.go`).
 - Removal does **not** disconnect a Gmail or Clio account that the person connected. An administrator must do that.
+
+**Deleting a mailbox, and resetting the data** (`removeMailbox` in `api/connections.go`, `forgetMailbox` and `resetData` in `api/forget.go`)
+- Both are for administrators, and the web app asks first. Neither changes anything in Gmail or Clio, and neither can be undone.
+- **Deleting a mailbox deletes its data.** Only a mailbox that is not connected can go. Its review items, noted emails, conversations and the AI's text about them, follow-ups, reminder history, lines in the stored daily reports and the record of what was done in it are deleted in one transaction. The audit log keeps one line with the counts.
+- **A reset deletes the firm's work and its audit log.** Users, settings, instructions and connections stay. The audit log then holds one line: who reset the data, and when. It is the one way to erase audit records, and the reason the reset is not open to staff.
+- **A reset switches automatic sending off for every mailbox.** The system has forgotten what it sent and wrote, so it would write the same reminders again. An administrator switches sending on again.
+- **A reset stays within the firm.** The tables are emptied through the firm's own transaction, the audit log through `clear_audit_events()`, which names the firm itself, and the queue by the `firm_id` in a job's arguments. Tests: `api.TestAResetDeletesTheFirmsWorkAndKeepsItsSettings`, `db.TestAResetEmptiesOnlyTheOwnAuditLog`.
+- **Backups still hold what was deleted.** `deploy/backup` files are not touched by either. Whoever must be rid of the data deletes the backups too.
 
 **Requests from other websites**
 - Only the web app's server is meant to call the API. The API refuses a request that changes something when a browser marks it as coming from another site. It accepts only JSON bodies (`api/guard.go`).
@@ -245,10 +281,10 @@ Anyone can write any address in the From line. An email can also hold text that 
 
 **Sending**
 - The Gmail permission is `gmail.modify`. Google includes sending in it. Google has no permission that allows labels and blocks sending (comment on `gmailScope` in `auth/connect.go`). So only our code decides what is sent.
-- By default nothing is sent. Each firm has two switches, for reminders and for answers, both off until its administrator switches them on. The change is in the audit log (`settings.sending_changed`).
+- By default nothing is sent. Each mailbox of a firm has two switches, for reminders and for answers, both off until the firm's administrator switches them on for that mailbox. The change is in the audit log (`settings.sending_changed`), with the mailbox.
 - One function sends: `drafts.Send`. It sends an existing draft that `drafts.Create` made, and nothing else. `TestOnlyThisPackageSends` in `drafts/send_test.go` fails when any other code calls `SendDraft`. `TestOnlyAnExistingDraftCanBeSent` in `gmail/adapter_test.go` fails when the Gmail adapter gains another call that sends, inserts or imports a message.
 - It sends once: through the ledger, under a key of its own. An answer's key is built from the incoming email's Message-ID header, so two mailboxes that received the same email answer it once.
-- It checks at the moment of sending, whatever its caller checked: the firm's switch is on now, the firm is open now, and the draft with this id is exactly what the system wrote. A draft whose words, recipients, blind copies or attachments a person changed is left alone, and so is one that a person sent or deleted.
+- It checks at the moment of sending, whatever its caller checked: the switch of the mailbox the draft is in is on now, the firm is open now, and the draft with this id is exactly what the system wrote. A draft whose words, recipients, blind copies or attachments a person changed is left alone, and so is one that a person sent or deleted.
 - It sends only what was written to be sent. A draft that was waiting when a switch was turned on, or that was held back because of a doubt, is never sent by the system later.
 - A sending whose outcome is unknown is settled, not repeated. A mark of the text is saved before Gmail is asked. If Gmail's answer is lost, the next attempt finds the sent message by the mark, records and labels it, and sends nothing (`drafts.Confirm`). So no email of the system is missing from the audit log.
 - An answer is sent by the system only when no check raised a doubt. An unverified sender or a message with hidden text never reaches that point (section 6). An answer goes to the sender only, and a reminder to the recipients of the firm's own last message.

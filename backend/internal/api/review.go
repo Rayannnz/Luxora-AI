@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -16,18 +15,8 @@ import (
 	"luxora/backend/internal/db"
 	"luxora/backend/internal/gmail"
 	"luxora/backend/internal/review"
-	"luxora/backend/internal/rules"
 	"luxora/backend/internal/store"
 )
-
-type messageAnswer struct {
-	ID       string    `json:"id"`
-	From     string    `json:"from"`
-	To       string    `json:"to"`
-	SentAt   time.Time `json:"sentAt"`
-	Body     string    `json:"body"`
-	FromFirm bool      `json:"fromFirm"`
-}
 
 type candidateAnswer struct {
 	ID         string  `json:"id"`
@@ -64,9 +53,12 @@ type itemAnswer struct {
 	Draft              *string               `json:"draft"`
 	ProposedChange     *changeAnswer         `json:"proposedChange"`
 	// ApprovalSends is true when approving the item sends its draft as an email, because the
-	// firm's administrator switched the sending of answers on. The screen says so before a
-	// person approves.
+	// firm's administrator switched the sending of answers on for the item's mailbox. The screen
+	// says so before a person approves.
 	ApprovalSends bool `json:"approvalSends"`
+	// MailboxID is our id of the mailbox the item belongs to: where its email arrived, or where
+	// its matter is followed up from. Null for an item that names none.
+	MailboxID *string `json:"mailboxId"`
 
 	mailboxID, threadID string
 }
@@ -77,7 +69,7 @@ func loadItems(ctx context.Context, tx pgx.Tx, condition string, args ...any) ([
 		select number, kind, title, reason, person, due_status, gmail_label, created_at, confidence::float8,
 		       instruction_version, model_identifier, coalesce(integration_id::text, ''), coalesce(provider_thread_id, ''), payload,
 		       kind = 'draft_check' and coalesce(payload ->> 'gmailDraftId', '') <> ''
-		         and (select send_answers from firms where id = current_firm())
+		         and coalesce((select send_answers from integrations where id = review_items.integration_id), false)
 		from review_items where `+condition+` order by created_at desc, number desc`, args...)
 	if err != nil {
 		return nil, err
@@ -96,7 +88,7 @@ func loadItems(ctx context.Context, tx pgx.Tx, condition string, args ...any) ([
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return a, fmt.Errorf("api: review item %d has an unreadable payload", number)
 		}
-		a.ID, a.CreatedAt = fmt.Sprintf("R-%d", number), a.CreatedAt.UTC()
+		a.ID, a.CreatedAt, a.MailboxID = fmt.Sprintf("R-%d", number), a.CreatedAt.UTC(), optional(a.mailboxID)
 		if version != nil {
 			a.InstructionVersion = optional(fmt.Sprintf("v%d", *version))
 		}
@@ -124,8 +116,15 @@ func optional(s string) *string {
 
 func (s *Server) reviewItems(r *http.Request) (any, error) {
 	out := []itemAnswer{}
-	err := s.inFirm(r, func(ctx context.Context, tx pgx.Tx, _ core.User) error {
-		found, err := loadItems(ctx, tx, "status = 'pending'")
+	err := s.inFirm(r, func(ctx context.Context, tx pgx.Tx, user core.User) error {
+		mailbox, err := chosenMailbox(ctx, tx, r, user)
+		if err != nil {
+			return err
+		}
+		// An item that names no mailbox is the default mailbox's: until mailboxes were told apart,
+		// a follow-up's item named one only when it had a conversation.
+		found, err := loadItems(ctx, tx, `status = 'pending' and ($1 or integration_id::text = any($2) or (integration_id is null and $3))`,
+			mailbox.all, mailbox.ids, mailbox.withDefault)
 		out = append(out, found...)
 		return err
 	})
@@ -143,7 +142,10 @@ func (s *Server) reviewItem(r *http.Request) (any, error) {
 	var item itemAnswer
 	var firm core.Firm
 	var firmAddresses []string
-	err = s.inFirm(r, func(ctx context.Context, tx pgx.Tx, _ core.User) error {
+	err = s.inFirm(r, func(ctx context.Context, tx pgx.Tx, user core.User) error {
+		if err := itemAllowed(ctx, tx, user, number); err != nil {
+			return err
+		}
 		found, err := loadItems(ctx, tx, "number = $1", number)
 		if err != nil {
 			return err
@@ -172,7 +174,11 @@ func (s *Server) reviewItem(r *http.Request) (any, error) {
 		s.Log.Warn("a conversation could not be read", "review_item", item.ID, "error", err.Error())
 		return nil, gmailUnavailable(err, "the conversation cannot be shown")
 	}
-	location, err := firm.Location()
+	var who store.Senders
+	err = s.inFirm(r, func(ctx context.Context, tx pgx.Tx, _ core.User) (err error) {
+		who, err = store.LoadSenders(ctx, tx, item.mailboxID, thread)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -181,15 +187,9 @@ func (s *Server) reviewItem(r *http.Request) (any, error) {
 		if m.IsDraft {
 			continue // not part of what was said; the item shows its own draft
 		}
-		fromFirm := sentByFirm(firm, location, firmAddresses, m)
-		doubtful = doubtful || !fromFirm && (!m.SenderAuthenticated || m.BodyUncertain)
-		var to []string
-		for _, a := range append(append([]core.Address{}, m.To...), m.Cc...) {
-			to = append(to, a.Email)
-		}
-		item.Thread = append(item.Thread, messageAnswer{
-			ID: m.ID, From: m.From.Email, To: strings.Join(to, ", "), SentAt: m.SentAt.UTC(), Body: m.Body, FromFirm: fromFirm,
-		})
+		shown := shown(who, m, firmAddresses)
+		doubtful = doubtful || !shown.FromFirm && (!m.SenderAuthenticated || m.BodyUncertain)
+		item.Thread = append(item.Thread, shown)
 	}
 	if doubtful {
 		item.Evidence = append(item.Evidence, core.ReviewEvidence{Source: "Gmail", Reference: item.threadID,
@@ -198,12 +198,34 @@ func (s *Server) reviewItem(r *http.Request) (any, error) {
 	return item, nil
 }
 
+// gmailPauses is how long a page waits before it asks Gmail again after "too many requests".
+// A test shortens it.
+var gmailPauses = []time.Duration{time.Second, 2 * time.Second}
+
+// readThread reads one conversation for a page. The worker reads the same mailbox, and Gmail
+// refuses both when the mailbox's allowance is used up (DECISIONS.md 5.6). The person who opened
+// the page waits three seconds for room before being shown an error: on 29 December 2026 four
+// of seventeen review items failed to open for that reason alone. The allowance is counted by
+// the minute, so the wait helps only when a little of it has come free by then.
 func (s *Server) readThread(ctx context.Context, firmID, mailboxID, threadID string) (core.Thread, error) {
 	client, err := s.Connectors.Gmail(ctx, firmID, mailboxID)
 	if err != nil {
 		return core.Thread{}, err
 	}
-	return client.Thread(ctx, threadID)
+	thread, err := client.Thread(ctx, threadID)
+	for _, pause := range gmailPauses {
+		var limit *gmail.RateLimitError
+		if !errors.As(err, &limit) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return core.Thread{}, ctx.Err()
+		case <-time.After(pause):
+		}
+		thread, err = client.Thread(ctx, threadID)
+	}
+	return thread, err
 }
 
 // gmailUnavailable is the 503 for a mailbox that cannot be used now.
@@ -213,13 +235,6 @@ func gmailUnavailable(err error, consequence string) error {
 		message = "The Gmail mailbox is not connected, so " + consequence + ". An administrator can connect it on the Connections page."
 	}
 	return &apiError{status: http.StatusServiceUnavailable, code: "gmail_unavailable", message: message}
-}
-
-// sentByFirm asks the rules package who sent one message. Its test of a sender is reached
-// through CheckEngagement, which with nothing but this message, on the day it was sent, finds
-// engagement exactly when the message is proven to be the firm's.
-func sentByFirm(firm core.Firm, location *time.Location, firmAddresses []string, m core.Message) bool {
-	return rules.SentByFirm(m, firmAddresses)
 }
 
 func (s *Server) decide(r *http.Request) error {
@@ -242,6 +257,10 @@ func (s *Server) decide(r *http.Request) error {
 		return err
 	}
 	err = s.inFirm(r, func(ctx context.Context, tx pgx.Tx, user core.User) error {
+		// Nobody decides an item of a mailbox they may not see.
+		if err := itemAllowed(ctx, tx, user, number); err != nil {
+			return err
+		}
 		return review.Decide(ctx, tx, review.Decision{
 			Number: number, User: user, Action: body.Action, Draft: body.Draft, CandidateID: body.CandidateID,
 			Sends: body.Sends, SeenMessageID: body.SeenMessageID, Now: s.Clock.Now(),

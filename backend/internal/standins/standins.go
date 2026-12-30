@@ -15,6 +15,9 @@
 // POST /demo/reply makes the Harlow attorney answer now. The message arrives like any other
 // mail, so it shows what the product does when a reply comes in during the day.
 //
+// POST /demo/send-new-conversation is a person pressing Send in Gmail on the draft of a new
+// conversation (PRD FR-17): the product never sends that draft itself.
+//
 // Everything is kept in memory. After a restart today's scenario is there again, with the same
 // ids, and what was drafted or created is gone.
 package standins
@@ -73,6 +76,16 @@ func (s *Servers) Handler() http.Handler {
 	mux.HandleFunc("POST /demo/reply", func(w http.ResponseWriter, _ *http.Request) {
 		s.Reply()
 		_, _ = io.WriteString(w, "Dana Reyes has answered in the Harlow conversation. The mailbox check finds the message within a minute.\n")
+	})
+	mux.HandleFunc("POST /demo/send-new-conversation", func(w http.ResponseWriter, _ *http.Request) {
+		// A draft that answers no message begins a conversation: the product writes no other such draft.
+		for _, draft := range s.Mailbox.Drafts() {
+			if draft.InReplyTo == "" && s.Mailbox.PersonSends(draft.ID) != "" {
+				_, _ = io.WriteString(w, "The draft of the new conversation was sent, as a person does in Gmail. The product notices within two minutes.\n")
+				return
+			}
+		}
+		http.Error(w, "No draft of a new conversation waits in the mailbox.", http.StatusNotFound)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.refresh()
@@ -141,6 +154,15 @@ type followUp struct {
 	reply    string // came yesterday
 	called   bool   // staff noted a call today
 	dead     string
+	also     []conversation
+}
+
+// conversation is another conversation of a matter with its attorney, which no task follows up.
+type conversation struct {
+	topic, asks string
+	sent        int    // days before today
+	delegate    string // the user who sent it from the firm's mailbox as a delegate, if any
+	reply       string // came a day later
 }
 
 var scenario = []followUp{
@@ -150,7 +172,14 @@ var scenario = []followUp{
 		asks: "Would you please send us the signed contract rider?", sent: []int{3},
 		reply: "Good morning, the signed rider is on its way to you. Could you confirm the closing date?"},
 	{matter: "Ibarra sale", attorney: tomasVarga, task: "Follow up with buyer attorney re: mortgage commitment",
-		asks: "Would you please send us the mortgage commitment letter?", sent: []int{6, 3}, called: true},
+		asks: "Would you please send us the mortgage commitment letter?", sent: []int{6, 3}, called: true,
+		// Two more conversations with the same attorney about the same matter, older than the
+		// follow-up's own: the matter is on the Conversations screen (PRD FR-17).
+		also: []conversation{
+			{topic: "survey", asks: "Would you please send us the updated survey?", sent: 9, delegate: "jordan.lee@example.com",
+				reply: "Good morning, the surveyor is at the property next week."},
+			{topic: "title report", asks: "Would you please confirm that you received the title report?", sent: 12},
+		}},
 	{matter: "Whitcombe sale", attorney: tomasVarga, task: "Follow up with buyer attorney re: deposit receipt", dead: "Yes"},
 	{matter: "Delgado purchase", attorney: helenBrandt, task: "Follow up with seller attorney re: payoff authorization",
 		asks: "Would you please send us the payoff authorization?", sent: []int{8, 6, 3, 1}},
@@ -200,6 +229,21 @@ func (s *Servers) add(today core.Date) {
 			if i == 0 {
 				s.open, s.subject = thread, number+" "+f.matter
 			}
+		}
+		for _, c := range f.also {
+			subject := number + " " + f.matter + ": " + c.topic
+			first := gmailfake.Message{From: office, To: []core.Address{person}, Subject: subject,
+				Text: "Dear Counsel,\n\n" + c.asks + "\n\nRegards,\nBaksh Law Closing", Labels: []string{"SENT"}, SentAt: today.AddDays(-c.sent).At(10, 0, s.loc)}
+			if c.delegate != "" {
+				// What Gmail writes when a delegate sends from the mailbox.
+				first.Headers = map[string]string{"X-Google-Sender-Delegation": c.delegate + " Trusted Delivery", "Sender": c.delegate}
+			}
+			also := []gmailfake.Message{first}
+			if c.reply != "" {
+				also = append(also, gmailfake.Message{From: person, To: []core.Address{office}, Subject: "Re: " + subject,
+					Text: c.reply + "\n\n" + f.attorney.Name, SentAt: today.AddDays(-c.sent+1).At(11, 0, s.loc), Headers: verified(f.attorney)})
+			}
+			s.Mailbox.AddThread(also...)
 		}
 		if f.called {
 			s.Clio.AddNote(matter, core.Note{ProviderID: id(300 + i), Subject: "Called the buyer's attorney", Date: today})

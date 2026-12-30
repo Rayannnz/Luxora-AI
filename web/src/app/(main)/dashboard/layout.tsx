@@ -14,6 +14,7 @@ import { AccountSwitcher } from "./_components/header/account-switcher";
 import { LayoutControls } from "./_components/header/layout-controls";
 import { SearchDialog } from "./_components/header/search-dialog";
 import { ThemeSwitcher } from "./_components/header/theme-switcher";
+import { activeMailbox, getMailboxes } from "./_components/mailbox";
 import { getMe } from "./_components/me";
 
 export default async function Layout({ children }: Readonly<{ children: ReactNode }>) {
@@ -26,6 +27,11 @@ export default async function Layout({ children }: Readonly<{ children: ReactNod
 
   // Not awaited, so the page does not wait for it. When the API fails, the page says so and no user is shown.
   const me = getMe().catch(() => null);
+  // Without them the sidebar has no mailbox switcher. The page itself says what failed.
+  const mailboxes = getMailboxes().catch(() => []);
+  const mailbox = activeMailbox()
+    .then((chosen) => chosen?.id ?? null)
+    .catch(() => null);
 
   return (
     <SidebarProvider
@@ -36,7 +42,7 @@ export default async function Layout({ children }: Readonly<{ children: ReactNod
         } as React.CSSProperties
       }
     >
-      <AppSidebar variant={variant} collapsible={collapsible} me={me} />
+      <AppSidebar variant={variant} collapsible={collapsible} me={me} mailboxes={mailboxes} mailbox={mailbox} />
       <SidebarInset
         className={cn(
           "[html[data-content-layout=centered]_&>*]:mx-auto",
@@ -44,17 +50,19 @@ export default async function Layout({ children }: Readonly<{ children: ReactNod
           "[html[data-content-layout=centered]_&>*]:max-w-screen-2xl",
           "peer-data-[variant=inset]:border",
           "[--dashboard-header-height:--spacing(12)]",
-          "min-w-0 overflow-x-clip",
+          "bg-canvas min-w-0 overflow-x-clip",
         )}
       >
         <header
           className={cn(
             "flex h-12 shrink-0 items-center gap-2 border-b transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12",
+            // The bar is white from edge to edge, like the sidebar. Only what is in it keeps to the page's column.
+            "max-w-none!",
             // Handle sticky navbar style with conditional classes so blur, background, z-index, and rounded corners remain consistent across all SidebarVariant layouts.
-            "[html[data-navbar-style=sticky]_&]:bg-background/50 [html[data-navbar-style=sticky]_&]:sticky [html[data-navbar-style=sticky]_&]:top-0 [html[data-navbar-style=sticky]_&]:z-50 [html[data-navbar-style=sticky]_&]:overflow-hidden [html[data-navbar-style=sticky]_&]:rounded-t-[inherit] [html[data-navbar-style=sticky]_&]:backdrop-blur-md",
+            "bg-card [html[data-navbar-style=sticky]_&]:bg-card/90 [html[data-navbar-style=sticky]_&]:sticky [html[data-navbar-style=sticky]_&]:top-0 [html[data-navbar-style=sticky]_&]:z-50 [html[data-navbar-style=sticky]_&]:overflow-hidden [html[data-navbar-style=sticky]_&]:rounded-t-[inherit] [html[data-navbar-style=sticky]_&]:backdrop-blur-md",
           )}
         >
-          <div className="flex w-full items-center justify-between px-4 lg:px-6">
+          <div className="flex w-full items-center justify-between px-4 lg:px-6 [html[data-content-layout=centered]_&]:mx-auto [html[data-content-layout=centered]_&]:max-w-screen-2xl">
             <div className="flex items-center gap-1 lg:gap-2">
               <SidebarTrigger className="-ml-1" />
               <Separator

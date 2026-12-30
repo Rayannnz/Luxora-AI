@@ -7,16 +7,19 @@ import (
 	"luxora/backend/internal/testkit"
 )
 
-const switches = "select send_reminders::text || ' ' || send_answers::text from firms where id = $1"
+// switches reads the two switches of a firm's one Gmail mailbox.
+const switches = "select send_reminders::text || ' ' || send_answers::text from integrations where firm_id = $1 and provider = 'gmail'"
 
-// PRD FR-09: "The firm decides." Another firm's administrator decides for their own firm only,
-// whatever firm the request names.
+// PRD FR-09: "The firm decides." Another firm's administrator decides for their own mailboxes
+// only, whatever mailbox or firm the request names.
 func TestAnotherFirmsAdministratorCannotSwitchThisFirm(t *testing.T) {
 	s := newSite(t)
 	const on = `{"reminders":true,"answers":true}`
-	s.want(t, 204, "", otherAdmin, "PUT", "/v1/settings/sending", on)
-	s.call(t, otherAdmin, "PUT", "/v1/settings/sending?firm="+s.FirmID+"&firm_id="+s.FirmID, on)
-	s.call(t, otherAdmin, "PUT", "/v1/settings/sending", `{"reminders":true,"answers":true,"firmId":"`+s.FirmID+`","firm_id":"`+s.FirmID+`"}`)
+	theirs := "/v1/connections/" + s.one(t, "insert into integrations (firm_id, provider, name) values ($1, 'gmail', 'Theirs') returning id::text", s.otherID) + "/sending"
+	s.want(t, 204, "", otherAdmin, "PUT", theirs, on)
+	s.want(t, 404, `"not_found"`, otherAdmin, "PUT", s.sendingPath(), on)
+	s.call(t, otherAdmin, "PUT", theirs+"?firm="+s.FirmID+"&firm_id="+s.FirmID+"&id="+s.MailboxID, on)
+	s.call(t, otherAdmin, "PUT", theirs, `{"reminders":true,"answers":true,"firmId":"`+s.FirmID+`","firm_id":"`+s.FirmID+`","id":"`+s.MailboxID+`"}`)
 	if got := s.one(t, switches, s.FirmID); got != "false false" {
 		t.Errorf("this firm's switches: %s", got)
 	}
@@ -34,9 +37,9 @@ func TestStaffCanSwitchSendingNeitherOnNorOff(t *testing.T) {
 	s := newSite(t)
 	for _, now := range []string{"false false", "true true"} {
 		on := now == "true true"
-		s.exec(t, "update firms set send_reminders = $2, send_answers = $2 where id = $1", s.FirmID, on)
+		s.exec(t, "update integrations set send_reminders = $2, send_answers = $2 where id = $1", s.MailboxID, on)
 		for _, body := range []string{`{"reminders":true,"answers":true}`, `{"reminders":false,"answers":false}`} {
-			s.want(t, 403, "administrators_only", testkit.StaffEmail, "PUT", "/v1/settings/sending", body)
+			s.want(t, 403, "administrators_only", testkit.StaffEmail, "PUT", s.sendingPath(), body)
 		}
 		if got := s.one(t, switches, s.FirmID); got != now {
 			t.Errorf("the switches went from %s to %s", now, got)
@@ -56,7 +59,7 @@ func TestEveryChoiceOfTheSwitchesIsSavedAndRecorded(t *testing.T) {
 		{`{"reminders":true,"answers":true}`, "true true", "reminders on, answers on"},
 		{`{"reminders":false,"answers":false}`, "false false", "reminders off, answers off"},
 	} {
-		s.want(t, 204, "", testkit.AdminEmail, "PUT", "/v1/settings/sending", c.body)
+		s.want(t, 204, "", testkit.AdminEmail, "PUT", s.sendingPath(), c.body)
 		if got := s.one(t, switches, s.FirmID); got != c.saved {
 			t.Errorf("%s was saved as %s", c.body, got)
 		}
@@ -69,11 +72,11 @@ func TestEveryChoiceOfTheSwitchesIsSavedAndRecorded(t *testing.T) {
 // Other settings leave the switches alone: a form saved on another tab must not switch sending.
 func TestOtherSettingsLeaveTheSwitchesAlone(t *testing.T) {
 	s := newSite(t)
-	s.exec(t, "update firms set send_answers = true where id = $1", s.FirmID)
+	s.exec(t, "update integrations set send_answers = true where id = $1", s.MailboxID)
 	s.want(t, 204, "", testkit.AdminEmail, "PUT", "/v1/settings/business-hours",
 		`{"timezone":"America/New_York","opensAt":"08:00","closesAt":"18:00","days":["mon","tue"]}`)
 	s.want(t, 204, "", testkit.AdminEmail, "PUT", "/v1/settings/email-format",
-		`{"signOffLine":"Example Law Desk","footer":"A footer.","followUpTaskRule":"follow up"}`)
+		`{"signOffLine":"Example Law Desk","footer":"A footer.","followUpTaskRule":"follow up","reminderDays":3}`)
 	if got := s.one(t, switches, s.FirmID); got != "false true" {
 		t.Errorf("the switches are now %s", got)
 	}
@@ -83,7 +86,7 @@ func TestOtherSettingsLeaveTheSwitchesAlone(t *testing.T) {
 func TestAnItemWithoutADraftDoesNotSaySending(t *testing.T) {
 	s := newSite(t)
 	s.fill(t)
-	s.exec(t, "update firms set send_answers = true where id = $1", s.FirmID)
+	s.exec(t, "update integrations set send_answers = true where id = $1", s.MailboxID)
 	type item struct{ ApprovalSends bool }
 	if !read[item](t, s, testkit.StaffEmail, "/v1/review-items/"+s.check).ApprovalSends {
 		t.Fatal("the item with a draft does not say that approving sends")

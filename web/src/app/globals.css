@@ -18,6 +18,15 @@
   --radius-3xl: calc(var(--radius) + 12px);
   --radius-4xl: calc(var(--radius) + 16px);
   --color-background: var(--background);
+  --color-canvas: var(--canvas);
+  --color-brand-surface: var(--brand-surface);
+  --color-brand-surface-border: var(--brand-surface-border);
+  --color-brand-header: var(--brand-header);
+  --color-brand-header-border: var(--brand-header-border);
+  --color-brand-strong: var(--brand-strong);
+  --color-brand-number: var(--brand-number);
+  --color-brand-icon: var(--brand-icon);
+  --color-table-foreground: var(--table-foreground);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
@@ -53,55 +62,85 @@
 }
 
 /* Default theme styles (used when no data-theme-preset is set or when 'default' is selected).
-These serve as the fallback; there is no separate default.css file. */
+These serve as the fallback; there is no separate default.css file.
+The blue and the text colour are those of the Figma sign-in design (DECISIONS.md 10.1). The surfaces around
+them are cool greys: a canvas behind the cards, white cards, a muted grey for bands and hovers, and a
+blue tint for what is selected. */
 :root {
+  /* The app's background behind the cards. Only the dashboard's shell uses it: buttons, fields, dialogs and
+     the sign-in pages stand on --background, which stays white. */
+  --canvas: #f4f6fa;
+  /* The daily report's blue surfaces, in the colours the owner gave on 30 December 2026 after a pale tint and
+     the solid brand blue were tried: light blue for the cards of counts, a soft blue for the head of each
+     section, navy for the numbers, a strong blue for the headings on them, and the blue of the icons. */
+  --brand-surface: #eff6ff;
+  --brand-surface-border: #dbeafe;
+  --brand-header: #dbeafe;
+  --brand-header-border: #bfdbfe;
+  --brand-strong: #1e40af;
+  --brand-number: #172554;
+  --brand-icon: #2563eb;
+  /* The text of a table's rows. Its header row is the muted grey at half strength (#f8fafc), with the muted
+     text colour; its hover is the muted grey itself. */
+  --table-foreground: #334155;
   --radius: 0.625rem;
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
+  --card-foreground: #232323;
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
+  --popover-foreground: #232323;
+  --primary: #367aff;
+  --primary-foreground: #ffffff;
+  --secondary: #f1f5f9;
+  --secondary-foreground: #232323;
+  --muted: #f1f5f9;
+  --muted-foreground: #475569;
+  --accent: #eaf1ff;
+  --accent-foreground: #232323;
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  --border: #e2e8f0;
+  --input: #d9d9d9;
+  --ring: #367aff;
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --sidebar: #ffffff;
+  --sidebar-foreground: #232323;
+  --sidebar-primary: #367aff;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #f1f5f9;
+  --sidebar-accent-foreground: #232323;
+  --sidebar-border: #e2e8f0;
+  --sidebar-ring: #367aff;
 
   /* fonts */
   --font-sans: var(--font-geist);
   --font-mono: var(--font-geist-mono);
   --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
+  --foreground: #232323;
 }
 
 .dark {
+  /* In the dark the cards are already lighter than what is behind them. */
+  --canvas: var(--background);
+  /* The blue surfaces in the dark: the same blue, thinly, on the dark card, with light text. */
+  --brand-surface: color-mix(in srgb, var(--primary) 10%, var(--card));
+  --brand-surface-border: color-mix(in srgb, var(--primary) 24%, var(--card));
+  --brand-header: color-mix(in srgb, var(--primary) 18%, var(--card));
+  --brand-header-border: color-mix(in srgb, var(--primary) 32%, var(--card));
+  --brand-strong: #bfdbfe;
+  --brand-number: var(--foreground);
+  --brand-icon: #60a5fa;
+  --table-foreground: var(--foreground);
   --background: oklch(0.145 0 0);
   --foreground: oklch(0.985 0 0);
   --card: oklch(0.205 0 0);
   --card-foreground: oklch(0.985 0 0);
   --popover: oklch(0.205 0 0);
   --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
+  --primary: #367aff;
+  --primary-foreground: #ffffff;
   --secondary: oklch(0.269 0 0);
   --secondary-foreground: oklch(0.985 0 0);
   --muted: oklch(0.269 0 0);
@@ -111,7 +150,7 @@ These serve as the fallback; there is no separate default.css file. */
   --destructive: oklch(0.704 0.191 22.216);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
+  --ring: #367aff;
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
@@ -119,12 +158,43 @@ These serve as the fallback; there is no separate default.css file. */
   --chart-5: oklch(0.269 0 0);
   --sidebar: oklch(0.205 0 0);
   --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-primary: #367aff;
+  --sidebar-primary-foreground: #ffffff;
   --sidebar-accent: oklch(0.269 0 0);
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --sidebar-ring: #367aff;
+}
+
+/* The other presets bring a background of their own. */
+:root[data-theme-preset]:not([data-theme-preset="default"]) {
+  --canvas: var(--background);
+  --brand-surface: var(--card);
+  --brand-surface-border: var(--border);
+  --brand-header: var(--muted);
+  --brand-header-border: var(--border);
+  --brand-strong: var(--foreground);
+  --brand-number: var(--foreground);
+  --brand-icon: var(--primary);
+  --table-foreground: var(--foreground);
+}
+
+/* Depth. A card is a white surface on the canvas: the template's hairline, and a soft shadow under it. The
+   card component is the template's and is not edited, so the shadow is given here, through the variable
+   that Tailwind's ring and shadow utilities share. */
+[data-slot="card"] {
+  --tw-shadow: 0 1px 2px 0 rgb(16 24 40 / 0.05), 0 1px 3px 0 rgb(16 24 40 / 0.04);
+}
+
+/* An alert carries a tint of its tone: blue for a note, red for a failure. */
+[data-slot="alert"] {
+  background-color: color-mix(in oklab, var(--primary) 6%, var(--card));
+  border-color: color-mix(in oklab, var(--primary) 25%, transparent);
+}
+
+[data-slot="alert"].text-destructive {
+  background-color: color-mix(in oklab, var(--destructive) 6%, var(--card));
+  border-color: color-mix(in oklab, var(--destructive) 28%, transparent);
 }
 
 @layer base {

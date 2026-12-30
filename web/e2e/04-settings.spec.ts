@@ -252,25 +252,37 @@ test("Email format keeps the sign-off and the footer, and refuses to be without 
   const signOff = panel.getByRole("textbox", { name: "Sign-off line" });
   const footer = panel.getByRole("textbox", { name: "Footer and confidentiality notice" });
   const rule = panel.getByRole("textbox", { name: "Follow-up task name contains" });
+  const days = panel.getByRole("spinbutton", { name: "Reminder days before a call task" });
   const save = panel.getByRole("button", { name: "Save email format" });
+  await expect(days).toHaveValue("3");
   await signOff.fill("");
   await rule.fill(" ");
+  await days.fill("0");
   await save.click();
   await expect(panel.getByRole("alert")).toHaveText([
     "Enter the sign-off line.",
     "Enter the text that a follow-up task name contains.",
+    "Must be at least 1.",
   ]);
 
   const notes = "Confidential.\nOffice hours: <b>9 to 7</b> & by appointment.";
   await signOff.fill("Sample Law Closing Team");
   await footer.fill(notes);
   await rule.fill("Follow up");
+  await days.fill("4");
   await save.click();
   await expect(notice(page, "Saved the email format")).toBeVisible();
   await open(page, "Email format");
   await expect(signOff).toHaveValue("Sample Law Closing Team");
   await expect(footer).toHaveValue(notes);
   await expect(rule).toHaveValue("Follow up");
+  await expect(days).toHaveValue("4");
+
+  // Back to three at once: the demo's call task is proposed after three reminder days, and later files count on it.
+  await days.fill("3");
+  await save.click();
+  await expect(notice(page, "Saved the email format")).toBeVisible();
+  await expect(await auditRow(page, "A call task is proposed after 4 reminder days")).toBeVisible();
 });
 
 test.describe("Clio and Gmail", () => {
@@ -325,87 +337,6 @@ test.describe("Clio and Gmail", () => {
     // The mailbox's card follows the interval.
     await page.goto("/dashboard/connections");
     await expect(card(page, "Closings mailbox")).toContainText(/Checked every (120 seconds|2 minutes)/);
-  });
-});
-
-test.describe("Automatic sending", () => {
-  const reminders = (page: Page) => page.getByRole("switch", { name: "Send reminders" });
-  const answers = (page: Page) => page.getByRole("switch", { name: "Send answers" });
-
-  test("is off, and saying no to the question leaves it off", async ({ page }) => {
-    await open(page, "Automatic sending");
-    await expect(reminders(page)).not.toBeChecked();
-    await expect(answers(page)).not.toBeChecked();
-
-    await reminders(page).click();
-    const question = page.getByRole("alertdialog", { name: "Send reminders automatically?" });
-    await expect(question).toContainText("without a person reading them first");
-    await expect(question).toContainText("do not know public holidays");
-    await expect(question).toContainText("A draft that is already waiting in Gmail stays a draft.");
-    await question.getByRole("button", { name: "Cancel" }).click();
-    await expect(question).toBeHidden();
-    await expect(reminders(page)).not.toBeChecked();
-
-    // The same with the keyboard: the safe answer has the focus, and it goes back to the switch.
-    await answers(page).focus();
-    await page.keyboard.press("Space");
-    const second = page.getByRole("alertdialog", { name: "Send answers automatically?" });
-    await expect(second).toContainText("without a person reading them first");
-    await expect(second).toContainText("do not know public holidays");
-    await expect(second).toContainText(
-      "looks automatic, is more than two days old, has attachments, was not addressed to the firm, or mentions payments or bank details",
-    );
-    await expect(second.getByRole("button", { name: "Cancel" })).toBeFocused();
-    await page.keyboard.press("Escape");
-    await expect(second).toBeHidden();
-    await expect(answers(page)).toBeFocused();
-
-    await open(page, "Automatic sending");
-    await expect(reminders(page)).not.toBeChecked();
-    await expect(answers(page)).not.toBeChecked();
-    await expect(await auditRow(page, "settings.sending_changed")).toHaveCount(0);
-  });
-
-  test("each switch asks before it goes on, is kept, and goes off without a question", async ({ page }) => {
-    await open(page, "Automatic sending");
-    await answers(page).click();
-    await page
-      .getByRole("alertdialog", { name: "Send answers automatically?" })
-      .getByRole("button", { name: "Switch on" })
-      .click();
-    await expect(notice(page, "Send answers: switched on")).toBeVisible();
-    await expect(answers(page)).toBeChecked();
-    // Only the switch that was asked about went on.
-    await open(page, "Automatic sending");
-    await expect(answers(page)).toBeChecked();
-    await expect(reminders(page)).not.toBeChecked();
-
-    // With the keyboard, which keeps its place while the change is saved.
-    await reminders(page).focus();
-    await page.keyboard.press("Space");
-    await page.getByRole("button", { name: "Switch on" }).focus();
-    await page.keyboard.press("Enter");
-    await expect(notice(page, "Send reminders: switched on")).toBeVisible();
-    await expect(reminders(page)).toBeChecked();
-    await expect(reminders(page)).toBeFocused();
-
-    await reminders(page).click();
-    await expect(notice(page, "Send reminders: switched off")).toBeVisible();
-    await expect(page.getByRole("alertdialog")).toHaveCount(0);
-    await expect(reminders(page)).not.toBeChecked();
-    await answers(page).click();
-    await expect(notice(page, "Send answers: switched off")).toBeVisible();
-    await open(page, "Automatic sending");
-    await expect(reminders(page)).not.toBeChecked();
-    await expect(answers(page)).not.toBeChecked();
-
-    // Who switched what, each time.
-    const log = await auditRow(page, "Automatic sending set:");
-    await expect(log).toHaveCount(4);
-    await expect(log.filter({ hasText: "Alex Morgan" })).toHaveCount(4);
-    await expect(log.filter({ hasText: "settings.sending_changed" })).toHaveCount(4);
-    await expect(log.filter({ hasText: "reminders on, answers on." })).toHaveCount(1);
-    await expect(log.filter({ hasText: "reminders off, answers off." })).toHaveCount(1);
   });
 });
 

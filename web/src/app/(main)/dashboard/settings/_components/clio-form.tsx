@@ -35,7 +35,7 @@ const FIELDS: Record<(typeof CLIO_FIELDS)[number], { label: string; use: string 
   },
   bankClosing: {
     label: "Bank closing",
-    use: "A matter with Yes here gets no reminders. Left empty, bank closings are not left out.",
+    use: "A matter with Yes here gets no reminders, unless a mailbox is set to handle this field on the Connections page. Left empty, bank closings are not left out.",
   },
 };
 

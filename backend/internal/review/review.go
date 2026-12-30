@@ -104,12 +104,13 @@ type Decision struct {
 func Decide(ctx context.Context, tx pgx.Tx, d Decision) error {
 	var itemID, kind, status string
 	var raw []byte
-	var hasTask, hasThread bool
+	var hasTask, hasThread, sendsAnswers bool
 	err := tx.QueryRow(ctx, `
 		select id::text, kind, status, payload, clio_task_id is not null,
-		       integration_id is not null and coalesce(provider_thread_id, '') <> ''
+		       integration_id is not null and coalesce(provider_thread_id, '') <> '',
+		       coalesce((select send_answers from integrations where id = review_items.integration_id), false)
 		from review_items where number = $1 for update`, d.Number).
-		Scan(&itemID, &kind, &status, &raw, &hasTask, &hasThread)
+		Scan(&itemID, &kind, &status, &raw, &hasTask, &hasThread, &sendsAnswers)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -162,18 +163,18 @@ func Decide(ctx context.Context, tx pgx.Tx, d Decision) error {
 			edited, carryOut = text, true
 			v.summary = "Approved an email draft after editing it."
 		}
-		// For a firm whose administrator switched the sending of answers on, the approval is
+		// For a mailbox whose sending of answers the administrator switched on, the approval is
 		// what sends the draft (PRD FR-09). The person must have been told so: a screen that
 		// was drawn before the setting changed asked them something else.
 		switch {
-		case d.Sends && !firm.SendAnswers:
+		case d.Sends && (!hasThread || payload.ReplyToMessageID == ""):
+			// Asked first: an item that names no mailbox has no switch that could be on.
+			return &InvalidError{"action", "This draft cannot be sent from here. Send it from Gmail, or reject it."}
+		case d.Sends && !sendsAnswers:
 			return &InvalidError{"action", "Automatic sending was switched off after you opened this item, so approving it would not send the email. Open the item again and decide there."}
-		case !d.Sends && firm.SendAnswers:
+		case !d.Sends && sendsAnswers:
 			return &InvalidError{"action", "Automatic sending was switched on after you opened this item, so approving it now sends the email. Open the item again and decide there."}
 		case d.Sends:
-			if !hasThread || payload.ReplyToMessageID == "" {
-				return &InvalidError{"action", "This draft cannot be sent from here. Send it from Gmail, or reject it."}
-			}
 			// The email goes out only if nothing has come since the person looked, so the
 			// newest message they had on the screen is part of the decision.
 			if strings.TrimSpace(d.SeenMessageID) == "" {

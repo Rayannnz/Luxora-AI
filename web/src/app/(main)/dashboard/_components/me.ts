@@ -16,6 +16,10 @@ export const meSchema = z.object({
   mustConfirmFirm: z.boolean(),
   /** The administrator who added them. Empty when nobody of the firm did, or once the firm is accepted. */
   addedBy: z.string(),
+  /** False for a staff member whom an administrator limited to chosen mailboxes. */
+  allMailboxes: z.boolean(),
+  /** Whether they can sign in with a password, and so change it. An administrator gives the first one. */
+  hasPassword: z.boolean(),
 });
 
 /** The signed-in user. */

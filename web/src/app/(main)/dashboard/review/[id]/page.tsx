@@ -40,7 +40,7 @@ export default async function Page({ params }: Props) {
           Back to the queue
         </Link>
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-3xl tracking-tight">{item.id}</h1>
+          <h1 className="text-3xl font-semibold tracking-tight">{item.id}</h1>
           <StatusBadge tone={kind.tone}>{kind.label}</StatusBadge>
         </div>
         <p className="text-muted-foreground text-sm">{item.title}</p>

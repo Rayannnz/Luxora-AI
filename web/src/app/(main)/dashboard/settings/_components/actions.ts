@@ -14,7 +14,6 @@ import {
   clioSchema,
   type EmailFormatValues,
   emailFormatSchema,
-  type SendingValues,
 } from "./schema";
 
 /** Checks what the browser sent before it goes to the API. A refusal has the same shape as the API's 422. */
@@ -84,30 +83,17 @@ export async function saveEmailFormat(values: EmailFormatValues) {
   return saveChecked(emailFormatSchema, values, "/v1/settings/email-format", (body) => body);
 }
 
-/**
- * One switch at a time. The other keeps the value the API holds, whatever this page shows for it: a page that has been
- * open since a colleague switched the answers off must not switch them on again.
- */
-export async function saveSending(name: keyof SendingValues, on: boolean): Promise<ActionResult> {
-  // A browser sent these. The name picks a key of the request, and nothing may count as "on" by accident.
-  if ((name !== "reminders" && name !== "answers") || typeof on !== "boolean") {
-    const field = name === "answers" ? "answers" : "reminders";
-    return {
-      ok: false,
-      code: "invalid",
-      message: "Some fields need to be corrected.",
-      fields: { [field]: "Choose on or off." },
-    };
-  }
-  return runAction("PUT", "/v1/settings/sending", { [name]: on });
-}
-
 export async function saveClioSettings(values: ClioValues) {
   return saveChecked(clioSchema, values, "/v1/settings/clio", (body) => body);
 }
 
 export async function startEvaluation() {
   return runAction("POST", "/v1/settings/ai/evaluation");
+}
+
+/** Deletes the firm's work and its audit log. The API keeps users, settings and connections, and switches sending off. */
+export async function resetData() {
+  return runAction("POST", "/v1/settings/reset-data");
 }
 
 export async function saveInstructions(text: string) {

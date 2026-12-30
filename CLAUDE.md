@@ -6,7 +6,7 @@ Instructions for AI coding assistants working in this repository. People should 
 
 Lexora AI is a Gmail + Clio task assistant for law firms. It watches a firm's follow-up tasks in Clio and its mailboxes, drafts reminder emails and answers in Gmail for staff to send, and proposes call tasks in Clio for staff to approve. Requirements: [PRD.md](PRD.md) (version 1.3).
 
-It never changes anything in Clio without a person's approval. By default it never sends email either: every email stops as a draft. Since PRD 1.4 a firm's administrator can switch automatic sending on, and then the system sends the reminders it wrote and the answers that passed every check.
+It never changes anything in Clio without a person's approval. By default it never sends email either: every email stops as a draft. Since PRD 1.4 a firm's administrator can switch automatic sending on, for each mailbox by itself since PRD 1.5, and then the system sends the reminders it wrote and the answers that passed every check.
 
 ## Map
 
@@ -86,7 +86,7 @@ Before you call backend work done: `scripts/go vet ./...` and `scripts/go test .
 
 ## Rules that must not be broken
 
-1. **One place sends.** `drafts.Send` is the only code that sends email: a labelled draft that the system itself made, unchanged, once, inside business hours, for a firm whose administrator switched sending on (PRD FR-09). Do not add another way to send, another caller of `gmail.Client.SendDraft`, or a path around the checks that keep an answer a draft. Tests fail if you do. Read DECISIONS.md, section 14, before you touch it.
+1. **One place sends.** `drafts.Send` is the only code that sends email: a labelled draft that the system itself made, unchanged, once, inside business hours, from a mailbox for which the firm's administrator switched sending on (PRD FR-09). Do not add another way to send, another caller of `gmail.Client.SendDraft`, or a path around the checks that keep an answer a draft. Tests fail if you do. Read DECISIONS.md, section 14, before you touch it.
 2. **Firm data only inside `db.WithFirm`.** Outside it the program's database role sees no rows. A new table with firm data needs `firm_id`, references that carry the firm, and `select secure_firm_table('name');` in its migration.
 3. **Every action outside the database goes through `ledger.Do`,** with an idempotency key from `internal/rules`, and checks business hours just before it writes.
 4. **A From address proves nothing, and an email can hold text its reader never saw.** Read "Which messages can be relied on" in `backend/internal/rules/doc.go` before you write code that reads a conversation. Use the rules package's functions; do not write your own test of who sent a message.
@@ -94,7 +94,7 @@ Before you call backend work done: `scripts/go vet ./...` and `scripts/go test .
 6. **Secrets** are a `core.Secret` in memory and encrypted at rest. They never go into logs, job arguments, error messages or audit records. Real keys go in `.env` files, which git ignores.
 7. **Test data is invented.** Use `example.com` and `.example` addresses and made-up names. No real client data, ever.
 8. **Migrations** are numbered SQL files in `backend/migrations/`, applied by the program (`luxora migrate`). Never edit a file that has been released: add a new one. Do not apply schema changes with a database command-line tool.
-9. **The web app keeps the admin template's default design.** No custom colour theme, gradients or glass effects.
+9. **The web app is the admin template in the colours of the owner's Figma sign-in design:** blue `#367AFF`, the Inter font and that file's logo (DECISIONS.md 10.1, the owner's choice of 30 December 2026). No other colour theme, gradients or glass effects.
 10. **The API and the web app agree through `backend/internal/api/routes.go` and `backend/contract/*.json`.** Change both sides and the contract file together.
 11. **Git is read-only for Claude.** Never run a git command that writes, in any session or subagent: `add`, `commit`, `push`, `pull`, `fetch`, `merge`, `rebase`, `cherry-pick`, `revert`, `checkout`, `switch`, `restore`, `reset`, `stash`, `clean`, `rm`, `mv`, `init`, `config`, `remote add`, `worktree add`, or making or deleting a branch or tag. The same holds for `gh` commands that write. Only commands that read are allowed: `status`, `diff`, `log`, `show`, `blame`, `ls-files`, `grep`, and `branch` or `remote` to list. The owner runs git writes. When a task needs one, say which command and stop there. (The owner's rule, 25 December 2026.)
 12. **The graphify watcher runs before the first edit.** Every session checks for the watcher and starts it if none is running, before it edits any file. The command is under [Graphify](#graphify). One watcher serves every session: do not start a second.

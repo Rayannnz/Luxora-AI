@@ -126,7 +126,7 @@ func TestFollowUpConversationCountsAsLinked(t *testing.T) {
 		from   core.Address
 		tied   bool // the firm's words name the matter
 		both   bool // a follow-up on the other matter uses the conversation too
-		sender bool // the mailbox sends the reminders
+		sender bool // the follow-up is in the mailbox that the email arrived in
 		status string
 		drafts int
 		items  []string
@@ -134,7 +134,7 @@ func TestFollowUpConversationCountsAsLinked(t *testing.T) {
 		{"all three hold", dana, true, false, true, "processed", 1, nil},
 		{"the firm's words name nothing", dana, false, false, true, "needs_review", 0, []string{"unclear_match"}},
 		{"two matters use the conversation", dana, true, true, true, "needs_review", 0, []string{"unclear_match"}},
-		{"another mailbox sends the reminders", dana, true, false, false, "needs_review", 0, []string{"unclear_match"}},
+		{"the follow-up is in another mailbox", dana, true, false, false, "needs_review", 0, []string{"unclear_match"}},
 		{"the sender is not known to Clio", stranger, true, false, true, "skipped", 0, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -142,16 +142,22 @@ func TestFollowUpConversationCountsAsLinked(t *testing.T) {
 			first, _, _ := s.matter("2026-0412", attorney(dana, "Dana Pike"))
 			second, secondID, _ := s.matter("2026-0420", attorney(dana, "Dana Pike"))
 			thread := s.Mailbox.AddThread(gmailfake.Message{From: office, To: []core.Address{dana}, Subject: "Closing", Text: "Please send it.", Labels: []string{"SENT"}})
+			// Gmail's conversation ids are a mailbox's own: the same id elsewhere is another conversation.
+			mailbox := s.MailboxID
+			if !tc.sender {
+				if err := s.DB.Owner.QueryRow(s.ctx, "insert into integrations (firm_id, provider, name) values ($1, 'gmail', 'Other') returning id::text", s.FirmID).Scan(&mailbox); err != nil {
+					t.Fatal(err)
+				}
+			}
 			follow := func(position int, matter string) {
-				s.exec(`insert into follow_up_groups (firm_id, daily_run_id, position, provider_matter_id, person_key, person, provider_task_ids, provider_thread_id, thread_tied, status)
-					select $1, id, $2, $3, 'contact:1', '{}', '{}', $4, $5, 'done' from daily_runs`, s.FirmID, position, matter, thread, tc.tied)
+				s.exec(`insert into follow_up_groups (firm_id, daily_run_id, position, provider_matter_id, person_key, person, provider_task_ids, provider_thread_id, thread_tied, status, integration_id)
+					select $1, id, $2, $3, 'contact:1', '{}', '{}', $4, $5, 'done', $6 from daily_runs`, s.FirmID, position, matter, thread, tc.tied, mailbox)
 			}
 			s.exec("insert into daily_runs (firm_id, run_date) values ($1, '2026-12-23')", s.FirmID)
 			follow(0, second)
 			if tc.both {
 				follow(1, first)
 			}
-			s.exec("update integrations set sends_reminders = $1 where provider = 'gmail'", tc.sender)
 			_, id := s.receive(thread, email(tc.from, "Here it is."))
 			s.expect(id, tc.status, tc.drafts, tc.items...)
 			linked := s.count("email_task_matches where matter_id = $1 and match_method = 'thread_mapping' and review_status = 'accepted'", secondID)

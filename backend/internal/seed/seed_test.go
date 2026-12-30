@@ -53,7 +53,7 @@ func TestDevSeedsOneFirmOnce(t *testing.T) {
 		if err := tx.QueryRow(ctx, "select count(*) from instruction_versions where active").Scan(&active); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, "select count(*) from integrations where sends_reminders").Scan(&reminderMailboxes); err != nil {
+		if err := tx.QueryRow(ctx, "select count(*) from integrations where is_default").Scan(&reminderMailboxes); err != nil {
 			return err
 		}
 		var asked int

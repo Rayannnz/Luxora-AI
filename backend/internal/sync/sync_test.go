@@ -43,6 +43,7 @@ type world struct {
 	mu   gosync.Mutex
 	runs []string // the dates CheckFollowUps was called with, one per call
 	mail []string // the messages OnNewMessage was called with
+	read []string // the conversations OnThread was called with, each with its number of messages
 }
 
 func newWorld(t *testing.T, now time.Time) *world {
@@ -60,6 +61,12 @@ func newWorld(t *testing.T, now time.Time) *world {
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			w.mail = append(w.mail, id)
+			return nil
+		},
+		OnThread: func(_ context.Context, _, mailboxID string, thread core.Thread) error {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			w.read = append(w.read, fmt.Sprintf("%s %s %d", mailboxID, thread.ID, len(thread.Messages)))
 			return nil
 		},
 	}
@@ -345,6 +352,23 @@ func TestMailboxCheck(t *testing.T) {
 	if len(w.mail) != 2 {
 		t.Errorf("OnNewMessage was called %d times, want 2", len(w.mail))
 	}
+	// Whoever keeps the conversations of a matter is given the whole conversation once.
+	if want := []string{fmt.Sprintf("%s %s 7", w.MailboxID, thread)}; !slices.Equal(w.read, want) {
+		t.Errorf("OnThread was called with %v, want %v", w.read, want)
+	}
+
+	// Mail that the firm sent starts no reply, but its conversation is passed on all the same:
+	// that is how a conversation the firm began is found (FR-17).
+	began := w.Mailbox.AddThread()
+	sent := mail("We wrote first")
+	sent.From, sent.To, sent.Labels = office, []core.Address{dana}, []string{"SENT"}
+	w.Mailbox.AddMessage(began, sent)
+	w.Clock.Advance(time.Minute)
+	w.checkMail(t, ctx)
+	if len(w.mail) != 2 || len(w.read) != 2 || w.read[1] != fmt.Sprintf("%s %s 1", w.MailboxID, began) {
+		t.Errorf("after the firm sent an email: %d messages, conversations %v", len(w.mail), w.read)
+	}
+	w.want(t, "sent mail recorded as arrived", "2", "select count(*) from email_messages")
 }
 
 func TestMessageReportedTwiceIsRecordedOnce(t *testing.T) {

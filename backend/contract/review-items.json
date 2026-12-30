@@ -18,33 +18,61 @@
         "id": "msg-a1",
         "from": "closings@example.com",
         "to": "hbrandt@brandt-law.example.com",
+        "cc": "",
         "sentAt": "2026-12-16T15:12:00Z",
         "body": "Dear Counsel,\n\nPlease send the seller's signed payoff authorization for 231 Fenwick Avenue so that we can order the payoff letter.\n\nRegards,\nBaksh Law Closing",
-        "fromFirm": true
+        "fromFirm": true,
+        "mailbox": "closings@example.com",
+        "sentBy": {
+          "how": "unknown",
+          "name": "",
+          "address": "closings@example.com"
+        }
       },
       {
         "id": "msg-a2",
         "from": "closings@example.com",
         "to": "hbrandt@brandt-law.example.com",
+        "cc": "",
         "sentAt": "2026-12-18T14:31:00Z",
         "body": "Dear Counsel,\n\nWe are following up on the seller's payoff authorization for 231 Fenwick Avenue. Could you please send it or let us know when to expect it?\n\nRegards,\nBaksh Law Closing",
-        "fromFirm": true
+        "fromFirm": true,
+        "mailbox": "closings@example.com",
+        "sentBy": {
+          "how": "unknown",
+          "name": "",
+          "address": "closings@example.com"
+        }
       },
       {
         "id": "msg-a3",
         "from": "closings@example.com",
         "to": "hbrandt@brandt-law.example.com",
+        "cc": "",
         "sentAt": "2026-12-21T14:22:00Z",
         "body": "Dear Counsel,\n\nWe are following up again on the seller's payoff authorization for 231 Fenwick Avenue. Please let us know its status.\n\nRegards,\nBaksh Law Closing",
-        "fromFirm": true
+        "fromFirm": true,
+        "mailbox": "closings@example.com",
+        "sentBy": {
+          "how": "unknown",
+          "name": "",
+          "address": "closings@example.com"
+        }
       },
       {
         "id": "msg-a4",
         "from": "closings@example.com",
         "to": "hbrandt@brandt-law.example.com",
+        "cc": "",
         "sentAt": "2026-12-22T14:18:00Z",
         "body": "Dear Counsel,\n\nThis is a further reminder about the seller's payoff authorization for 231 Fenwick Avenue. We would appreciate an update.\n\nRegards,\nBaksh Law Closing",
-        "fromFirm": true
+        "fromFirm": true,
+        "mailbox": "closings@example.com",
+        "sentBy": {
+          "how": "unknown",
+          "name": "",
+          "address": "closings@example.com"
+        }
       }
     ],
     "customFields": [
@@ -128,7 +156,8 @@
       ],
       "note": "The original follow-up task is not completed or edited."
     },
-    "approvalSends": false
+    "approvalSends": false,
+    "mailboxId": "gmail-closings"
   },
   {
     "id": "R-1041",
@@ -172,7 +201,8 @@
     "candidates": [],
     "draft": null,
     "proposedChange": null,
-    "approvalSends": false
+    "approvalSends": false,
+    "mailboxId": "gmail-closings"
   },
   {
     "id": "R-1040",
@@ -211,7 +241,8 @@
     "candidates": [],
     "draft": null,
     "proposedChange": null,
-    "approvalSends": false
+    "approvalSends": false,
+    "mailboxId": "gmail-closings"
   },
   {
     "id": "R-1039",
@@ -232,9 +263,12 @@
         "id": "msg-b1",
         "from": "erin@northgate-title.example.com",
         "to": "closings@example.com",
+        "cc": "",
         "sentAt": "2026-12-23T14:39:00Z",
         "body": "Hi,\n\nThe commitment is ready. Should we send it to your office or directly to the lender?\n\nThanks,\nErin\nNorthgate Title",
-        "fromFirm": false
+        "fromFirm": false,
+        "mailbox": "closings@example.com",
+        "sentBy": null
       }
     ],
     "customFields": [],
@@ -263,7 +297,8 @@
     ],
     "draft": null,
     "proposedChange": null,
-    "approvalSends": false
+    "approvalSends": false,
+    "mailboxId": "gmail-closings"
   },
   {
     "id": "R-1038",
@@ -284,17 +319,27 @@
         "id": "msg-c1",
         "from": "closings@example.com",
         "to": "pnair@nair-legal.example.com",
+        "cc": "",
         "sentAt": "2026-12-21T16:05:00Z",
         "body": "Dear Counsel,\n\nPlease return the signed contract rider for 88 Cedar Street at your earliest convenience.\n\nRegards,\nBaksh Law Closing",
-        "fromFirm": true
+        "fromFirm": true,
+        "mailbox": "closings@example.com",
+        "sentBy": {
+          "how": "unknown",
+          "name": "",
+          "address": "closings@example.com"
+        }
       },
       {
         "id": "msg-c2",
         "from": "pnair@nair-legal.example.com",
         "to": "closings@example.com",
+        "cc": "",
         "sentAt": "2026-12-23T14:08:00Z",
         "body": "Good morning,\n\nThe signed contract rider is attached. Please confirm receipt.\n\nPriya Nair",
-        "fromFirm": false
+        "fromFirm": false,
+        "mailbox": "closings@example.com",
+        "sentBy": null
       }
     ],
     "customFields": [
@@ -329,6 +374,7 @@
     "candidates": [],
     "draft": "Dear Counsel,\n\nWe confirm receipt of the signed contract rider for 88 Cedar Street. Thank you.\n\nRegards,\nBaksh Law Closing\n\nThis email and any attachments are confidential and intended only for the named recipient. If you received it in error, please notify the sender and delete it.",
     "proposedChange": null,
-    "approvalSends": false
+    "approvalSends": false,
+    "mailboxId": null
   }
 ]

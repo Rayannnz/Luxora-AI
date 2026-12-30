@@ -131,7 +131,7 @@ func AddFirm(ctx context.Context, owner *pgxpool.Pool, f NewFirm) (string, error
 			return err
 		}
 		for i, name := range f.Mailboxes {
-			if _, err := tx.Exec(ctx, "insert into integrations (firm_id, provider, name, sends_reminders) values ($1, 'gmail', $2, $3)",
+			if _, err := tx.Exec(ctx, "insert into integrations (firm_id, provider, name, is_default) values ($1, 'gmail', $2, $3)",
 				id, name, i == 0); err != nil {
 				return err
 			}

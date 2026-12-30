@@ -48,21 +48,49 @@ func (s *Server) routes() []route {
 		// Body: {"code", "state", "flow"}. 400 expired: start again. 403 not_allowed: this Google
 		// account may not sign in. 503 provider_unavailable.
 		{pattern: "POST /v1/sign-in/finish", stub: "session.json", public: true, handler: s.answer(s.finishSignIn)},
+		// Sign-in with an email address and a password, beside Google. An administrator gives a
+		// person their first password (PUT /v1/users/{id}/password); nobody signs up.
+		//
+		// Body: {"email", "password", "to"}. 403 wrong_password, with the same words for an unknown
+		// address, a person without a password, a wrong password and a locked address: after 5
+		// wrong passwords in a row an address is locked for 15 minutes. 422 invalid_destination.
+		// 409 not_configured where sign-in is off.
+		{pattern: "POST /v1/sign-in/password", stub: "session.json", public: true, handler: s.answer(s.signInWithPassword)},
 		{pattern: "POST /v1/sign-out", beforeJoining: true, handler: s.act(s.signOut)},
 
 		// mustConfirmFirm is true until the person has accepted the firm. Until then every other
 		// request but signing out is a 403 with code "confirm_firm". addedBy is the administrator who
 		// added them, and empty for a firm's first administrator, or once the firm is accepted.
+		// allMailboxes is false for a staff member whom an administrator limited to chosen mailboxes.
+		// hasPassword is whether the person can sign in with a password, and so change it.
 		{pattern: "GET /v1/me", stub: "me.json", beforeJoining: true, handler: s.get(s.whoAmI)},
+		// The person replaces their own password. Body: {"current", "password"}. 422 on current
+		// when it is not their password (a wrong try, counted like one at sign-in), and on
+		// password when it is not 10 to 72 characters. Their other sessions end.
+		{pattern: "PUT /v1/me/password", handler: s.act(s.changePassword)},
 		// The signed-in person accepts the firm they were added to. Declining is signing out.
+		// An answer from a session that began with a password holds until the person first signs
+		// in with Google: they are then asked again, and a password session that answers for them
+		// gets 409 confirm_with_google.
 		{pattern: "POST /v1/me/accept-firm", beforeJoining: true, handler: s.act(s.acceptFirm)},
 
 		// Staff screens.
 
+		// The Gmail mailboxes that the person may see the work of, the default mailbox first:
+		// what the mailbox switcher shows. An administrator can limit a staff member to chosen
+		// mailboxes (PUT /v1/users/{id}/mailboxes). The daily report and the review items hold
+		// the share of those mailboxes only. They take ?mailbox=<id of one of them> and then
+		// answer with that mailbox's share; an id that is not such a mailbox is a 404, and so is
+		// a review item of a mailbox the person may not see.
+		{pattern: "GET /v1/mailboxes", stub: "mailboxes.json", handler: s.get(s.mailboxes)},
 		// ?date=YYYY-MM-DD picks a day; without it, the latest run. Before any run has
-		// finished: 404 with code "no_report".
+		// finished: 404 with code "no_report". Every line names its mailbox in mailboxId, and
+		// "mailboxes" holds each mailbox's counts. With ?mailbox= the counts are that mailbox's,
+		// except tasksRetrieved, which is always the whole firm's.
 		{pattern: "GET /v1/daily-report", stub: "daily-report.json", handler: s.get(s.dailyReport)},
 		// The items waiting for a person, newest first. Each has the same shape as one item.
+		// mailboxId is null for an item that names no mailbox; ?mailbox= counts such an item to
+		// the default mailbox.
 		{pattern: "GET /v1/review-items", stub: "review-items.json", handler: s.get(s.reviewItems)},
 		// {id} is the id shown to people, such as R-1042.
 		{pattern: "GET /v1/review-items/{id}", stub: "review-item.json", handler: s.get(s.reviewItem)},
@@ -74,6 +102,37 @@ func (s *Server) routes() []route {
 		//   manual         reviewed
 		// An item that is no longer pending answers 409 with code "already_decided".
 		{pattern: "POST /v1/review-items/{id}/decision", handler: s.act(s.decide)},
+
+		// The matters with two or more email conversations (PRD FR-17): who is in them and when,
+		// no email text. The ones that most look like one conversation that was split come first
+		// (confidence "high", "medium", "low"). Closed and dead matters are left out. It takes
+		// ?mailbox=<id> as the daily report does: threads then counts the conversations of that
+		// mailbox, and hidden the others. A person who is limited to mailboxes never gets more
+		// than a count of what lies in the others.
+		{pattern: "GET /v1/conversations", stub: "conversations.json", handler: s.get(s.conversations)},
+		// One such matter, by our id of it, with its conversations and their emails, read from
+		// Gmail for this answer. Each email of the firm says who sent it (sentBy). unavailable
+		// says why a conversation's emails are missing. 404 for a matter that has no two
+		// conversations, or none in a mailbox the person may see.
+		{pattern: "GET /v1/conversations/{id}", stub: "conversation.json", handler: s.get(s.conversation)},
+		// Body: {"action", "conversations"}. action is "reviewed", "keep_separate", "reopen", or
+		// "not_related" with the ids of the conversations that are not this matter's: those
+		// leave the matter for good. A matter that was reviewed or kept separate is open again
+		// when another conversation joins it. 422 on action or conversations.
+		{pattern: "POST /v1/conversations/{id}/decision", handler: s.act(s.decideConversation)},
+		// Body: {"conversations": ["<id>", ...]}. Has the firm's AI write what these conversations
+		// of the matter say, for the firm's own staff. The answer comes later, as "context" of
+		// GET /v1/conversations/{id}: state "writing", then "ready" or "failed". 422 on
+		// conversations.
+		{pattern: "POST /v1/conversations/{id}/context", handler: s.act(s.askForContext)},
+		// Body: {"conversations", "to", "cc", "subject", "text", "mailboxId"}. One new conversation
+		// with people of the matter's conversations: the system creates its email as a draft in
+		// that mailbox, during business hours, and sends nothing. A person sends the draft from
+		// Gmail; deleting it there ends the request. to and cc take only addresses that are in
+		// the named conversations. The firm's closing and footer are added to text. The matter's
+		// status becomes "consolidation_requested", and "consolidation_completed" once the
+		// draft was sent. 409 already_requested while a draft waits. 422 names each wrong field.
+		{pattern: "POST /v1/conversations/{id}/new-thread", handler: s.act(s.startNewThread)},
 
 		// Administrator screens.
 
@@ -89,15 +148,30 @@ func (s *Server) routes() []route {
 		// mailbox), already_connected (that mailbox is on another card), clio_permissions (the
 		// Clio application lacks a permission). 503 provider_unavailable.
 		{pattern: "POST /v1/connections/finish", adminOnly: true, handler: s.act(s.finishConnect)},
-		// Adds a Gmail mailbox that is not connected yet. A firm's first one sends its reminders.
+		// Adds a Gmail mailbox that is not connected yet. A firm's first one is its default mailbox.
 		// Body: {"name"}. 422 on name when another mailbox has it.
 		{pattern: "POST /v1/connections", adminOnly: true, handler: s.act(s.addMailbox)},
 		// Renames a mailbox. Clio cannot be renamed: 404. Body: {"name"}
 		{pattern: "PUT /v1/connections/{id}/name", adminOnly: true, handler: s.act(s.renameMailbox)},
-		// Makes this the one mailbox that reminders are sent from. 409 not_connected.
-		{pattern: "POST /v1/connections/{id}/send-reminders", adminOnly: true, handler: s.act(s.sendRemindersFrom)},
-		// Removes a mailbox that was never connected. 409: connected, sends_reminders, was_connected
-		// (its address and history are still needed).
+		// Makes this the default mailbox: the one that reminders are written in for every matter
+		// that no other mailbox handles. 409 not_connected.
+		{pattern: "POST /v1/connections/{id}/make-default", adminOnly: true, handler: s.act(s.makeDefault)},
+		// Which matters this mailbox handles: those with Yes in one of these Clio matter fields.
+		// Their follow-up reminders are written in this mailbox, a bank closing's too. Body:
+		// {"fields": ["BANK CLOSING"]}; an empty list handles none. 422 on fields when another
+		// mailbox has one of them. Clio: 404.
+		{pattern: "PUT /v1/connections/{id}/matters", adminOnly: true, handler: s.act(s.saveMatters)},
+		// Automatic sending from this mailbox (PRD FR-09): whether the system sends the reminders
+		// it wrote in it and the answers to email that arrived in it, where it otherwise leaves a
+		// draft for staff to send. Both are off until an administrator switches them on. Body:
+		// {"reminders": true} or {"answers": false} or both; a switch that is left out keeps its
+		// value. Clio: 404.
+		{pattern: "PUT /v1/connections/{id}/sending", adminOnly: true, handler: s.act(s.saveSending)},
+		// Deletes a mailbox that is not connected, with everything that is kept about it: its
+		// review items, noted emails, conversations, follow-ups and reminder history, its lines in
+		// the stored daily reports, and the record of what was done in it. Nothing is changed in
+		// Gmail. canRemove in GET /v1/connections says whether it may go. 409: connected, or
+		// is_default while another mailbox is connected.
 		{pattern: "DELETE /v1/connections/{id}", adminOnly: true, handler: s.act(s.removeMailbox)},
 		// Creates a missing Gmail label. Body: {"mailbox": "closings@example.com", "label": "Email Replies"}
 		{pattern: "POST /v1/gmail-labels", adminOnly: true, handler: s.act(s.createLabel)},
@@ -133,13 +207,15 @@ func (s *Server) routes() []route {
 		{pattern: "PUT /v1/settings/clio", adminOnly: true, handler: s.act(s.saveClio)},
 		// Body: {"timezone", "opensAt", "closesAt", "days"}
 		{pattern: "PUT /v1/settings/business-hours", adminOnly: true, handler: s.act(s.saveBusinessHours)},
-		// Body: {"signOffLine", "footer", "followUpTaskRule"}
+		// Body: {"signOffLine", "footer", "followUpTaskRule", "reminderDays"}. reminderDays is how
+		// many reminder days pass before a call task replaces the next reminder, from 1 to 10.
 		{pattern: "PUT /v1/settings/email-format", adminOnly: true, handler: s.act(s.saveEmailFormat)},
-		// Automatic sending (PRD FR-09): whether the system sends the reminders and the answers
-		// it wrote, where it otherwise leaves a draft for staff to send. Both are off until an
-		// administrator switches them on. Body: {"reminders": true} or {"answers": false} or
-		// both; a switch that is left out keeps its value.
-		{pattern: "PUT /v1/settings/sending", adminOnly: true, handler: s.act(s.saveSending)},
+		// Deletes the firm's work: the daily reports, review items, follow-ups, noted emails,
+		// conversations, our copy of Clio, the record of what was done, and the audit log, which
+		// then holds one line about the reset. Users, settings and connections stay. Automatic
+		// sending is switched off for every mailbox. Nothing is changed in Gmail or Clio, and it
+		// cannot be undone. No body.
+		{pattern: "POST /v1/settings/reset-data", adminOnly: true, handler: s.act(s.resetData)},
 		// Saves the text as the next version. It is not active until it is activated.
 		// Body: {"text": "..."}
 		{pattern: "POST /v1/instructions", adminOnly: true, handler: s.act(s.addInstructions)},
@@ -156,6 +232,16 @@ func (s *Server) routes() []route {
 		// Signs the person out. Body: {"role": "administrator" | "staff"}. Removing the last administrator answers
 		// 409 with code "last_administrator".
 		{pattern: "PUT /v1/users/{id}/role", adminOnly: true, handler: s.act(s.changeRole)},
+		// Gives the person a password, their first or a new one, and lifts a lock. It signs them
+		// out, unless the administrator set their own. Body: {"password"}, 10 to 72 characters.
+		// The password is in no answer, log or audit record.
+		{pattern: "PUT /v1/users/{id}/password", adminOnly: true, handler: s.act(s.setPassword)},
+		// Which mailboxes a staff member sees the work of: the daily report, the review queue
+		// and each review item then hold those mailboxes' share only, and the rest is a 404 for
+		// them. Body: {"all": true, "mailboxes": []} for every mailbox, or {"all": false,
+		// "mailboxes": ["<id>", ...]}. Administrators always see every mailbox: 422 on all.
+		// 422 on mailboxes for an id that is not a Gmail mailbox of the firm.
+		{pattern: "PUT /v1/users/{id}/mailboxes", adminOnly: true, handler: s.act(s.setMailboxes)},
 
 		// The latest 500 events, newest first.
 		{pattern: "GET /v1/audit-events", stub: "audit-events.json", adminOnly: true, handler: s.get(s.auditEvents)},

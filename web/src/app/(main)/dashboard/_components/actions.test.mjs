@@ -2,10 +2,17 @@
 // call every one of them with any arguments, reaches nothing else through them.
 
 import * as connections from "../connections/_components/actions.ts";
+import {
+  askForContext,
+  decideConversations,
+  startNewThread,
+  takeOffMatter,
+} from "../conversations/_components/actions.ts";
 import { replayJob } from "../failed-jobs/_components/actions.ts";
 import { decide } from "../review/_components/actions.ts";
 import * as settings from "../settings/_components/actions.ts";
-import { addUser, changeRole, removeUser } from "../users/_components/actions.ts";
+import { addUser, changeRole, removeUser, setMailboxes, setPassword } from "../users/_components/actions.ts";
+import { changePassword } from "./sidebar/password-actions.ts";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -50,7 +57,7 @@ test("each action sends the request that the API documents", async () => {
   };
   const { hasSavedKey: _, ...aiBody } = { ...ai, endpoint: "https://ai.example.com/v1", apiKey: "sk-test" };
   const hours = { timezone: "America/Chicago", opensAt: "08:00", closesAt: "18:00", days: ["mon", "fri"] };
-  const format = { signOffLine: "Example Law", footer: "", followUpTaskRule: "follow up" };
+  const format = { signOffLine: "Example Law", footer: "", followUpTaskRule: "follow up", reminderDays: 3 };
   const contract = new URL("../../backend/contract/settings.json", src);
   const { clio } = JSON.parse(readFileSync(contract, "utf8"));
   const user = { name: " Riley Chen ", email: " riley.chen@example.com ", role: "staff" };
@@ -102,7 +109,25 @@ test("each action sends the request that the API documents", async () => {
       "/v1/connections/c-1/name",
       { name: "General" },
     ],
-    [() => connections.sendRemindersFrom("c-1"), "POST", "/v1/connections/c-1/send-reminders", ""],
+    [() => connections.makeDefault("c-1"), "POST", "/v1/connections/c-1/make-default", ""],
+    [
+      () => connections.saveMatters("c-1", ["BANK CLOSING"]),
+      "PUT",
+      "/v1/connections/c-1/matters",
+      { fields: ["BANK CLOSING"] },
+    ],
+    [
+      () => connections.saveSending("c-1", "reminders", true),
+      "PUT",
+      "/v1/connections/c-1/sending",
+      { reminders: true },
+    ],
+    [
+      () => connections.saveSending("c/2", "answers", false),
+      "PUT",
+      "/v1/connections/c%2F2/sending",
+      { answers: false },
+    ],
     [() => connections.removeMailbox("c-1"), "DELETE", "/v1/connections/c-1", ""],
     [
       () => connections.createGmailLabel("closings@example.com", "Email Replies"),
@@ -113,16 +138,64 @@ test("each action sends the request that the API documents", async () => {
     [() => settings.saveAiProvider(ai), "PUT", "/v1/settings/ai", aiBody],
     [() => settings.checkAiModel(ai), "POST", "/v1/settings/ai/check", aiBody],
     [() => settings.startEvaluation(), "POST", "/v1/settings/ai/evaluation", ""],
+    [() => settings.resetData(), "POST", "/v1/settings/reset-data", ""],
     [() => settings.saveClioSettings(clio), "PUT", "/v1/settings/clio", clio],
     [() => settings.saveBusinessHours(hours), "PUT", "/v1/settings/business-hours", hours],
     [() => settings.saveEmailFormat(format), "PUT", "/v1/settings/email-format", format],
-    [() => settings.saveSending("reminders", true), "PUT", "/v1/settings/sending", { reminders: true }],
-    [() => settings.saveSending("answers", false), "PUT", "/v1/settings/sending", { answers: false }],
     [() => settings.saveInstructions("Be brief."), "POST", "/v1/instructions", { text: "Be brief." }],
     [() => settings.activateInstructions("v4"), "POST", "/v1/instructions/v4/activate", ""],
     [() => addUser(user), "POST", "/v1/users", { name: "Riley Chen", email: "riley.chen@example.com", role: "staff" }],
     [() => removeUser("u-1"), "DELETE", "/v1/users/u-1", ""],
     [() => changeRole("u-1", "administrator"), "PUT", "/v1/users/u-1/role", { role: "administrator" }],
+    [
+      () => setPassword("u/2", { password: "an invented one" }),
+      "PUT",
+      "/v1/users/u%2F2/password",
+      { password: "an invented one" },
+    ],
+    [
+      () => changePassword({ current: "the old one", password: "an invented one" }),
+      "PUT",
+      "/v1/me/password",
+      { current: "the old one", password: "an invented one" },
+    ],
+    [() => setMailboxes("u-1", false, ["m-1"]), "PUT", "/v1/users/u-1/mailboxes", { all: false, mailboxes: ["m-1"] }],
+    // Every mailbox means no list: a list left on the screen is not sent along.
+    [() => setMailboxes("u/2", true, ["m-1"]), "PUT", "/v1/users/u%2F2/mailboxes", { all: true, mailboxes: [] }],
+    [
+      () => decideConversations("m-1", "keep_separate"),
+      "POST",
+      "/v1/conversations/m-1/decision",
+      { action: "keep_separate" },
+    ],
+    [
+      () => takeOffMatter("m/2", ["t-1", "t-2"]),
+      "POST",
+      "/v1/conversations/m%2F2/decision",
+      { action: "not_related", conversations: ["t-1", "t-2"] },
+    ],
+    [() => askForContext("m/2", ["t-1"]), "POST", "/v1/conversations/m%2F2/context", { conversations: ["t-1"] }],
+    // What a browser adds to the form is not sent along, and the text goes as the person wrote it.
+    [
+      () =>
+        startNewThread("m-1", ["t-1", "t-2"], {
+          to: ["dana@pike-law.example"],
+          mailboxId: "box-1",
+          subject: " One conversation ",
+          text: "Dear all,\n\nPlease write here.",
+          bcc: ["stranger@elsewhere.example"],
+        }),
+      "POST",
+      "/v1/conversations/m-1/new-thread",
+      {
+        conversations: ["t-1", "t-2"],
+        cc: [],
+        to: ["dana@pike-law.example"],
+        mailboxId: "box-1",
+        subject: "One conversation",
+        text: "Dear all,\n\nPlease write here.",
+      },
+    ],
     [() => replayJob("J-7"), "POST", "/v1/failed-jobs/J-7/replay", ""],
   ];
   for (const [act, method, path, body] of cases) {
@@ -133,8 +206,8 @@ test("each action sends the request that the API documents", async () => {
 });
 
 test("switching automatic sending sends the one switch and nothing else that a browser adds", async () => {
-  await settings.saveSending("answers", true, "/v1/users/u-1", "DELETE");
-  assert.deepEqual(requests, [["PUT", "/v1/settings/sending", { answers: true }]]);
+  await connections.saveSending("c-1", "answers", true, "/v1/users/u-1", "DELETE");
+  assert.deepEqual(requests, [["PUT", "/v1/connections/c-1/sending", { answers: true }]]);
 
   // A name that is no switch, or a value that is no clear on or off, is refused before anything reaches the API.
   requests = [];
@@ -146,7 +219,7 @@ test("switching automatic sending sends the one switch and nothing else that a b
     ["reminders", 1],
     ["reminders", undefined],
   ]) {
-    const result = await settings.saveSending(name, on);
+    const result = await connections.saveSending("c-1", name, on);
     assert.deepEqual([result.ok, result.code], [false, "invalid"]);
   }
   assert.deepEqual(requests, []);
@@ -256,6 +329,13 @@ test("an action that got no answer tells the person to check before trying again
   process.env.LUXORA_API_URL = address;
   assert.equal(unsent.code, "unreachable");
   assert.doesNotMatch(unsent.message, /Check whether/);
+});
+
+test("the development server does not write what a Server Action was given into its log", async () => {
+  // It would otherwise log each call with its arguments, and this installation runs the development server:
+  // a password set on the Users screen stood in .dev/web.log in clear (found on 30 December 2026).
+  const { default: config } = await import("../../../../../next.config.mjs");
+  assert.equal(config.logging?.serverFunctions, false);
 });
 
 test("no Server Action lets a browser choose an API path or a cookie", async () => {

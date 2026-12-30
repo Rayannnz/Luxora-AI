@@ -36,7 +36,7 @@ scripts/go fmt ./...
 | `internal/secrets/` | Encryption for tokens and keys. |
 | `internal/gmail/`, `internal/clio/`, `internal/ai/` | One connector each. The contract is the `Client` interface in `gmail.go`, `clio.go`, `ai.go`. Each has a stand-in server: `gmailfake`, `cliofake`, `aifake`. |
 | `internal/rules/` | The business rules as pure functions. `doc.go` lists them by topic. |
-| `internal/auth/` | Sessions, sign-in with Google, the stored Gmail and Clio access and the real connections built on it, and `AddFirm`. Stand-in: `authfake`. |
+| `internal/auth/` | Sessions, sign-in with Google or with a password (`password.go`), the stored Gmail and Clio access and the real connections built on it, and `AddFirm`. Stand-in: `authfake`. |
 | `internal/connect/` | `Connectors`: the only way to open a firm's Gmail, Clio or AI connection. |
 | `internal/ledger/` | `ledger.Do`: an action outside our database, done once. |
 | `internal/store/` | Rows that several features share: our copy of Clio tasks and matters, and the review queue. |
@@ -50,6 +50,7 @@ scripts/go fmt ./...
 | `internal/review/` | Decisions in the review queue, and carrying out what was approved. |
 | `internal/evaluation/` | The AI evaluation an administrator starts from Settings. |
 | `internal/alerts/` | Alerts for administrators (PRD FR-11). |
+| `internal/conversations/` | Which conversations belong to each matter (PRD FR-17): links what the firm itself wrote, and keeps who is in a conversation and when. Also the context the AI writes about them, and the one new conversation a person asks for: a draft that the system never sends (`newthread.go`). |
 | `internal/standins/` | The stand-in Gmail, Clio and AI servers of the demo, with an invented scenario. For a trial with a real mailbox, the stand-in Clio and AI alone (`trial.go`). |
 | `internal/app/` | The wiring: which workers a worker process runs, and what each is given. |
 | `e2e/` | End-to-end tests through the real wiring. |
@@ -63,6 +64,10 @@ Each feature is its own package on this shared core (PRD section 7, "Adding feat
 1. Read and write firm data only inside `db.WithFirm`. Never query a firm table on the pool directly: outside `WithFirm` the application role sees no rows at all.
 2. A new table that holds firm data has a `firm_id` column, references other firm tables with `(firm_id, id)`, and calls `select secure_firm_table('name');` in its migration. A test fails if a firm table has no row-level security.
 3. The only lookups that cross firms are the database functions at the end of `0001_schema.sql`. Do not add another without saying so in your report.
+
+**Mailboxes within a firm**
+
+An administrator can limit a staff member to chosen mailboxes (`../DECISIONS.md` 11.6). An API route for staff that shows or changes the work of a mailbox (a report line, a review item) goes through `chosenMailbox` or `itemAllowed` in `internal/api/read.go`. `TestAStaffMemberSeesOnlyTheirMailboxes` asks every such route as a limited staff member: add yours to it.
 
 **Migrations**
 
@@ -88,7 +93,7 @@ Each feature is its own package on this shared core (PRD section 7, "Adding feat
 
 **External actions**
 
-14. Email is sent in one place: `drafts.Send`, which sends a labelled draft that `drafts.Create` made (PRD FR-09). It is the only caller of `gmail.Client.SendDraft`, and the Gmail adapter has no other send, insert or import call. Tests fail when either changes. Call `drafts.Send` only for a draft that the system wrote in order to send it and that nobody changed, and never for an answer that has a doubt: that one waits for a person. `drafts.Send` reads the firm's switch, the business hours and the exact draft itself, immediately before it asks Gmail; do not move those checks out of it. A job that may send calls `drafts.Confirm` before it reads the conversation, so that an email Gmail sent without our hearing of it is recorded and is not taken for staff's. A new kind of email does not get sent because sending exists. It needs the owner's decision and its own entry in `../DECISIONS.md`, section 14.
+14. Email is sent in one place: `drafts.Send`, which sends a labelled draft that `drafts.Create` made (PRD FR-09). It is the only caller of `gmail.Client.SendDraft`, and the Gmail adapter has no other send, insert or import call. Tests fail when either changes. Call `drafts.Send` only for a draft that the system wrote in order to send it and that nobody changed, and never for an answer that has a doubt: that one waits for a person. `drafts.Send` reads the switch of the draft's mailbox (`Sending.MailboxID`), the business hours and the exact draft itself, immediately before it asks Gmail; do not move those checks out of it. A job that may send calls `drafts.Confirm` before it reads the conversation, so that an email Gmail sent without our hearing of it is recorded and is not taken for staff's. A new kind of email does not get sent because sending exists. It needs the owner's decision and its own entry in `../DECISIONS.md`, section 14. The one draft that begins a conversation (`gmail.Client.CreateDraft`, called only by `internal/conversations`) is such a kind: by 14.8 it is never sent by the system.
 15. Every action outside our database (create a draft, send a draft, add a label, create a Clio task, add a note) goes through `ledger.Do`, with an idempotency key from the rules package. It does the action once however often the job runs, and writes the audit record. Give it a `find` function whenever the provider can be asked whether the thing already exists. On `ledger.ErrInProgress`, snooze the job for a short time.
 16. Open a connection only through `connect.Connectors`, which the program is given at startup. Never build a Gmail, Clio or AI client in feature code.
 17. Check business hours again immediately before an external write (PRD FR-10), with `rules.NewBusinessHours`. Outside hours, snooze the job to the next opening time. One exception: `createLabel` in `internal/api/connections.go` creates a missing Gmail label at any hour, because an administrator pressed the button for it. It still goes through the ledger.
@@ -112,10 +117,11 @@ Each feature is its own package on this shared core (PRD section 7, "Adding feat
 
 **Tests that list things by hand**
 
-Three tests fail, and say what to add, when the product grows:
+Four tests fail, and say what to add, when the product grows:
 
 - A new API action that takes a body: add a valid body to `forms` in `internal/api/refusals_test.go`. That test asks every route signed out, as staff, and with another firm's id.
 - A new table with firm data: add a row to `oneOfEach` in `internal/db/separation_test.go`. That test checks that the other firm can neither read, change nor delete it.
+- The same new table: name it in `resetClears` or `resetKeeps` in `internal/api/forget.go`, so that a reset of the firm's data (`../DECISIONS.md` 8.6) either empties it or keeps it on purpose. `TestAResetNamesEveryFirmTable` fails until it is in one of them. If it holds something of one mailbox without a reference to `integrations` that deletes with it, `forgetMailbox` in the same file must delete it too.
 - A new column that names a row of another table without a reference that carries the firm: `TestNoRowCanPointAtAnotherFirmsRow` in the same file lists the one accepted exception. Add the reference, not an exception.
 
 To check that a test notices a fault, break the code in a copy outside the repository (`cp -r backend scripts <folder>`) and run the test there. Never break code in the working folder.

@@ -301,7 +301,7 @@ func TestDecideWhenSeveralThingsAreTrue(t *testing.T) {
 		{"staff wrote, and the AI could not judge", Response{}, ResponseUnknown, engaged, 1, ActionStaffEngaged},
 		{"engagement not checked, days not counted", Response{}, ResponseNone, Engagement{}, -1, ActionReview},
 	} {
-		if d := Decide(c.found, c.judged, c.engagement, c.days); d.Action != c.want || d.ReminderDay != 0 {
+		if d := Decide(c.found, c.judged, c.engagement, c.days, DefaultReminderDays); d.Action != c.want || d.ReminderDay != 0 {
 			t.Errorf("%s: %+v", c.name, d)
 		}
 	}
@@ -516,7 +516,7 @@ func TestKeyNamesWhatIsMissing(t *testing.T) {
 	if _, err := Key("x", nil); err == nil {
 		t.Error("a key without parts was accepted")
 	}
-	if _, err := ReminderDraftKey("firm-1", "", date("2026-12-23")); err == nil || !strings.Contains(err.Error(), "thread") {
+	if _, err := ReminderDraftKey("firm-1", "mailbox-1", "", date("2026-12-23")); err == nil || !strings.Contains(err.Error(), "thread") {
 		t.Errorf("a missing conversation: %v", err)
 	}
 	if _, err := LabelKey("", "m", core.LabelTaskDraft); err == nil || !strings.Contains(err.Error(), "firm") {

@@ -753,7 +753,7 @@ func (o *office) failedJobs() (jobs []failedJob) {
 type connection struct {
 	ID, Provider, Name, Status string
 	Note                       *string
-	SendsReminders             bool
+	IsDefault                  bool
 }
 
 func (o *office) connections() []connection {

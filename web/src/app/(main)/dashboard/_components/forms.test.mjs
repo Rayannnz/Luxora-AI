@@ -2,13 +2,15 @@
 // and auth/firm.go), so a form must not refuse what the API takes, nor promise what it refuses.
 
 import { mailboxSchema } from "../connections/_components/schema.ts";
+import { neverTogether, newThreadFormSchema, peopleOf } from "../conversations/_components/new-thread-form.ts";
 import {
   aiProviderSchema,
   businessHoursSchema,
   clioSchema,
   emailFormatSchema,
 } from "../settings/_components/schema.ts";
-import { newUserSchema } from "../users/_components/schema.ts";
+import { newUserSchema, passwordSchema } from "../users/_components/schema.ts";
+import { ownPasswordSchema } from "./shared-schemas.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -63,6 +65,21 @@ test("the email format may leave out the footer, but not the sign-off or the fol
   assert.deepEqual(format("followUpTaskRule", ["f/u", "  "]), [true, false]);
 });
 
+test("a call task replaces the next reminder after 1 to 10 reminder days, a whole number", () => {
+  const format = (values) => accepted(emailFormatSchema, saved.emailFormat, "reminderDays", values);
+  assert.deepEqual(format([1, 3, 10, 0, 11, -2, 2.5, Number.NaN, "3"]), [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+  ]);
+});
+
 test("Clio settings allow fields the firm does not use, and at most 20 roles", () => {
   const unused = { ...saved.clio, dead: "", bankClosing: "", titleCompany: "" };
   assert.ok(clioSchema.safeParse(unused).success);
@@ -91,7 +108,72 @@ test("a user needs a name, an email address and one of the two roles", () => {
   assert.deepEqual(accepted(newUserSchema, user, "role", ["administrator", "none", "owner"]), [true, false, false]);
 });
 
+test("a password is 10 to 72 characters, and one's own needs the current one", () => {
+  const ok = (password) => passwordSchema.safeParse({ password }).success;
+  assert.deepEqual(["", "123456789", "1234567890", "a".repeat(72), "a".repeat(73)].map(ok), [
+    false,
+    false,
+    true,
+    true,
+    false,
+  ]);
+  // Nothing is trimmed: a space can be part of a password.
+  assert.equal(passwordSchema.parse({ password: " ten chars " }).password, " ten chars ");
+
+  const own = (current, password) => ownPasswordSchema.safeParse({ current, password }).success;
+  assert.deepEqual(
+    [own("the old one", "1234567890"), own("", "1234567890"), own("the old one", "short")],
+    [true, false, false],
+  );
+});
+
 test("a mailbox needs a name that is not only spaces", () => {
   const names = ["Closings", "x".repeat(100), "x".repeat(101), "   "];
   assert.deepEqual(accepted(mailboxSchema, { name: "General" }, "name", names), [true, true, false, false]);
+});
+
+test("one new conversation needs somebody to write to, a mailbox, one line of subject and a text", () => {
+  const good = {
+    to: ["dana@pike-law.example"],
+    mailboxId: "box-1",
+    subject: "2026-0377 Harlow purchase",
+    text: "Dear all,",
+  };
+  assert.deepEqual(
+    accepted(newThreadFormSchema, good, "to", [[], Array(20).fill("a@b.example"), Array(21).fill("a@b.example")]),
+    [false, true, false],
+  );
+  assert.deepEqual(accepted(newThreadFormSchema, good, "mailboxId", ["", "box-2"]), [false, true]);
+  assert.deepEqual(
+    accepted(newThreadFormSchema, good, "subject", [
+      " ",
+      "x".repeat(200),
+      "x".repeat(201),
+      "One\nBcc: x@elsewhere.example",
+    ]),
+    [false, true, false, false],
+  );
+  assert.deepEqual(accepted(newThreadFormSchema, good, "text", ["  ", "x".repeat(4000), "x".repeat(4001)]), [
+    false,
+    true,
+    false,
+  ]);
+});
+
+test("the warning comes when the chosen people were never in one conversation together", () => {
+  const person = (email) => ({ email, name: "", role: "" });
+  const conversations = [
+    { people: [person("attorney@example.com"), person("client@example.com")] },
+    { people: [person("attorney@example.com"), person("bank@example.com")] },
+  ];
+  assert.deepEqual(
+    peopleOf(conversations).map((one) => one.email),
+    ["attorney@example.com", "client@example.com", "bank@example.com"],
+  );
+  assert.equal(neverTogether(conversations, ["attorney@example.com", "client@example.com"]), false);
+  assert.equal(neverTogether(conversations, ["attorney@example.com", "bank@example.com"]), false);
+  // The client and the bank never saw each other's address.
+  assert.equal(neverTogether(conversations, ["client@example.com", "bank@example.com"]), true);
+  assert.equal(neverTogether(conversations, ["attorney@example.com", "client@example.com", "bank@example.com"]), true);
+  assert.equal(neverTogether(conversations, ["client@example.com"]), false);
 });

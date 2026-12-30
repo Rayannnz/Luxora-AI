@@ -189,7 +189,7 @@ func TestTheFormatOfEveryEmail(t *testing.T) {
 	s, o := newSystem(t)
 	o.signOff, o.footer = "Baksh Law Closing", "Confidential.\nIf you received this in error, delete it."
 	s.want(204, "", o.admin, "PUT", "/v1/settings/email-format",
-		map[string]string{"signOffLine": o.signOff, "footer": o.footer, "followUpTaskRule": "follow up"})
+		map[string]any{"signOffLine": o.signOff, "footer": o.footer, "followUpTaskRule": "follow up", "reminderDays": 3})
 	toCounsel := o.followUp(wednesday, "2026-0101", dana, "signed contract")
 	assistant := core.Address{Name: "Robin Vale", Email: "robin@pike-law.example"}
 	o.note(toCounsel.thread, o.address, address(dana), assistant)

@@ -30,7 +30,7 @@ func newSender(t *testing.T, now time.Time, front ...func(*scene, gmail.Client) 
 	return newProposal(t, now, func(s *scene, d *review.Deps) {
 		ctx := context.Background()
 		s.Mailbox.AddLabel("Email Replies")
-		s.exec(t, "update firms set send_answers = true")
+		s.exec(t, "update integrations set send_answers = true")
 		s.thread = s.Mailbox.AddThread()
 		s.request = s.Mailbox.AddMessage(s.thread, gmailfake.Message{From: dana, To: []core.Address{office}, Subject: "Survey",
 			Text: "Which survey?", Headers: testkit.Verified(dana), SentAt: now.Add(-time.Hour)})
@@ -184,7 +184,7 @@ func TestAnApprovalSendsOnlyWhenAnswersAreOn(t *testing.T) {
 		for how, c := range approvals {
 			t.Run(name+", "+how, func(t *testing.T) {
 				s := newSender(t, morning)
-				s.exec(t, "update firms set "+setting)
+				s.exec(t, "update integrations set "+setting)
 				s.mustDecide(t, s.check, review.Decision{Action: review.ActionApprove, Draft: c.edit})
 				s.WaitForJobs(t)
 				s.notSent(t, 1)
@@ -414,7 +414,7 @@ func TestSendingIsSwitchedOffAfterTheApproval(t *testing.T) {
 			s := newSender(t, evening)
 			s.mustDecide(t, s.check, s.approve(c.edit))
 			s.WaitForJobs(t)
-			s.exec(t, "update firms set send_answers = false")
+			s.exec(t, "update integrations set send_answers = false")
 			s.Clock.Advance(13 * time.Hour)
 			s.nextRun(t)
 			s.notSent(t, 1)
@@ -431,7 +431,7 @@ func TestSendingIsSwitchedOffAfterTheApproval(t *testing.T) {
 // Sending is switched off in the moment between the edit and the sending.
 func TestSendingIsSwitchedOffBetweenTheEditAndTheSending(t *testing.T) {
 	s := newSender(t, morning, func(s *scene, m gmail.Client) gmail.Client {
-		return slowUpdate{m, func() { s.exec(t, "update firms set send_answers = false") }}
+		return slowUpdate{m, func() { s.exec(t, "update integrations set send_answers = false") }}
 	})
 	s.mustDecide(t, s.check, s.approve(rewrite))
 	s.nextRun(t)

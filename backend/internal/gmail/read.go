@@ -29,6 +29,24 @@ var (
 	words        = &mime.WordDecoder{CharsetReader: charset.NewReaderLabel}
 )
 
+// delegate reads the address from the header Gmail writes when a delegate sends from another
+// person's mailbox: "delegate@example.com Trusted Delivery".
+//
+// ponytail: the header is not in Google's documentation. It is read as people report it, and
+// the Sender header is the second source (rules.Attribution). TASKS.md, section 3, has the
+// trial with a real delegated email that confirms or corrects this.
+func delegate(value string) string {
+	for _, word := range strings.Fields(value) {
+		if !strings.Contains(word, "@") {
+			continue
+		}
+		if found := readAddresses(word); len(found) > 0 {
+			return found[0].Email
+		}
+	}
+	return ""
+}
+
 // readMessage turns Gmail's parsed message into ours, with the body as plain text.
 func readMessage(m *gmailapi.Message) (core.Message, error) {
 	out := core.Message{
@@ -51,6 +69,10 @@ func readMessage(m *gmailapi.Message) (core.Message, error) {
 	out.Bcc = readAddresses(header(m.Payload, "Bcc"))
 	out.Subject = decodeWords(header(m.Payload, "Subject"))
 	out.MessageIDHeader = strings.TrimSpace(header(m.Payload, "Message-ID"))
+	if sender := readAddresses(header(m.Payload, "Sender")); len(sender) > 0 && strings.Contains(sender[0].Email, "@") {
+		out.Sender = sender[0].Email
+	}
+	out.Delegate = delegate(header(m.Payload, "X-Google-Sender-Delegation"))
 	out.References = messageIDs.FindAllString(header(m.Payload, "References"), -1)
 
 	body, err := readPart(m.Payload, &out.Attachments)

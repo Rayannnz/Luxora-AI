@@ -41,7 +41,47 @@ func newReport() core.DailyReport {
 	return core.DailyReport{
 		Errors: []core.ReportError{}, Responses: []core.ReportResponse{}, StaffEngaged: []core.ReportEngagement{},
 		Reminders: []core.ReportReminder{}, CallTasks: []core.ReportCallTask{}, Exceptions: []core.ReportException{},
+		Mailboxes: []core.ReportMailbox{},
 	}
+}
+
+// inMailbox marks every line of a follow-up's part as its mailbox's, and counts the part for
+// that mailbox. A failure of Gmail is that mailbox's too; Clio and the AI are the whole firm's.
+func inMailbox(part *core.DailyReport, mailboxID string) {
+	for i := range part.Errors {
+		if part.Errors[i].Source == "Gmail" {
+			part.Errors[i].MailboxID = mailboxID
+		}
+	}
+	for i := range part.Responses {
+		part.Responses[i].MailboxID = mailboxID
+	}
+	for i := range part.StaffEngaged {
+		part.StaffEngaged[i].MailboxID = mailboxID
+	}
+	for i := range part.Reminders {
+		part.Reminders[i].MailboxID = mailboxID
+	}
+	for i := range part.CallTasks {
+		part.CallTasks[i].MailboxID = mailboxID
+	}
+	for i := range part.Exceptions {
+		part.Exceptions[i].MailboxID = mailboxID
+	}
+	counts := part.Counts
+	counts.TasksRetrieved = 0
+	part.Mailboxes = []core.ReportMailbox{{MailboxID: mailboxID, Counts: counts}}
+}
+
+// share returns the mailbox's entry in the report, adding it when it is new.
+func share(report *core.DailyReport, mailboxID string) *core.ReportMailbox {
+	for i := range report.Mailboxes {
+		if report.Mailboxes[i].MailboxID == mailboxID {
+			return &report.Mailboxes[i]
+		}
+	}
+	report.Mailboxes = append(report.Mailboxes, core.ReportMailbox{MailboxID: mailboxID})
+	return &report.Mailboxes[len(report.Mailboxes)-1]
 }
 
 // add appends a part to the report. The same failure met by many groups is listed once; each
@@ -61,6 +101,13 @@ func add(report *core.DailyReport, part core.DailyReport) {
 	report.Reminders = append(report.Reminders, part.Reminders...)
 	report.CallTasks = append(report.CallTasks, part.CallTasks...)
 	report.Exceptions = append(report.Exceptions, part.Exceptions...)
+	for _, m := range part.Mailboxes {
+		s := share(report, m.MailboxID)
+		s.Checking += m.Checking
+		s.Counts.FollowUpsKept += m.Counts.FollowUpsKept
+		s.Counts.FollowUpsSkipped += m.Counts.FollowUpsSkipped
+		s.Counts.FollowUpsNotProcessed += m.Counts.FollowUpsNotProcessed
+	}
 }
 
 // refresh writes the day's report from what every part says now: the last check's, and each
@@ -70,13 +117,14 @@ func (d Deps) refresh(ctx context.Context, tx pgx.Tx, r run) error {
 	if r.collected == nil {
 		return nil // the first check of the day has not ended yet
 	}
-	rows, err := tx.Query(ctx, "select status, outcome from follow_up_groups where daily_run_id = $1 order by position", r.id)
+	rows, err := tx.Query(ctx, "select status, outcome, coalesce(integration_id::text, '') from follow_up_groups where daily_run_id = $1 order by position", r.id)
 	if err != nil {
 		return err
 	}
 	type part struct {
 		Status  string
 		Outcome []byte
+		Mailbox string
 	}
 	groups, err := pgx.CollectRows(rows, pgx.RowToStructByPos[part])
 	if err != nil {
@@ -84,22 +132,28 @@ func (d Deps) refresh(ctx context.Context, tx pgx.Tx, r run) error {
 	}
 	report := newReport()
 	report.Date, report.StartedAt, report.CheckedAt = r.date, r.startedAt.UTC(), d.Clock.Now().UTC()
-	bodies := [][]byte{r.collected}
+	// The check's own part names the mailbox of each of its lines itself.
+	var collected core.DailyReport
+	if err := json.Unmarshal(r.collected, &collected); err != nil {
+		return err
+	}
+	add(&report, collected)
 	for _, g := range groups {
 		if g.Status == "waiting" {
 			report.Checking++
+			share(&report, g.Mailbox).Checking++
 		}
-		if g.Outcome != nil {
-			bodies = append(bodies, g.Outcome)
+		if g.Outcome == nil {
+			continue
 		}
-	}
-	for _, body := range bodies {
 		var p core.DailyReport
-		if err := json.Unmarshal(body, &p); err != nil {
+		if err := json.Unmarshal(g.Outcome, &p); err != nil {
 			return err
 		}
+		inMailbox(&p, g.Mailbox)
 		add(&report, p)
 	}
+	slices.SortFunc(report.Mailboxes, func(a, b core.ReportMailbox) int { return strings.Compare(a.MailboxID, b.MailboxID) })
 	for i := range report.Responses {
 		report.Responses[i].ID = fmt.Sprintf("resp-%d", i+1)
 	}

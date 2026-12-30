@@ -32,7 +32,7 @@ var (
 		"Read messages and threads",
 		"Create and update drafts",
 		"Create and apply labels",
-		"Send a draft that the system wrote, only while automatic sending is switched on in Settings",
+		"Send a draft that the system wrote, only while automatic sending is switched on for this mailbox",
 		"Google includes moving to trash in this permission. The system never does that.",
 	}
 	clioAccess = []string{
@@ -245,13 +245,20 @@ func (s *Service) saveConnection(ctx context.Context, who Who, provider, id, acc
 				// by which the rules recognise the firm's old mail. The new one starts its own.
 				old := id
 				if err := tx.QueryRow(ctx, `
-					insert into integrations (firm_id, provider, name, sends_reminders, region)
-					select firm_id, provider, name, sends_reminders, region from integrations where id = $1
+					insert into integrations (firm_id, provider, name, is_default, handles_fields, region)
+					select firm_id, provider, name, is_default, handles_fields, region from integrations where id = $1
 					returning id::text`, old).Scan(&id); err != nil {
 					return err
 				}
-				if _, err := tx.Exec(ctx, `update integrations set sends_reminders = false,
+				if _, err := tx.Exec(ctx, `update integrations set is_default = false, handles_fields = '{}',
 					name = name || ' (' || account_reference || ')', updated_at = now() where id = $1`, old); err != nil {
+					return err
+				}
+				// Whoever was given this mailbox goes on seeing its work under the other account.
+				// Sending does not carry over: both switches are off for the new account until an
+				// administrator switches them on for it (DECISIONS.md 14.1).
+				if _, err := tx.Exec(ctx, `insert into user_mailboxes (firm_id, user_id, integration_id)
+					select firm_id, user_id, $2::uuid from user_mailboxes where integration_id = $1`, old, id); err != nil {
 					return err
 				}
 			}

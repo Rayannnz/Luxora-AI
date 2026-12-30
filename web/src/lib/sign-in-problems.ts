@@ -3,6 +3,11 @@ const PROBLEMS: Record<string, string> = {
   expired: "This took too long, was already used, or was started in another browser. Start again.",
   declined: "You did not agree to the access, so nothing was changed.",
   not_allowed: "This Google account has no access. Ask an administrator of your firm to add its address.",
+  // One sentence for an unknown address, a wrong password and a locked address: it must tell a stranger nothing.
+  wrong_password:
+    "The email or the password is not right. After 5 wrong passwords an address is locked for 15 minutes. An administrator of your firm can give you a new password.",
+  // A password that an administrator set cannot answer "Is this your firm?" for someone who uses Google here.
+  confirm_with_google: "This address has signed in with Google. Sign in with Google to confirm the firm.",
   not_configured:
     "This is not set up on this installation yet. The person who runs it first puts the Google or Clio client's ID and secret into its settings: deploy/README.md says how.",
   stand_in:

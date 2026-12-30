@@ -14,7 +14,10 @@
       ],
       "lastCheckedAt": "2026-12-23T14:41:12Z",
       "checkedEvery": "Checked every 60 seconds",
-      "sendsReminders": true,
+      "isDefault": true,
+      "handlesFields": [],
+      "sendReminders": false,
+      "sendAnswers": false,
       "canRemove": false
     },
     {
@@ -31,7 +34,10 @@
       ],
       "lastCheckedAt": "2026-12-22T01:14:40Z",
       "checkedEvery": "Checked every 60 seconds",
-      "sendsReminders": false,
+      "isDefault": false,
+      "handlesFields": [],
+      "sendReminders": false,
+      "sendAnswers": false,
       "canRemove": false
     },
     {
@@ -44,7 +50,10 @@
       "permissions": [],
       "lastCheckedAt": null,
       "checkedEvery": "Checked every 60 seconds",
-      "sendsReminders": false,
+      "isDefault": false,
+      "handlesFields": [],
+      "sendReminders": false,
+      "sendAnswers": false,
       "canRemove": true
     },
     {
@@ -61,7 +70,10 @@
       ],
       "lastCheckedAt": "2026-12-23T14:30:05Z",
       "checkedEvery": "Checked every 15 minutes during business hours",
-      "sendsReminders": false,
+      "isDefault": false,
+      "handlesFields": [],
+      "sendReminders": false,
+      "sendAnswers": false,
       "canRemove": false
     }
   ],

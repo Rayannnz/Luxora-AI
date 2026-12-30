@@ -40,7 +40,7 @@ func about(from core.Address, text string) gmailfake.Message {
 // passed every check goes out, to the sender alone, in the conversation, with the label.
 func TestACleanAnswerIsSentWhenSendingIsOn(t *testing.T) {
 	s := newScene(t, morning)
-	s.exec("update firms set send_answers = true")
+	s.exec("update integrations set send_answers = true")
 	thread := s.asked()
 	m := about(marcus, "The signed contract is on its way. Is the title company ready?")
 	m.Cc = []core.Address{other}
@@ -85,7 +85,7 @@ func TestACleanAnswerIsSentWhenSendingIsOn(t *testing.T) {
 // Sending is a firm's own decision. Until an administrator takes it, an answer stops as a draft,
 // and the switch for reminders is not the switch for answers.
 func TestAnAnswerIsNotSentUnlessTheFirmSwitchedItOn(t *testing.T) {
-	for name, setting := range map[string]string{"both off": "", "only reminders on": "update firms set send_reminders = true"} {
+	for name, setting := range map[string]string{"both off": "", "only reminders on": "update integrations set send_reminders = true"} {
 		t.Run(name, func(t *testing.T) {
 			s := newScene(t, morning)
 			if setting != "" {
@@ -130,7 +130,7 @@ func TestWhatKeepsAnAnswerFromBeingSent(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newScene(t, morning)
-			s.exec("update firms set send_answers = true")
+			s.exec("update integrations set send_answers = true")
 			thread := s.asked()
 			m := about(marcus, "The signed contract is on its way. Is the title company ready?")
 			tc.change(s, &m)
@@ -155,7 +155,7 @@ func TestWhatKeepsAnAnswerFromBeingSent(t *testing.T) {
 // sent like any other.
 func TestAnAnswerMayQuoteTheMattersNumber(t *testing.T) {
 	s := newScene(t, morning)
-	s.exec("update firms set send_answers = true")
+	s.exec("update integrations set send_answers = true")
 	thread := s.asked()
 	messageID := s.Mailbox.AddMessage(thread, about(marcus, "The signed contract is on its way."))
 	s.script(nil, answer(messageID, fields{"text": "Thank you. We have noted it for matter 2026-0412."}))
@@ -173,7 +173,7 @@ func TestAnAnswerAboutAMatterThatIsSetAsideIsNotSent(t *testing.T) {
 	for name, value := range map[string]string{"a bank closing": "Yes", "not clear": "ask Jordan"} {
 		t.Run(name, func(t *testing.T) {
 			s := newScene(t, morning)
-			s.exec("update firms set send_answers = true")
+			s.exec("update integrations set send_answers = true")
 			m := core.Matter{DisplayNumber: "2026-0412", Description: "Harlow purchase", Status: "Open",
 				CustomFields: []core.CustomField{{Name: "BANK CLOSING", Value: value}}}
 			m.ProviderID = s.Clio.AddMatter(m)
@@ -206,7 +206,7 @@ func TestAnAnswerWithADoubtIsSentOnlyWhenAPersonApprovesIt(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newScene(t, morning)
-			s.exec("update firms set send_answers = true")
+			s.exec("update integrations set send_answers = true")
 			s.matter("2026-0412", client(marcus, "Marcus Harlow"))
 			thread := s.Mailbox.AddThread()
 			messageID := s.Mailbox.AddMessage(thread, email(marcus, "When do we close, and is the title company ready?"))
@@ -262,7 +262,7 @@ func TestAnApprovalDoesNotSendWhatThePersonDidNotSee(t *testing.T) {
 	}
 	start := func(t *testing.T) setup {
 		s := newScene(t, morning)
-		s.exec("update firms set send_answers = true")
+		s.exec("update integrations set send_answers = true")
 		s.matter("2026-0412", client(marcus, "Marcus Harlow"))
 		thread := s.Mailbox.AddThread()
 		messageID := s.Mailbox.AddMessage(thread, email(marcus, "When do we close, and is the title company ready?"))
@@ -295,7 +295,7 @@ func TestAnApprovalDoesNotSendWhatThePersonDidNotSee(t *testing.T) {
 		t.Run("the setting was "+name+" the screen was drawn", func(t *testing.T) {
 			x := start(t)
 			if told {
-				x.s.exec("update firms set send_answers = false")
+				x.s.exec("update integrations set send_answers = false")
 			}
 			var err error
 			x.s.InFirm(t, func(tx pgx.Tx) error {
@@ -337,7 +337,7 @@ func TestAnApprovalDoesNotSendWhatThePersonDidNotSee(t *testing.T) {
 		x := start(t)
 		x.s.Clock.Advance(10 * time.Hour) // 8 PM: the approval waits for the morning
 		x.s.decide(review.Decision{Number: x.number, Action: review.ActionApprove, Sends: true, SeenMessageID: x.messageID})
-		x.s.exec("update firms set send_answers = false")
+		x.s.exec("update integrations set send_answers = false")
 		x.s.Clock.Advance(14 * time.Hour)
 		x.s.RunWaitingJobsNow(t)
 		x.s.WaitForJobs(t)
@@ -347,11 +347,11 @@ func TestAnApprovalDoesNotSendWhatThePersonDidNotSee(t *testing.T) {
 	})
 	t.Run("an approval given while sending was off does not send later", func(t *testing.T) {
 		x := start(t)
-		x.s.exec("update firms set send_answers = false")
+		x.s.exec("update integrations set send_answers = false")
 		x.s.Clock.Advance(10 * time.Hour)
 		x.s.decide(review.Decision{Number: x.number, Action: review.ActionApprove,
 			Draft: "Dear Marcus Harlow,\n\nWe close on Friday at ten." + ending})
-		x.s.exec("update firms set send_answers = true")
+		x.s.exec("update integrations set send_answers = true")
 		x.s.Clock.Advance(14 * time.Hour)
 		x.s.RunWaitingJobsNow(t)
 		x.s.WaitForJobs(t)
@@ -375,7 +375,7 @@ func TestAutomaticMailIsNotAnsweredByTheSystemItself(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newScene(t, morning)
-			s.exec("update firms set send_answers = true")
+			s.exec("update integrations set send_answers = true")
 			thread := s.asked()
 			m := about(marcus, "I am out of the office until Monday.")
 			for name, value := range headers {
@@ -397,7 +397,7 @@ func TestAutomaticMailIsNotAnsweredByTheSystemItself(t *testing.T) {
 // the system sends one answer a day by itself. The next one waits for a person.
 func TestOneAnswerADayIsSentInAConversation(t *testing.T) {
 	s := newScene(t, morning)
-	s.exec("update firms set send_answers = true")
+	s.exec("update integrations set send_answers = true")
 	thread := s.asked()
 	_, first := s.receive(thread, about(marcus, "The signed contract is on its way."))
 	s.expect(first, "processed", 0)
@@ -428,7 +428,7 @@ func TestOneAnswerADayIsSentInAConversation(t *testing.T) {
 // each in a conversation of its own. The fourth waits for a person.
 func TestOneAddressGetsThreeAnswersADay(t *testing.T) {
 	s := newScene(t, morning)
-	s.exec("update firms set send_answers = true")
+	s.exec("update integrations set send_answers = true")
 	s.matter("2026-0412", client(marcus, "Marcus Harlow"))
 	var last string
 	for i := range 4 {
@@ -449,7 +449,7 @@ func TestOneAddressGetsThreeAnswersADay(t *testing.T) {
 // system, not by "someone at the firm".
 func TestALostAnswerFromGmailStillLeavesARecordOfTheAnswer(t *testing.T) {
 	s := newScene(t, morning)
-	s.exec("update firms set send_answers = true")
+	s.exec("update integrations set send_answers = true")
 	thread := s.asked()
 	s.Mailbox.FailNext(1, gmailfake.Failure{Method: "drafts.send", Status: 500, Reason: "backendError", After: true})
 	_, id := s.receive(thread, about(marcus, "The signed contract is on its way."))
@@ -509,7 +509,7 @@ func TestTheAIIsGivenLessWhereNobodyReadsTheAnswerFirst(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newScene(t, morning)
 			if on {
-				s.exec("update firms set send_answers = true")
+				s.exec("update integrations set send_answers = true")
 			}
 			thread := s.asked()
 			fake := s.script(nil)

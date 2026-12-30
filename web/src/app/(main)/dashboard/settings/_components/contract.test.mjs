@@ -1,15 +1,18 @@
 // Every answer the API may give, checked against the schema of the screen that shows it.
 
 import { authorizationSchema, sessionSchema } from "../../../../../lib/sign-in-schemas.ts";
+import { mailboxesSchema } from "../../_components/mailbox.ts";
 import { meSchema } from "../../_components/me.ts";
 import { auditEventsSchema } from "../../audit-log/_components/data.ts";
 import { connectionsSchema } from "../../connections/_components/data.ts";
+import { sendingSchema } from "../../connections/_components/schema.ts";
+import { conversationDetailSchema, conversationsSchema } from "../../conversations/_components/data.ts";
 import { dailyReportSchema } from "../../daily-report/_components/data.ts";
 import { failedJobsSchema } from "../../failed-jobs/_components/data.ts";
 import { reviewItemSchema, reviewItemsSchema } from "../../review/_components/data.ts";
 import { usersSchema } from "../../users/_components/data.ts";
 import { aiModelsSchema, settingsSchema } from "./data.ts";
-import { aiProviderSchema, businessHoursSchema, clioSchema, emailFormatSchema, sendingSchema } from "./schema.ts";
+import { aiProviderSchema, businessHoursSchema, clioSchema, emailFormatSchema } from "./schema.ts";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -21,8 +24,11 @@ const schemas = {
   "audit-events.json": auditEventsSchema,
   "authorization.json": authorizationSchema,
   "connections.json": connectionsSchema,
+  "conversation.json": conversationDetailSchema,
+  "conversations.json": conversationsSchema,
   "daily-report.json": dailyReportSchema,
   "failed-jobs.json": failedJobsSchema,
+  "mailboxes.json": mailboxesSchema,
   "me.json": meSchema,
   "review-item.json": reviewItemSchema,
   "review-items.json": reviewItemsSchema,
@@ -52,7 +58,14 @@ test("the settings of the contract file pass the rules of their forms", () => {
   assertMatches(businessHoursSchema, settings.businessHours);
   assertMatches(emailFormatSchema, settings.emailFormat);
   assertMatches(clioSchema, settings.clio);
-  assertMatches(sendingSchema, settings.sending);
+});
+
+test("the switches of every mailbox of the contract file pass the rules of their dialog", () => {
+  const { connections } = JSON.parse(readFileSync(new URL("connections.json", contract), "utf8"));
+
+  for (const { sendReminders, sendAnswers } of connections) {
+    assertMatches(sendingSchema, { reminders: sendReminders, answers: sendAnswers });
+  }
 });
 
 test("a new, missing or changed key is noticed", () => {

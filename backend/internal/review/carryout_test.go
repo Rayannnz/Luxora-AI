@@ -472,7 +472,8 @@ func TestAReturnedItemGivesWayToANewerOne(t *testing.T) {
 	}
 }
 
-// A job that names one firm and another firm's approval does nothing.
+// A job that names one firm and another firm's approval does nothing. That firm has no such
+// approval, so the job ends as one whose approval is gone.
 func TestAJobCannotCarryOutAnotherFirmsApproval(t *testing.T) {
 	s := newScene(t, evening)
 	other := s.DB.Firm(t, "Other Law")
@@ -482,7 +483,7 @@ func TestAJobCannotCarryOutAnotherFirmsApproval(t *testing.T) {
 	s.Clock.Advance(13 * time.Hour)
 	s.RunWaitingJobsNow(t)
 	s.WaitForJobs(t)
-	if n := len(s.Clio.CreatedTasks()); n != 0 || s.Jobs(t, job, "completed") != 0 {
+	if n := len(s.Clio.CreatedTasks()); n != 0 || s.Jobs(t, job, "completed") != 1 {
 		t.Errorf("%d tasks created, %d jobs completed", n, s.Jobs(t, job, "completed"))
 	}
 	if n := s.count(t, "select count(*) from approvals where completed_at is not null"); n != 0 {

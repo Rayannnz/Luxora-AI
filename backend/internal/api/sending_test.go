@@ -7,41 +7,86 @@ import (
 	"luxora/backend/internal/testkit"
 )
 
-type sendingSettings struct {
-	Sending struct{ Reminders, Answers bool }
+type sendingSettings struct{ Reminders, Answers bool }
+
+// sendingPath is where an administrator switches the sending of the firm's first mailbox.
+func (s *site) sendingPath() string { return "/v1/connections/" + s.MailboxID + "/sending" }
+
+// shown is what the Connections screen is told about a mailbox's two switches.
+func (s *site) shown(t *testing.T, mailboxID string) sendingSettings {
+	t.Helper()
+	answer := read[struct {
+		Connections []struct {
+			ID                         string
+			SendReminders, SendAnswers bool
+		}
+	}](t, s, testkit.AdminEmail, "/v1/connections")
+	for _, c := range answer.Connections {
+		if c.ID == mailboxID {
+			return sendingSettings{c.SendReminders, c.SendAnswers}
+		}
+	}
+	t.Fatalf("the connections do not list %s", mailboxID)
+	return sendingSettings{}
 }
 
-// PRD FR-09: sending is the firm's own decision. It is off until an administrator switches it
-// on, each kind by itself, and the audit log says who did and what it was set to.
+// PRD FR-09: sending is the firm's own decision, made for each mailbox. It is off until an
+// administrator switches it on, each kind by itself, and the audit log says who did and what it
+// was set to.
 func TestSendingIsSwitchedOnByAnAdministrator(t *testing.T) {
 	s := newSite(t)
-	if got := read[sendingSettings](t, s, testkit.AdminEmail, "/v1/settings").Sending; got.Reminders || got.Answers {
-		t.Fatalf("a new firm sends by itself: %+v", got)
+	if got := s.shown(t, s.MailboxID); got.Reminders || got.Answers {
+		t.Fatalf("a new mailbox sends by itself: %+v", got)
 	}
 
-	s.want(t, 204, "", testkit.AdminEmail, "PUT", "/v1/settings/sending", `{"reminders":true,"answers":false}`)
-	if got := read[sendingSettings](t, s, testkit.AdminEmail, "/v1/settings").Sending; !got.Reminders || got.Answers {
+	s.want(t, 204, "", testkit.AdminEmail, "PUT", s.sendingPath(), `{"reminders":true,"answers":false}`)
+	if got := s.shown(t, s.MailboxID); !got.Reminders || got.Answers {
 		t.Errorf("after switching reminders on: %+v", got)
 	}
-	if s.one(t, "select send_reminders::text || ' ' || send_answers::text from firms where id = $1", s.FirmID) != "true false" {
-		t.Error("the firm's row does not hold the setting")
+	if s.one(t, switches, s.FirmID) != "true false" {
+		t.Error("the mailbox's row does not hold the setting")
 	}
 	line := read[[]auditLine](t, s, testkit.AdminEmail, "/v1/audit-events")[0]
 	if line.Event != "settings.sending_changed" || line.Actor != testkit.AdminEmail ||
-		!strings.Contains(line.Details, "reminders on, answers off") {
+		!strings.Contains(line.Details, "Automatic sending from Closings mailbox set: reminders on, answers off") {
 		t.Errorf("audit record: %+v", line)
 	}
 
-	// Staff may not switch it, and the other firm's setting is its own.
-	s.want(t, 403, "", testkit.StaffEmail, "PUT", "/v1/settings/sending", `{"reminders":true,"answers":true}`)
-	if s.one(t, "select send_reminders::text || ' ' || send_answers::text from firms where id = $1", s.otherID) != "false false" ||
-		s.one(t, "select send_answers::text from firms where id = $1", s.FirmID) != "false" {
+	// Staff may not switch it.
+	s.want(t, 403, "", testkit.StaffEmail, "PUT", s.sendingPath(), `{"reminders":true,"answers":true}`)
+	if s.one(t, switches, s.FirmID) != "true false" {
 		t.Error("a setting changed that nobody with the right to change it had saved")
 	}
 
-	s.want(t, 204, "", testkit.AdminEmail, "PUT", "/v1/settings/sending", `{"reminders":false,"answers":true}`)
-	if got := read[sendingSettings](t, s, testkit.AdminEmail, "/v1/settings").Sending; got.Reminders || !got.Answers {
+	s.want(t, 204, "", testkit.AdminEmail, "PUT", s.sendingPath(), `{"reminders":false,"answers":true}`)
+	if got := s.shown(t, s.MailboxID); got.Reminders || !got.Answers {
 		t.Errorf("after switching: %+v", got)
+	}
+}
+
+// Each mailbox has its own two switches: the firm may let one send and keep another on drafts.
+// Clio has none.
+func TestEachMailboxHasItsOwnSwitches(t *testing.T) {
+	s := newSite(t)
+	bank := s.one(t, "insert into integrations (firm_id, provider, name) values ($1, 'gmail', 'Bank') returning id::text", s.FirmID)
+	of := func(id string) string {
+		return s.one(t, "select send_reminders::text || ' ' || send_answers::text from integrations where id = $1", id)
+	}
+	s.want(t, 204, "", testkit.AdminEmail, "PUT", "/v1/connections/"+bank+"/sending", `{"reminders":true}`)
+	s.want(t, 204, "", testkit.AdminEmail, "PUT", s.sendingPath(), `{"answers":true}`)
+	if of(bank) != "true false" || of(s.MailboxID) != "false true" {
+		t.Errorf("the second mailbox: %s, the first: %s", of(bank), of(s.MailboxID))
+	}
+	if got := s.shown(t, bank); !got.Reminders || got.Answers {
+		t.Errorf("the second mailbox as the screen is told: %+v", got)
+	}
+	s.want(t, 404, `"not_found"`, testkit.AdminEmail, "PUT", "/v1/connections/"+s.ClioID+"/sending", `{"reminders":true}`)
+	if of(s.ClioID) != "false false" {
+		t.Error("Clio got a switch")
+	}
+	records := s.one(t, "select string_agg(summary, ' / ' order by created_at, id) from audit_events where event_type = 'settings.sending_changed'")
+	if records != "Automatic sending from Bank set: reminders on, answers off. / Automatic sending from Closings mailbox set: reminders off, answers on." {
+		t.Errorf("audit records: %s", records)
 	}
 }
 
@@ -49,18 +94,16 @@ func TestSendingIsSwitchedOnByAnAdministrator(t *testing.T) {
 // the answers off must not switch them on again when its reminders switch is used.
 func TestOneSwitchIsSavedWithoutTouchingTheOther(t *testing.T) {
 	s := newSite(t)
-	setting := func() string {
-		return s.one(t, "select send_reminders::text || ' ' || send_answers::text from firms where id = $1", s.FirmID)
-	}
-	s.want(t, 204, "", testkit.AdminEmail, "PUT", "/v1/settings/sending", `{"answers":true}`)
+	setting := func() string { return s.one(t, switches, s.FirmID) }
+	s.want(t, 204, "", testkit.AdminEmail, "PUT", s.sendingPath(), `{"answers":true}`)
 	if setting() != "false true" {
 		t.Fatalf("after answers on: %s", setting())
 	}
-	s.want(t, 204, "", testkit.AdminEmail, "PUT", "/v1/settings/sending", `{"reminders":true}`)
+	s.want(t, 204, "", testkit.AdminEmail, "PUT", s.sendingPath(), `{"reminders":true}`)
 	if setting() != "true true" {
 		t.Fatalf("after reminders on: %s", setting())
 	}
-	s.want(t, 204, "", testkit.AdminEmail, "PUT", "/v1/settings/sending", `{"answers":false}`)
+	s.want(t, 204, "", testkit.AdminEmail, "PUT", s.sendingPath(), `{"answers":false}`)
 	if setting() != "true false" {
 		t.Fatalf("after answers off: %s", setting())
 	}
@@ -82,18 +125,19 @@ func TestSendingNeedsAClearAnswer(t *testing.T) {
 		`{"reminders":"yes","answers":"always"}`: "",
 		`{"reminders":1,"answers":1}`:            "",
 	} {
-		status, answer := s.call(t, testkit.AdminEmail, "PUT", "/v1/settings/sending", body)
+		status, answer := s.call(t, testkit.AdminEmail, "PUT", s.sendingPath(), body)
 		if status < 400 || status >= 500 || !strings.Contains(answer, field) {
 			t.Errorf("%s: %d %s", body, status, answer)
 		}
 	}
-	if s.one(t, "select send_reminders::text || ' ' || send_answers::text from firms where id = $1", s.FirmID) != "false false" {
+	if s.one(t, switches, s.FirmID) != "false false" {
 		t.Error("a refused form switched sending on")
 	}
 }
 
 // The review screen must say that approving sends an email before a person approves. The API
-// tells it: only for a draft, and only for a firm that switched the sending of answers on.
+// tells it: only for a draft, and only when the sending of answers is switched on for the
+// mailbox the draft is in.
 func TestAReviewItemSaysWhenApprovingSends(t *testing.T) {
 	s := newSite(t)
 	s.fill(t)
@@ -114,11 +158,16 @@ func TestAReviewItemSaysWhenApprovingSends(t *testing.T) {
 	if got := sends(); len(got) == 0 || got["draft_check"] || got["clio_change"] {
 		t.Fatalf("with sending off: %v", got)
 	}
-	s.exec(t, "update firms set send_reminders = true where id = $1", s.FirmID)
+	s.exec(t, "update integrations set send_reminders = true where id = $1", s.MailboxID)
 	if got := sends(); got["draft_check"] {
 		t.Errorf("with only reminders on: %v", got)
 	}
-	s.exec(t, "update firms set send_answers = true where id = $1", s.FirmID)
+	// Another mailbox that sends its answers says nothing about a draft in this one.
+	s.exec(t, "insert into integrations (firm_id, provider, name, send_answers) values ($1, 'gmail', 'Bank', true)", s.FirmID)
+	if got := sends(); got["draft_check"] {
+		t.Errorf("with answers on in another mailbox: %v", got)
+	}
+	s.exec(t, "update integrations set send_answers = true where id = $1", s.MailboxID)
 	if got := sends(); !got["draft_check"] || got["clio_change"] || got["manual"] || got["unclear_match"] {
 		t.Errorf("with answers on: %v", got)
 	}

@@ -20,6 +20,7 @@ The requirements are in [PRD.md](PRD.md). How the code is put together is in [AR
 12. [Running it](#12-running-it)
 13. [How the project is built](#13-how-the-project-is-built)
 14. [Automatic sending](#14-automatic-sending)
+15. [The conversations of a matter](#15-the-conversations-of-a-matter)
 
 ---
 
@@ -104,8 +105,9 @@ The requirements are in [PRD.md](PRD.md). How the code is put together is in [AR
 
 ### 2.10 Reminder rules that wait for the firm
 
-- **Decision:** a reminder is possible on every working day on which the task is due or overdue. Bank-closing matters get no reminders. Holidays are not excluded. 7:00 PM counts as closed.
-- **Why:** these are PRD questions 23, 25, 17 and 18, which the firm has not answered. Each choice is the careful one or the PRD's own default.
+- **Decision:** a reminder is possible on every working day on which the task is due or overdue. Holidays are not excluded. 7:00 PM counts as closed.
+- **Why:** these are PRD questions 25, 17 and 18, which the firm has not answered. Each choice is the careful one or the PRD's own default.
+- **Changed on 29 December 2026:** question 23 is answered. Bank-closing matters get reminders: see 2.14.
 
 ### 2.12 Arriving mail has a follow-up looked at no more than every two minutes, and each message is judged once
 
@@ -117,6 +119,37 @@ The requirements are in [PRD.md](PRD.md). How the code is put together is in [AR
 
 - **Decision:** the conversation of a follow-up is written down before it is read for the decision. A message that arrives during a look raises a counter on the follow-up; a look that ends with an older counter saves nothing and starts over. The scheduler's tick gives every follow-up that waits without a job its job back.
 - **Why:** the job queue allows one job per follow-up, and a request that arrives while that job is ending adds none. Without these three steps a reply could arrive unnoticed until the next change in Clio.
+
+### 2.14 A matter is followed up from one mailbox, chosen by a Clio field
+
+- **Decision:** a firm has one default mailbox, and any mailbox can name Clio matter fields that it handles. A matter with Yes in such a field is followed up from that mailbox: its conversation is looked for there and its reminder is written there. Every other matter is followed up from the default mailbox. A bank-closing matter gets reminders once a mailbox claims it, and is skipped until then. `rules.FollowUpMailbox` decides, for the check of the tasks and again for each look.
+- **Why:** the firm answered PRD question 23 on 29 December 2026: bank closings are to be reminded, from the mailbox that is responsible for them. Staff write about a matter from one mailbox, so the conversation is in that mailbox and nowhere else. A reminder from another mailbox would start a second conversation.
+- **Why a field and not a list of matters:** the firm already marks bank closings with a matter field in Clio. Nothing is typed twice, and a new matter needs no setting. The field names are the administrator's own, so the rule also serves a firm that divides its work differently.
+- **Two mailboxes claim one matter:** nothing is drafted and a person looks. The API refuses the same field on two mailboxes, so this needs two different fields with Yes on one matter.
+- **No second reminder:** there is one follow-up for each person and matter on a day, so it has one mailbox. One that has its reminder draft for the day keeps its mailbox until the next day, whatever is changed in Settings or in Clio. One without a draft moves at the next check and forgets the conversation of the old mailbox.
+- **What the monitor remembers about a conversation goes by mailbox and id.** Gmail's ids of conversations and messages are unique within one mailbox only. The reminder's key in the ledger, the reminder history and the replies judged to be beside the point all carry the mailbox since migration `0740`. Found by the tests with two stand-in mailboxes, whose first conversations have the same id: the reminder in one mailbox counted as the day's reminder for the other.
+- **A mailbox that is not connected still claims its matters.** The report then names the mailbox to connect. Falling back to the default mailbox would start the second conversation that the rule exists to prevent.
+- **Not changed:** an answer to an email about a bank-closing matter still stays a draft where answers are sent (14.4). The firm approved reminders.
+- **Limit:** a mailbox claims matters by a yes/no field only. Another test, such as the practice area or the responsible attorney, needs a table of rules.
+- **Not verified:** two connected mailboxes were never tried with real Gmail. The tests use two stand-in mailboxes.
+
+### 2.15 An AI that cannot be reached is asked once a look, not five times
+
+- **Decision:** when the AI provider cannot be reached (`ai.ErrUnavailable`: no connection, or a server error), the follow-up is reported as not processed after the first attempt, and the next look, a quarter of an hour later, tries again (2.6). Every other failure of a tool keeps its five attempts within minutes.
+- **Why:** every attempt reads Clio and up to 25 of the person's conversations from Gmail before it comes to the AI. On 29 December 2026 the AI's address was wrong for a day on the installation with the first real mailbox. Nine follow-ups made about 180 attempts an hour, four at a time, and Gmail answered "too many requests" to the review screen: four of seventeen review items did not open.
+- **What it costs:** after a short outage of the AI, that follow-up's reminder draft comes up to 15 minutes later. Answers to incoming email keep their five attempts: such a job reads one conversation.
+- **The report says** "The AI provider could not be reached. The next check tries again. If this stays, an administrator checks the AI provider in Settings." It no longer says "also after trying again", which would not be true.
+- **Not enough by itself:** this takes away four of five attempts during an outage of the AI. The first attempt of each look still reads as much, and nine follow-ups at one look already use more than Gmail's allowance for a minute (5.6).
+
+### 2.16 The number of reminder days before a call is the firm's own
+
+- **Decision (the owner's, 29 December 2026):** after how many reminder days a call task replaces the next reminder is a setting of each firm, from 1 to 10 (`firms.reminder_days`, migration `0820`). Every firm starts with three, the number it was fixed at. An administrator changes it in Settings, on the Email format tab, beside the rule for a follow-up task's name.
+- **Why 1 to 10:** with none, staff would be told to call before anyone was reminded once. Ten reminder days are two working weeks; more than that is a firm that does not want call tasks, which is another setting nobody asked for.
+- **One rule decides, with the firm's number.** `rules.Decide` takes it; a number below one counts as three, so that a firm that was not read cannot be called at once. A reminder's line in the daily report carries the number it was written under ("2 of 5"); a report saved before the number could be chosen is answered with three.
+- **A change counts at the next check, not the next day.** The number is part of what the monitor compares for a follow-up, as a changed task in Clio is (`fingerprint`). So within 15 minutes every follow-up is looked at again with the new number. Three is left out of that comparison, so an upgrade to this version does not have every follow-up looked at again.
+- **Lowered:** a follow-up that already has that many reminder days gets the proposal for a call task. A reminder draft that was written earlier the same day stays in Gmail, and the day's report keeps its line beside the call task.
+- **Raised:** reminders go on. A proposal that still waits in Review is withdrawn, and the audit log says why: a person who approved it would have staff call somebody who is still being reminded. A call task that was already approved stays in Clio.
+- **Seen with the real accounts the same day:** the number was set to one, and at the next check the follow-up with one reminder day got its proposal. It was approved, and the task stood in Clio once, with its priority, its due date and the assignee of the original task. That was also the first task this product created in a real Clio.
 
 ### 2.11 The call task is proposed, not created
 
@@ -194,6 +227,15 @@ The requirements are in [PRD.md](PRD.md). How the code is put together is in [AR
 - **Why:** a false alarm costs one person reading one email. A miss puts hidden text in front of the AI.
 - **Limits:** see [SECURITY.md](SECURITY.md) for what still gets through.
 
+### 4.5 Who sent one of the firm's emails is said only on proof
+
+- **Decision (29 December 2026):** `rules.Attribution` names the person behind an email only for mail with Gmail's SENT label in a mailbox the firm connected, and only from these, strongest first: the ledger (the system sent it, after a named person approved it or by itself), Gmail's mark of a delegate, and a mailbox whose address is one user's own. Otherwise the answer is "unknown", with the address it was sent from. Nothing is stored: it is worked out from the message's headers, the firm's users and the ledger each time a conversation is shown (`api/messages.go`).
+- **Why not the From line or the signature:** both hold what somebody typed (4.1). A name there is no proof, and a wrong name in a law firm's record is worse than none.
+- **Delegation:** the client's staff sign in as themselves and send from the firm mailbox as delegates. Gmail then writes the delegate's address into the message (`X-Google-Sender-Delegation`, and the `Sender` header). The first header is not in Google's documentation: it is read as people report it, and one real delegated email must confirm it (TASKS.md, section 3). The firm or the mailbox's owner can switch this mark off in Gmail; then the person is unknown. With "send mail as", Gmail writes the mailbox's own address as `Sender`, which names no other person.
+- **Mail that arrived names nobody,** whatever its headers say: anyone can write a header.
+- **The people that can be named** are the firm's users. Google verified each address at sign-in (11.1). A delegate who is no user is shown by address, "not a user of this workspace". A removed user keeps their name on old email.
+- **Not read:** the list of a mailbox's delegates (Gmail gives it only to a service account with domain-wide access), Google's audit log and the Workspace directory. All three need the firm's Workspace administrator.
+
 ---
 
 ## 5. Gmail
@@ -223,6 +265,26 @@ The requirements are in [PRD.md](PRD.md). How the code is put together is in [AR
 
 - **Decision:** not prevented.
 - **Why:** each mailbox has its own conversation ids. It is rare, and each draft is in its own mailbox.
+
+### 5.6 A page waits a moment when Gmail says "too many requests", and the log names the limit
+
+- **Decision:** a screen that reads a conversation from Gmail (a review item, a matter's conversations) asks again after one second and after two when Gmail refuses for too many requests. Only after the third refusal it shows "Gmail could not be reached". A job in the worker does not do this: it waits as long as Gmail asks, or a minute.
+- **Why:** the worker reads the same mailbox as the screens, and Gmail refuses both when the mailbox's allowance is used up. A person who opened a page would rather wait three seconds than read an error (29 December 2026, see 2.15).
+- **The log names the limit.** `gmail.RateLimitError` carries the status and Google's reason as code words, and "too many at once" for the limit on requests that run at the same time. Google's own sentence is looked at for that one word and never copied, because it can hold private text. Before, the log said only "rate limited", and which limit it was had to be guessed.
+- **What the log then said:** in the first minute with the new line, the real mailbox refused three follow-ups in one second with `403 rateLimitExceeded`. That is the allowance of requests in a period of time, not the limit on requests at the same time.
+- **Gmail's allowance, as Google documents it since 1 May 2026:** 6,000 quota units a minute for one mailbox in one Google project. Reading one conversation in full (`threads.get`, which is how `gmail.Client.Thread` reads) costs 120 units, a search 10, and a refused request still counts. So one mailbox can be read 50 conversations a minute, by the worker and the screens together. The code was written when a conversation cost 10 units.
+- **Limit of this decision:** the allowance is counted by the minute, so three seconds help only when a little of it has come free. While the worker has used the minute up, the page still shows the error.
+- **Open:** the monitor reads up to 25 conversations for one follow-up (`maxThreads` in `followup/thread.go`), which is half a minute's allowance, and four follow-ups run at a time. It must read less or pace itself under the allowance, and leave a share for the screens. See TASKS.md.
+
+### 5.7 Deleting a mailbox deletes its data
+
+- **Decision (the owner's, 29 December 2026):** an administrator can delete a Gmail mailbox that is not connected, and the system then keeps nothing about it. Its review items with their approvals, the emails it noted, its conversations with the AI's context and any request for a new conversation made from them, its follow-ups with their reminder history, its lines in the stored daily report of every day, the record of what was drafted, sent or labelled in it, its labels' ids and the staff limits to it all go in one transaction (`forgetMailbox` in `internal/api/forget.go`). Nothing is changed in Gmail: drafts and labels stay there.
+- **What was decided before:** only a mailbox that was never connected could be removed, because the rules recognise the firm's own older messages by a mailbox's address and its emails hang on its row. That is now the administrator's choice, and the question on the screen says what goes.
+- **The consequence that stays:** older emails sent from the deleted address are no longer recognised as the firm's own in the conversations of other mailboxes. They count as mail from outside there.
+- **The default mailbox** can be deleted only while no other mailbox is connected. Otherwise that one is made the default first, so that the matters which no mailbox handles are not left without a mailbox by an oversight. A firm can end with no mailbox at all; the next one that is added is the default.
+- **The record of what was done has no column for the mailbox.** A row of `action_executions` counts as the mailbox's when it names the mailbox (a label, a draft that began a conversation), one of its review items or their approvals, or one of Gmail's ids that the system knows from this mailbox and from no other. Gmail's ids are unique within one mailbox only, and the record is what keeps an action from being done twice, so a row that another mailbox could own stays. With real Gmail no two mailboxes share an id; the stand-ins do.
+- **What stays until a reset (8.6):** the audit log, which gets one line with the counts, the system's copy of Clio, and review items that name no mailbox because they are about a Clio task only.
+- **The stored daily reports are rewritten.** A report's lines name matters and people, and each line names its mailbox. `core.DailyReport.WithoutMailbox` takes the mailbox's lines and its share of the counts out of each day's report and out of the part that the day's check wrote.
 
 ---
 
@@ -339,6 +401,18 @@ The requirements are in [PRD.md](PRD.md). How the code is put together is in [AR
 - **Decision:** numbered SQL files in `backend/migrations/`, embedded in the program, applied by `luxora migrate` in one transaction each. An existing file is never edited.
 - **Why:** one program, no extra tool, and the same migrations in tests and in production.
 
+### 8.6 An administrator can reset the firm's data, and the reset empties the audit log
+
+- **Decision (the owner's, 29 December 2026):** `POST /v1/settings/reset-data` deletes a firm's work: the daily reports, the follow-ups and their reminder history, the review items and approvals, the noted emails and their matches, the conversations of matters with the AI's contexts, the copy of Clio's tasks, matters, contacts and fields, the record of what was done, the AI call records, and the audit log. Users and sessions, the firm's settings, the instructions, the AI evaluation, the connections with their labels and the staff limits stay. Nothing is changed in Gmail or Clio.
+- **Why:** an installation moves from one set of accounts to another, or from a trial to real work, and must start with an empty dashboard without a person at the database.
+- **Why the audit log too:** its lines hold review titles and mailbox addresses of the data that is being removed. The owner chose an empty log over one that still shows the old data. Afterwards it holds one line: who reset the data, when, and how much went. This is the one exception to "nobody can erase the record of what was done", and it is why the reset is for administrators and asks first.
+- **How the audit log is emptied:** the program's role may still neither change nor delete an audit line. Migration `0800` adds one function, `clear_audit_events()`, that runs with the owner's rights and removes the lines of the caller's firm only. Outside a firm's transaction it removes nothing (`db.TestAResetEmptiesOnlyTheOwnAuditLog`).
+- **Sending is switched off for every mailbox.** After a reset the system no longer knows which reminders it wrote, on which day of the three, or what it sent, so it writes them again. As drafts they cannot reach a person a second time; an administrator switches sending on again when the firm is ready.
+- **Every table is named.** `resetClears` and `resetKeeps` in `internal/api/forget.go` together list every table with firm data, and `api.TestAResetNamesEveryFirmTable` fails for a new table until someone has decided which list it belongs to. A table that was simply forgotten would keep its rows through every reset.
+- **Jobs:** the firm's waiting and failed jobs that name a deleted row are deleted. The checks of the mailboxes, the alerts and an evaluation go on. A job that is running at that moment is left.
+- **A job whose row is gone ends without an error** (since 29 December 2026). On that day two follow-up jobs that a restart had left marked as running came back twenty minutes after a reset, failed five times each with "no rows in result set", and raised an alert about failing jobs. Nothing was wrong: there was nothing left to do. The same holds for a job of a mailbox that was deleted with its data. The follow-up jobs (`errGone`), the approval job, the answer job and the two conversation jobs each have a test that runs a job for an id that does not exist: it completes at its first attempt and touches neither Gmail, Clio nor the AI.
+- **Not undone by anything but a backup.** `deploy/backup` before a reset is the only way back.
+
 ---
 
 ## 9. Job queue
@@ -373,11 +447,13 @@ The requirements are in [PRD.md](PRD.md). How the code is put together is in [AR
 
 ## 10. API and web app
 
-### 10.1 The web app keeps the template's default design
+### 10.1 The web app is the admin template, in the colours of the owner's Figma sign-in design
 
-- **Decided by the project's owner on 23 December 2026.**
-- **Decision:** the neutral theme of the admin template, with no custom colours, gradients or glass effects.
-- **Why:** a custom purple glass theme was built and rejected.
+- **Decided by the project's owner on 30 December 2026.** It replaces the decision of 23 December 2026, which kept the template's neutral theme after a custom purple glass theme was built and rejected.
+- **Decision:** the template's layout and components stay. The default theme takes the colours of the Figma file the owner chose for the sign-in page: blue `#367AFF` for the primary colour, the focus ring and the sidebar's highlight, `#232323` for text, `#E6E8E7` and `#D9D9D9` for borders, and the Inter font. The sign-in page and the "Is this your firm?" page are that design's two columns with its picture, the light blue ribbons. The logo is the file's mark, beside the name Lexora AI. Dark mode keeps the template's dark greys with the same blue. No other colour theme, gradients or glass effects.
+- **The surfaces of the dashboard (the owner's request of 30 December 2026: finish the look, do not redesign it):** the pages stand on a light grey canvas (`--canvas`, `#F4F6FA`), which only the dashboard's shell uses, so buttons, fields, dialogs and the sign-in pages stay on white. Cards and tables are white with the template's hairline and a soft shadow. The sidebar and the top bar are white. Muted grey (`#EEF1F6`) is for table header bands, hovers, card footers and grey badges. A blue tint is for what is selected: the page you are on in the sidebar, a chosen option, a menu item under the pointer. Borders are `#E2E6EC`, a little stronger than the Figma value, because they now separate greys. Status colours stay in one file (`status-badges.tsx`): "info" is the brand's blue, and each tone's text reads at 4.5 to 1 or better on its tint and on white. On the daily report each count's icon takes the colour of what the number means today, from the numbers the API already gives. The brand's own blue, the blue of the mailbox icon (`--brand-surface`, which follows `--primary`), fills two things on the daily report, with white text on it: the six cards of counts, and the head of each section with its title and description. The tables under them stay white, and the icon of each count sits in a white chip so that its status colour still reads. The owner chose the solid blue on 30 December 2026, after a pale tint of it (`#EFF4FF`) was tried first and was not what they meant. Known: small white text on this blue has a contrast of 3.9 to 1, as on the buttons. Chosen with the UI UX Pro Max skill: its surface roles for legal products and its rules for data-dense dashboards, without its navy, gold or fonts. Layout, order, text and data did not change.
+- **Left out of the design, by the owner's choice:** "Keep me logged in" (sessions end as 11.2 says) and the sign-up page (11.7).
+- **Known:** white text on this blue has a contrast of 3.9 to 1, under the 4.5 to 1 that is usual for small text. The logo's mark is the sample brand of a public Figma community file, so others can use it too. The picture is an Unsplash photograph, as its file says.
 
 ### 10.2 The browser never calls the API
 
@@ -400,14 +476,23 @@ The requirements are in [PRD.md](PRD.md). How the code is put together is in [AR
 - **Decision:** the screens print times in `America/New_York`.
 - **Why:** the first firm is in New York, and the API does not yet give the web app the firm's timezone. The backend itself uses each firm's own timezone.
 
+### 10.6 The mailbox switcher narrows the Work screens, by a cookie
+
+- **Decision:** a firm with more than one mailbox has a switcher in the sidebar: every mailbox, or one. The Daily report and the Review queue then show that mailbox's share. The choice is kept in a cookie with a fixed name, and the web app's server sends it to the API as `?mailbox=<id>`. Connections, Settings, Users, the audit log and the failed jobs are always the whole firm's.
+- **Why not a copy of the data for each mailbox:** Clio is one account, so the tasks and matters are the firm's. A matter gets its mailbox by a rule (2.14) and an email by where it arrived. One day's report holds every line with its mailbox and each mailbox's counts, and the API narrows it when asked. Nothing is stored twice, so nothing can disagree.
+- **What has no mailbox:** the number of tasks read from Clio is the firm's in every view, because tasks are not read by mailbox. A failure of Clio or the AI is shown for every mailbox, a failure of Gmail for its own. A line or an item that names no mailbox, as everything did before migration `0740`, counts as the default mailbox's.
+- **Why a cookie and not the address:** the choice must stay when a person goes from one screen to the next, and an address would have to be carried by every link. The cookie holds our id of a mailbox and nothing else.
+- **A firm with one mailbox** sees no switcher and no mailbox column.
+- **A staff member who is limited to chosen mailboxes** (11.6) has only those in the switcher, and "every mailbox" means all of theirs.
+
 ---
 
 ## 11. Sign-in
 
-### 11.1 Google only
+### 11.1 Google, or an email address and a password
 
-- **Decision:** people sign in with Google. The product never handles a password. Signing in does not connect a mailbox.
-- **Why:** PRD FR-15. The firm's staff already have Google accounts.
+- **Decision:** people sign in with Google, or with their email address and a password (11.7). Until 30 December 2026 it was Google only. Signing in does not connect a mailbox.
+- **Why:** PRD FR-15. The firm's staff already have Google accounts. The password is for whoever cannot use one here, such as a person who is not on the test list of the installation's Google app.
 
 ### 11.2 Sessions
 
@@ -418,6 +503,7 @@ The requirements are in [PRD.md](PRD.md). How the code is put together is in [AR
 
 - **Decision:** at the first sign-in the person sees which firm they were added to and by whom, and must accept. Until then the API refuses everything else.
 - **Why:** on an installation with several firms, an administrator could otherwise enrol another firm's employee without their knowledge.
+- **With a password (30 December 2026):** a password that an administrator set proves nobody's address, so an acceptance in a session that began with a password is as much the administrator's as the person's. It still counts for that session's kind: it is how a person without a Google account here gets to work at all. It does not count for the address's owner. At their first sign-in with Google they are asked again (`users.joined_with_password`, `sessions.with_password`, migration `0840`), and from then on a session that began with a password cannot answer (`409 confirm_with_google`). The first version of 11.7 let the administrator answer for good; the automated security review of that change found it the same day. Test: `api.TestAPasswordDoesNotAcceptAFirmForTheAddressesOwner`.
 
 ### 11.4 A development login for the demo and for development
 
@@ -428,6 +514,30 @@ The requirements are in [PRD.md](PRD.md). How the code is put together is in [AR
 
 - **Decision:** the client ids and secrets are settings of the installation.
 - **Why:** PRD question 28 is open, and this choice works in both cases.
+
+### 11.6 An administrator can limit a staff member to chosen mailboxes, and the API holds the rest back
+
+- **Decision (the owner's, 29 December 2026):** on the Users screen an administrator says for each staff member: every mailbox, or a list of mailboxes (`users.all_mailboxes`, table `user_mailboxes`, migration `0760`; `PUT /v1/users/{id}/mailboxes`). A limited staff member gets the daily report and the review queue of those mailboxes only. A review item of another mailbox answers 404 to them, for reading and for deciding, exactly as an item that does not exist. Administrators always see every mailbox.
+- **Why:** the work of two mailboxes is not everyone's. The staff of the bank closings need not read the email of the other closings.
+- **Where it is enforced:** in the API, by one function (`mayUse` in `api/read.go`) that every staff route about a mailbox's work goes through: `GET /v1/mailboxes`, the daily report, the review list, one review item and a decision. The web app only shows what it is given. A new route that shows or changes a mailbox's work must go through `chosenMailbox` or `itemAllowed`.
+- **Everyone keeps every mailbox until an administrator says otherwise,** so the change took nothing from anyone. "Every mailbox" is a flag of its own, not "no rows": a person whose last mailbox is taken away must see nothing, not everything. A mailbox that is added later is theirs only if they have every mailbox.
+- **What a limited person still sees:** the number of tasks read from Clio, and a failure of Clio or the AI, because those concern every mailbox (10.6). What names no mailbox is the default mailbox's, so it is theirs only if the default mailbox is.
+- **A mailbox connected to another Google account** stays the mailbox of whoever was given it: they see the old account's work and the new one's.
+- **What it is not:** access per matter, or a limit on administrators. It does not limit the mailbox itself either: whoever can sign in to the Gmail account reads its mail there.
+
+### 11.7 A password is given by an administrator, and a wrong one is counted
+
+- **Decided by the project's owner on 30 December 2026.**
+- **Decision:** an administrator gives a person a password on the Users screen (`PUT /v1/users/{id}/password`): the first one, or a new one for a forgotten one. The administrator tells the person. The person can change it after signing in, with the current one (`PUT /v1/me/password`). Nobody signs up, and no email about a password is sent.
+- **Why no sign-up and no "forgot password" email:** the system cannot send a confirmation email of its own. It sends only what `drafts.Send` sends, from a firm's mailbox, for client work (section 14). Without a confirmation, whoever typed a staff member's address first would own that account.
+- **What is stored:** bcrypt's hash (`users.password_hash`, migration `0830`), at the library's default cost. A password is 10 to 72 characters, because bcrypt reads no more. It is in no log, audit record, error or job.
+- **One answer:** an unknown address, a person without a password, a wrong password and a locked address get the same refusal, `wrong_password`, after the same work. Anything else would tell a stranger which addresses exist.
+- **The lock:** five wrong passwords in a row lock the password of that address for 15 minutes (`failed_sign_ins`, `locked_until`). While it is locked no password is looked at, not the right one either. A right password, or a new one from an administrator, starts the count again. The lock is in the audit log. Sign-in with Google is not locked by it. Whoever knows an address can lock its password: that is the price of the lock.
+- **A password proves nobody's address.** An administrator who sets one can sign in as that person until the person changes it, and the audit log says who set it. What that means for accepting a firm is in 11.3.
+- **Who is signed out:** a new password from an administrator ends that person's sessions, unless it is the administrator's own. Changing one's own ends the sessions in every other browser.
+- **Only where sign-in is on:** sessions are read only where the Google client is set (11.4), so the API refuses a password sign-in elsewhere (`not_configured`). An administrator gets their own first password by signing in with Google once. An installation with no Google client has no way to a first password yet: a command for it is not built.
+- **Not built:** a limit per caller. Each try costs one bcrypt comparison, and the lock is per address, so many tries against many addresses are not held back.
+- **Tests:** `auth/password_test.go` and `api/passwords_test.go` in the backend, `auth/routes.test.mjs` in the web app.
 
 ---
 
@@ -503,9 +613,10 @@ The requirements are in [PRD.md](PRD.md). How the code is put together is in [AR
 
 Added on 25 December 2026 with PRD 1.4. An independent review of the first version found twelve faults the same day, and the rules below are the version after them (TESTING.md lists the review). Read this before you change anything that sends.
 
-### 14.1 Sending is a firm's own setting, and it is off
+### 14.1 Sending is a firm's own setting for each mailbox, and it is off
 
-- **Decision:** each firm has two switches, "Send reminders" and "Send answers" (`firms.send_reminders`, `firms.send_answers`). Both are off for every firm, old and new. Only an administrator can change them (`PUT /v1/settings/sending`), the screen asks before a switch is turned on, and the audit log records who set what.
+- **Decision:** each Gmail mailbox of a firm has two switches, "Send reminders" and "Send answers" (`integrations.send_reminders`, `integrations.send_answers`). Both are off for every mailbox, old and new. Only an administrator can change them (`PUT /v1/connections/{id}/sending`), the screen asks before a switch is turned on, and the audit log records who set what for which mailbox.
+- **Changed on 29 December 2026 (the owner's decision):** until then a firm had one pair of switches (`firms.send_reminders`, `firms.send_answers`, set in Settings). A firm has several mailboxes with their own staff and their own kind of work, and may let one send while another keeps every email as a draft. Migration `0750` gave every mailbox what its firm had chosen and removed the firm's columns, so nothing began to send, or stopped, by the change. `drafts.Send` reads the switch of the mailbox the draft is in (`Sending.MailboxID`); a sending that names no mailbox is refused. Reminders go by the mailbox the matter is followed up from (2.14), answers by the mailbox the email arrived in. A mailbox that is disconnected and then connected to another Google account starts with both switches off: the firm switched sending on for the account it knew.
 - **Why:** PRD 1.3 named explicit firm authorization as the condition for sending. A firm that has not decided gets exactly the product of before: with both switches off, every earlier test passes unchanged.
 - **Detail:** each switch is saved by itself. A request names the switch it changes, and the other keeps its value. So a page that has been open since a colleague switched the answers off cannot switch them on again. A body that names no switch, or does not say true or false, is refused.
 
@@ -573,3 +684,80 @@ Added on 25 December 2026 with PRD 1.4. An independent review of the first versi
 - It adds no recipients. A reminder goes to the recipients of the firm's last message, an answer to the sender.
 - It does not know public holidays. The firm's business hours are days of the week and hours, so an email can go out on a holiday that is a working day in Settings.
 - It changes nothing about Clio: a call task is still proposed and created only after approval (1.2).
+
+### 14.8 A new conversation is drafted and never sent by the system
+
+Added on 29 December 2026 with PRD FR-17, as rule 14 of `backend/AGENTS.md` asks for a new kind of email.
+
+- **Decision:** the email that begins one new conversation for a matter (15.8) is always a draft. `drafts.Send` is not called for it, with either switch on or off. A person sends it from Gmail.
+- **Why:** it is the only email the product writes that begins a conversation, that goes to people a staff member picked, and whose text a person wrote. None of the checks in 14.3 to 14.6 were made for such an email: they ask whether a reply inside an existing conversation is safe to send unread.
+- **What keeps it so:** the draft is created by `gmail.Client.CreateDraft`, which `internal/conversations` calls and nothing else. It is not created by `drafts.Create`, so it has no row that `drafts.Send` would accept. The tests of 14.2 still hold: one caller of `SendDraft`, one send call in the adapter.
+- **To change this,** the owner decides, and this entry is rewritten first. Sending it from the product after the confirmation would be a second way to send.
+
+---
+
+## 15. The conversations of a matter
+
+Added on 29 December 2026 (PRD 1.6, FR-17). The firm asked to see when a matter has several email conversations, and to say what they are.
+
+### 15.1 What makes a conversation a matter's
+
+- **Decision:** a conversation in a mailbox becomes a matter's (`matter_threads`, migration `0780`) in four ways, all by rules that already existed or by a person:
+  - the reply workflow matched an email of it to the matter, or a person chose the matter in Review (`store.SaveEmailMatch`);
+  - the follow-up monitor read it while it looked for a follow-up's conversation, and the firm's own messages in it name the matter's number or its client, and no other matter as clearly (`noteConversations` in `followup/thread.go`). This is the same test that makes a follow-up's conversation count as the matter's (3.3), and it costs no request to Gmail: the conversations were just read;
+  - the firm itself wrote in it, and its own words name exactly one matter by number, or its recipient is somebody Clio holds for one matter and no other (`rules.LinkSent`, called for each conversation the mailbox check reads).
+- **A subject that looks alike links nothing,** and neither does a name or a domain alone. Such an email goes to Review as an unclear match, as before: that is where "unsorted" mail is.
+- **Why a matter number counts in sent mail and not in mail that arrives:** anyone can write a number in an email they send us (3.1). In a message that lies in the firm's own Sent mail, the firm wrote it.
+- **One conversation, one matter.** The rules never move a conversation to another matter, and never bring back one that a person took off a matter. Only a person does.
+- **Older mail:** nothing is searched for. A conversation is found when a message arrives or is sent in it, or when the follow-up monitor reads it. The first list of a firm is therefore short, and grows.
+
+### 15.2 What is kept is who and when, never what was said
+
+- **Decision:** for each such conversation the firm keeps its subject, the addresses in it, who of the firm sent in it (4.5), its Message-ID headers, a count and two times (`rules.Summarise`). No body. The Conversations screen reads the emails from Gmail when a person opens a matter, as the review screen does.
+- **Why:** PRD section 8: the database holds no copy of the firm's correspondence. A copy could also disagree with Gmail.
+- **No name from an email is kept or shown.** The name and the role beside an address come from Clio's contacts of the matter or from the firm's users.
+- **An address the firm sent from is the firm's own,** also a send-as alias that no user has. The proof is the message's: Gmail's SENT label (`rules.SentByFirm`). Seen on 29 December 2026 with a real mailbox: an alias counted as somebody outside, so the dialog for one new conversation offered the firm's own alias as a person to write to, and the alias counted as an outside person the conversations had in common. A summary is only written again when a message arrives, so migration `0810` put the existing ones right from what they hold themselves: an address under `senders` is one the firm sent from.
+
+### 15.3 Every matter with two or more conversations is listed, sorted by how much they overlap
+
+- **Decision (the owner's, 29 December 2026):** the screen lists every open matter with two or more conversations. I advised listing only the overlaps, because several conversations on one matter are normal; the owner chose the full list. So it is sorted (`rules.Overlap`): *high* when two conversations that are going on are with the same outside person and were written from different mailboxes or by different people of the firm, *medium* when they are with the same person, *low* when they are with different people.
+- **Two "unknown" senders count as different people:** nothing proves they are the same.
+- **Closed and dead matters are left out.**
+- **Nothing is stored about the overlap.** It is worked out from the summaries each time the list is read.
+
+### 15.4 What a person can say, and what brings a matter back
+
+- **Decision:** reviewed, keep separate, open again (`matter_conversations`), and for single conversations "not this matter's", which takes the conversation off the matter for good. Each is in the audit log, without a word of the emails.
+- **A matter that was reviewed or kept separate is open again when another conversation joins it.** The row keeps how many conversations the matter had at the decision; one more, and the list shows it as open. No job is needed for that.
+- **Nothing here changes Gmail.**
+
+### 15.5 The same conversation in two mailboxes is one
+
+- **Decision:** two rows whose Message-ID headers overlap are the same conversation seen from two mailboxes of the firm (`rules.Conversations`). It is counted and shown once, and the page names the other mailbox.
+- **Why:** Gmail's own ids differ in every mailbox. Without this, a conversation with two of the firm's addresses in it would always look like two.
+
+### 15.6 The mailbox limits apply
+
+- **Decision:** a staff member who is limited to mailboxes (11.6) sees the conversations of those mailboxes. Of the others they get a number, nothing else. A matter with no conversation in a mailbox of theirs is not there for them: 404, as for a matter that does not exist. They cannot take a conversation of another mailbox off a matter.
+- **Access is by mailbox, not by matter.** The product does not read Clio's matter permissions.
+
+### 15.7 The context is the AI's summary, kept with the matter and shown only inside the product
+
+- **Decision:** on request the firm's AI writes what chosen conversations of a matter say (`ai.SummariseConversations`, job `conversation_context`). The text is kept in `matter_conversations` and shown on top of the matter's page, marked as written by AI.
+- **It is the one place where the database holds what emails say.** 15.2 and PRD section 8 keep email text out of the database. The context is a summary of it, in the model's words, and so it is as private as the email. It is kept because a slow model needs minutes, and a person must not have to wait on the page or pay for the same answer twice. A new request replaces it.
+- **It is never put into an email.** The people of the old conversations differ, and a summary of one conversation sent to the people of another tells them what they were not told. The owner asked for the context "on top in the dashboard", not in the email.
+- **The model reads only what can be relied on.** A message from outside without proof of its sender, or with text that a reader may not have seen, is left out, and the page says how many were (the same rule as for every other AI task, 3.1). Drafts are left out.
+- **The mailbox limits apply to it.** A person is shown the context only when they may see every conversation it was written from. Otherwise the API answers as if there were none.
+- **An answer is saved only for the request it was written for.** The job carries the ids of its conversations, and saves, or marks as failed, only while the matter still asks for exactly those. A model can take minutes. Without this, the answer to a request for conversations of two mailboxes could be saved after a colleague, limited to one of them, had asked for theirs alone, and be shown to them. (Found by the security review on 29 December 2026, before the feature was used.)
+- **Nothing depends on it.** With no AI set up, or a model that cannot answer, the page says so and the new conversation works without it.
+
+### 15.8 "Consolidate" means one new conversation, as a draft
+
+- **Decision (the owner's, 29 December 2026):** the word "merge" in the request was a slip. Gmail cannot join conversations. What staff get is one new conversation in a mailbox, to people they pick from the matter's conversations.
+- **The old conversations stay as they are.** Nothing is moved or copied into the new one: a copy of an old email in a mailbox would be an email that was never sent.
+- **Only people who are already in the chosen conversations can be written to.** The API takes no other address, so a typing mistake or a changed request cannot add a stranger. The mailbox must be one of the firm's that the person may use.
+- **One email shows everyone who the others are.** When the chosen people were never in one conversation together, the confirmation warns. The product does not stop it: only the firm knows whether its client, the other side's attorney and the bank may see each other's addresses.
+- **The text is the person's own.** The product proposes two sentences and adds the firm's closing line and footer (`rules.NewConversationEmail`). The AI writes none of it.
+- **Created once.** `ledger.Do` with a key made of the matter and the moment of the request (`rules.NewConversationKey`), inside business hours. A mailbox without the label Email Replies gets no draft, as everywhere (6.2).
+- **Followed until a person acts.** The sweep (`conversations_sweep`) asks Gmail for the draft every two minutes. Sent: the status is "Consolidation completed", the label goes on the sent email, and the conversation is the matter's (`new_conversation`). Deleted: the request ends and the matter counts as reviewed, because a person decided.
+- **Known limits.** Gmail cannot be asked whether the draft exists before it is created, so a worker that dies between Gmail's answer and our record leaves a second draft: a person sees both and sends one. A draft that was changed and sent within one sweep may be in a conversation the product never heard of, and then counts as deleted; the mailbox check still notes the sent email under its matter. Neither was seen with a real mailbox.

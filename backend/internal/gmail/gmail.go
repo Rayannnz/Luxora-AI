@@ -44,6 +44,12 @@ type Client interface {
 	// The adapter sets the subject and the reply headers from replyTo. Nothing is sent.
 	CreateReplyDraft(ctx context.Context, replyTo core.Message, to, cc []core.Address, body string) (Draft, error)
 
+	// CreateDraft creates a draft that begins a new conversation: it answers no message. Nothing
+	// is sent, and this package cannot send it later for anyone but internal/drafts. It is for
+	// the one email a person asks for by name: one new conversation with the people of a
+	// matter's earlier conversations (PRD FR-17).
+	CreateDraft(ctx context.Context, to, cc []core.Address, subject, body string) (Draft, error)
+
 	// UpdateDraft replaces the text of an existing draft. The draft keeps its id; its
 	// message id changes.
 	UpdateDraft(ctx context.Context, draftID string, replyTo core.Message, to, cc []core.Address, body string) (Draft, error)
@@ -115,9 +121,14 @@ var (
 	ErrNotFound = errors.New("gmail: not found")
 )
 
-// RateLimitError means Gmail asked us to slow down.
-type RateLimitError struct{ RetryAfter time.Duration }
+// RateLimitError means Gmail asked us to slow down. Limit says which of its limits that was, in
+// code words: the status and Google's reason, and "too many at once" for the limit on requests
+// that run at the same time for one mailbox. It is for the log, so that nobody has to guess.
+type RateLimitError struct {
+	RetryAfter time.Duration
+	Limit      string
+}
 
 func (e *RateLimitError) Error() string {
-	return fmt.Sprintf("gmail: rate limited, retry after %s", e.RetryAfter)
+	return fmt.Sprintf("gmail: rate limited (%s), retry after %s", e.Limit, e.RetryAfter)
 }

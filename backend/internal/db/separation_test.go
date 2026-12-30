@@ -32,6 +32,11 @@ var oneOfEach = []struct{ table, insert string }{
 	{"daily_runs", `insert into daily_runs (firm_id, run_date) values ($1, '2026-12-23')`},
 	{"follow_up_groups", `insert into follow_up_groups (firm_id, daily_run_id, position, provider_matter_id, person, provider_task_ids) select $1, id, 1, '9101', '{}', '{9201}' from daily_runs where firm_id = $1`},
 	{"off_topic_replies", `insert into off_topic_replies (firm_id, provider_thread_id, provider_message_id) values ($1, 't', 'm')`},
+	{"matter_threads", `insert into matter_threads (firm_id, integration_id, provider_thread_id, matter_id, link_method, link_confidence)
+		select $1, (select id from integrations where firm_id = $1 limit 1), 't', (select id from matters where firm_id = $1 limit 1), 'chosen', 1`},
+	{"matter_conversations", `insert into matter_conversations (firm_id, matter_id) select $1, (select id from matters where firm_id = $1 limit 1)`},
+	{"user_mailboxes", `insert into user_mailboxes (firm_id, user_id, integration_id)
+		select $1, (select id from users where firm_id = $1 limit 1), (select id from integrations where firm_id = $1 limit 1)`},
 	{"review_items", `insert into review_items (firm_id, kind, title, reason) values ($1, 'manual', 'Look', 'Unclear')`},
 	{"approvals", `insert into approvals (firm_id, review_item_id, reviewer_id, decision) select $1, r.id, u.id, 'approve' from review_items r, users u where r.firm_id = $1 and u.firm_id = $1`},
 	{"action_executions", `insert into action_executions (firm_id, action_type, target_provider, idempotency_key) values ($1, 'clio.create_task', 'clio', 'k')`},
@@ -200,7 +205,8 @@ func TestNoRowCanPointAtAnotherFirmsRow(t *testing.T) {
 	if _, err := d.Owner.Exec(ctx, strings.ReplaceAll(`
 		update email_messages set provider_message_id = 'm2' where firm_id = 'OTHER'; update follow_up_groups set position = 2 where firm_id = 'OTHER';
 		update gmail_labels set label_name = 'Task Draft (Clio)' where firm_id = 'OTHER'; update matter_contacts set role = 'Client' where firm_id = 'OTHER';
-		update matter_custom_fields set field_id = '2' where firm_id = 'OTHER'`, "OTHER", other)); err != nil {
+		update matter_custom_fields set field_id = '2' where firm_id = 'OTHER'; update matter_threads set provider_thread_id = 't2' where firm_id = 'OTHER'`,
+		"OTHER", other)); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := d.Owner.Query(ctx, `
@@ -297,13 +303,41 @@ func TestTheProgramCannotSwitchSeparationOff(t *testing.T) {
 	}
 }
 
+// The one way to delete audit lines is the reset's function (migration 0800). It runs with the
+// owner's rights, which no row-level security holds back, so its own condition must keep it to
+// the caller's firm, and without a firm it must remove nothing.
+func TestAResetEmptiesOnlyTheOwnAuditLog(t *testing.T) {
+	ctx := context.Background()
+	d, own, _ := twoFirms(t)
+	lines := func() []string {
+		return text(t, d, "select f.name || '=' || count(a.id) from firms f left join audit_events a on a.firm_id = f.id group by f.name order by 1")
+	}
+	var gone int64
+	if err := d.App.QueryRow(ctx, "select clear_audit_events()").Scan(&gone); err != nil || gone != 0 {
+		t.Errorf("without a firm: %d lines removed, %v", gone, err)
+	}
+	if got := lines(); !slices.Equal(got, []string{"Other=1", "Own=1"}) {
+		t.Fatalf("before: %v", got)
+	}
+	err := db.WithFirm(ctx, d.App, own, func(tx pgx.Tx) error { return tx.QueryRow(ctx, "select clear_audit_events()").Scan(&gone) })
+	if err != nil || gone != 1 {
+		t.Errorf("the own firm: %d lines removed, %v", gone, err)
+	}
+	if got := lines(); !slices.Equal(got, []string{"Other=1", "Own=0"}) {
+		t.Errorf("after: %v", got)
+	}
+}
+
 // SECURITY.md lists the functions that cross firms. A new one must be added there and here, and
 // only the program's role may call them.
 func TestOnlyTheKnownFunctionsCrossFirms(t *testing.T) {
 	d := dbtest.New(t)
 	got := text(t, d, `select p.proname || ' public=' || has_function_privilege('public', p.oid, 'execute') || ' app=' || has_function_privilege('luxora_app', p.oid, 'execute')
 		from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prosecdef order by 1`)
-	want := []string{"auth_find_user public=false app=true", "auth_use_session public=false app=true", "system_firms public=false app=true"}
+	// clear_audit_events has the owner's rights for another reason: the program's role may not
+	// delete an audit line. It stays within the caller's firm (TestAResetEmptiesOnlyTheOwnAuditLog).
+	want := []string{"auth_find_user public=false app=true", "auth_use_session public=false app=true",
+		"clear_audit_events public=false app=true", "system_firms public=false app=true"}
 	if !slices.Equal(got, want) {
 		t.Errorf("functions with the owner's rights:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}

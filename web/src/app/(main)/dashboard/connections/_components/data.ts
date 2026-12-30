@@ -15,9 +15,14 @@ const connectionSchema = z.object({
   /** When the system last read from this account without an error. */
   lastCheckedAt: timestampSchema.nullable(),
   checkedEvery: z.string(),
-  /** True for the one mailbox that reminders are sent from. */
-  sendsReminders: z.boolean(),
-  /** Whether the API lets this mailbox be removed: only one that was never connected and sends no reminders. */
+  /** True for the one mailbox that reminders are written in for every matter that no other mailbox handles. */
+  isDefault: z.boolean(),
+  /** The Clio matter fields this mailbox handles: a matter with Yes in one of them is followed up from here. */
+  handlesFields: z.array(z.string()),
+  /** What the system may send from this mailbox without a person (PRD FR-09). Both are off until switched on. */
+  sendReminders: z.boolean(),
+  sendAnswers: z.boolean(),
+  /** Whether the API lets this mailbox be deleted with its data: one that is not connected, and the default only while no other is connected. */
   canRemove: z.boolean(),
 });
 
@@ -26,7 +31,7 @@ export type ConnectionStatus = Connection["status"];
 
 export const connectionsSchema = z.object({
   connections: z.array(connectionSchema),
-  /** Whether the two labels the system applies exist in the mailbox that reminders are sent from. */
+  /** Whether the two labels the system applies exist in each mailbox that reminders are written in. */
   labels: z.array(z.object({ label: gmailLabelSchema, found: z.boolean(), mailbox: z.string() })),
 });
 

@@ -69,7 +69,8 @@ export const PREFERENCE_REGISTRY = {
 
   font: definePreference({
     values: fontKeys,
-    defaultValue: "geist",
+    // The font of the Figma sign-in design (DECISIONS.md 10.1).
+    defaultValue: "inter",
     persistence: "client-cookie",
     attribute: "data-font",
   }),

@@ -9,6 +9,9 @@
 //   - A job that may not act yet (outside business hours, AI limit reached) returns
 //     river.JobSnooze. Snoozing does not use up an attempt.
 //   - Work must be safe to run twice: check the execution ledger (action_executions) first.
+//   - A job whose row is gone has nothing left to do: it returns nil, not an error. A reset of
+//     the firm's data or a deleted mailbox removes rows under a job that is waiting or was
+//     running (DECISIONS.md 8.6).
 //   - A job is cancelled after JobTimeout. One that may run longer (a slow local AI model,
 //     paging through Clio at 50 requests a minute) says so with a Timeout method on its worker.
 //     Prefer many short jobs to one long one: a restart then repeats little.

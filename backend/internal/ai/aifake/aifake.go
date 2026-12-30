@@ -178,6 +178,15 @@ func builtin(r Request) string {
 		return "{}"
 	}
 	last := len(ids) - 1
+	if r.SchemaName == "matter_context" {
+		out, _ := json.Marshal(map[string]any{
+			"summary": "The firm asked the other side for documents in these conversations and reminded them. " +
+				"This is the stand-in model, which does not read the emails: a real model says here who asked for what, what was answered and what was agreed.",
+			"open_points": []string{"Whether the firm's latest request was answered."},
+			"evidence":    []string{ids[last]},
+		})
+		return string(out)
+	}
 	answer := map[string]any{
 		"evidence": []string{ids[last]}, "missing_or_conflicting": []string{},
 		"confidence": 0.9, "requires_human_review": false, "text": "",

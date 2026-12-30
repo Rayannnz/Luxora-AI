@@ -1,6 +1,6 @@
 # Running Lexora
 
-Lexora watches a law firm's Clio tasks and Gmail, drafts follow-up reminders for staff to send, and queues for a person whatever it is unsure about. It sends email only where the firm's administrator switched that on in Settings, and it is off at first.
+Lexora watches a law firm's Clio tasks and Gmail, drafts follow-up reminders for staff to send, and queues for a person whatever it is unsure about. It sends email only from a mailbox for which the firm's administrator switched that on, and it is off at first.
 
 This guide is for the person who installs and runs it. All commands are run from the folder that holds `compose.yaml`. On Windows, run the `deploy/...` scripts in Git Bash.
 
@@ -165,7 +165,7 @@ What leaves the machine then: the parts of a conversation and the matter data th
 
 ## Automatic sending
 
-At first Lexora sends nothing: every email stops as a labelled draft in Gmail. An administrator can switch sending on under **Settings** > **Automatic sending**, separately for follow-up reminders and for answers to incoming email.
+At first Lexora sends nothing: every email stops as a labelled draft in Gmail. An administrator can switch sending on for each mailbox by itself: **Connections**, the mailbox's card, **Sending**. There are two switches, for follow-up reminders and for answers to incoming email. One mailbox can send while another keeps every email as a draft.
 
 - A reminder is then sent as soon as it is written, when the conversation names the matter or the client and the AI was sure about it. Otherwise it stays a draft, and the daily report says why.
 - An answer is sent only when every check passed. One with a doubt stays a draft, and approving its item on the Review screen sends it.

@@ -52,6 +52,11 @@ type collection struct {
 	problems []problem
 	groups   []rules.FollowUpGroup
 	matters  map[string]core.Matter
+	// mailboxOf is our id of the mailbox each matter is followed up from, by Clio's id of the
+	// matter. "" when the firm has no default mailbox.
+	mailboxOf map[string]string
+	// callAfter is the firm's number of reminder days before a call (core.Firm.ReminderDays).
+	callAfter int
 }
 
 // problem is a follow-up task that gets no group.
@@ -68,9 +73,15 @@ func (w *collectWorker) Work(ctx context.Context, job *river.Job[CollectArgs]) e
 		if firm, err = db.LoadFirm(ctx, tx); err != nil {
 			return err
 		}
-		r, err = lockRun(ctx, tx, job.Args.RunID)
+		if r, err = lockRun(ctx, tx, job.Args.RunID); errors.Is(err, pgx.ErrNoRows) {
+			return errGone
+		}
 		return err
 	})
+	if errors.Is(err, errGone) {
+		w.Log.Info("the day is gone, nothing to compare", "firm_id", job.Args.FirmID, "run_id", job.Args.RunID)
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -118,7 +129,7 @@ func (w *collectWorker) Work(ctx context.Context, job *river.Job[CollectArgs]) e
 }
 
 func (w *collectWorker) collect(ctx context.Context, firm core.Firm, r run) (collection, error) {
-	c := collection{report: newReport(), matters: map[string]core.Matter{}}
+	c := collection{report: newReport(), matters: map[string]core.Matter{}, mailboxOf: map[string]string{}, callAfter: firm.ReminderDays}
 	_, loc, today, err := w.openHours(firm)
 	if err != nil {
 		return c, err
@@ -166,6 +177,7 @@ func (w *collectWorker) collect(ctx context.Context, firm core.Firm, r run) (col
 	// address in Clio, so the contacts of its matter are asked for again at every check and not
 	// taken from what an earlier check of the day read. That is one request for each such matter.
 	noConversation := map[string]bool{}
+	var mailboxes []rules.Mailbox
 	err = w.inFirm(ctx, firm.ID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, "select provider_matter_id from follow_up_groups where daily_run_id = $1 and provider_thread_id is null", r.id)
 		if err != nil {
@@ -175,6 +187,10 @@ func (w *collectWorker) collect(ctx context.Context, firm core.Firm, r run) (col
 		for _, id := range matters {
 			noConversation[id] = true
 		}
+		if err != nil {
+			return err
+		}
+		mailboxes, err = firmMailboxes(ctx, tx)
 		return err
 	})
 	if err != nil {
@@ -186,16 +202,25 @@ func (w *collectWorker) collect(ctx context.Context, firm core.Firm, r run) (col
 	fresh := map[string]bool{} // read from Clio by this check
 	for _, t := range followUps {
 		matter := c.matters[t.MatterProviderID] // the zero Matter when Clio did not return it
-		why := rules.MatterExclusion(firm, matter)
+		mailbox, why, routeErr := rules.FollowUpMailbox(firm, matter, mailboxes)
 		if skip, detail := excluded(why); skip {
 			c.report.Counts.FollowUpsSkipped++
+			share(&c.report, mailbox).Counts.FollowUpsSkipped++
 			c.problems = append(c.problems, problem{taskID: t.ProviderID, exception: core.ReportException{
-				Kind: "excluded_matter", Matter: matterLabel(matter), Task: oneLine(t.Name), Detail: detail}})
+				Kind: "excluded_matter", Matter: matterLabel(matter), Task: oneLine(t.Name), Detail: detail, MailboxID: mailbox}})
 			continue
 		} else if detail != "" {
-			c.manual(t, matter, "missing_clio_data", "The matter of a follow-up task could not be used", detail)
+			c.manual(t, matter, mailbox, "missing_clio_data", "The matter of a follow-up task could not be used", detail)
 			continue
 		}
+		var unclear *rules.ReviewError
+		if errors.As(routeErr, &unclear) {
+			c.manual(t, matter, mailbox, "missing_clio_data", unclearMailbox, unclear.Reason)
+			continue
+		}
+		// With no default mailbox (rules.ErrNoDefaultMailbox) the follow-up is kept without one,
+		// and says so when it is looked at.
+		c.mailboxOf[matter.ProviderID] = mailbox
 		id := matter.ProviderID
 		if _, read := contacts[id]; !read {
 			since := r.queuedAt
@@ -217,7 +242,7 @@ func (w *collectWorker) collect(ctx context.Context, firm core.Firm, r run) (col
 			person, err = rules.IdentifyPerson(firm, t.Name, matter, contacts[id])
 		}
 		if errors.As(err, &review) {
-			c.manual(t, matter, "person_unclear", "It is unclear who a follow-up task is about", review.Reason)
+			c.manual(t, matter, mailbox, "person_unclear", "It is unclear who a follow-up task is about", review.Reason)
 			continue
 		}
 		if err != nil {
@@ -264,6 +289,19 @@ func (w *collectWorker) contacts(ctx context.Context, client clio.Client, firmID
 	})
 }
 
+const unclearMailbox = "It is unclear which mailbox handles a follow-up task"
+
+// firmMailboxes lists the firm's Gmail mailboxes, for deciding which one a matter belongs to. A
+// mailbox that is not connected still claims its matters: the follow-up then says that the
+// mailbox must be connected, where the default mailbox would start a second conversation.
+func firmMailboxes(ctx context.Context, tx pgx.Tx) ([]rules.Mailbox, error) {
+	rows, err := tx.Query(ctx, "select id::text, name, is_default, handles_fields from integrations where provider = 'gmail' order by name, id")
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[rules.Mailbox])
+}
+
 // savedContacts returns the contacts we hold for a matter, when read since the given moment.
 func savedContacts(ctx context.Context, tx pgx.Tx, matterID string, since time.Time) ([]core.Contact, error) {
 	rows, err := tx.Query(ctx, `
@@ -288,7 +326,7 @@ func excluded(why rules.Exclusion) (skip bool, detail string) {
 	case rules.ExcludedDead:
 		return true, "Skipped: the matter's DEAD field is Yes."
 	case rules.ExcludedBankClosing:
-		return true, "Skipped: bank-closing matters wait for the firm to confirm the mailbox."
+		return true, "Skipped: no mailbox is set to handle bank-closing matters. An administrator can choose one on the Connections page."
 	case rules.ExcludedNoMatter:
 		return false, "The task has no matter, or Clio did not return its matter."
 	}
@@ -296,15 +334,17 @@ func excluded(why rules.Exclusion) (skip bool, detail string) {
 }
 
 // manual queues a task for a person. It counts as kept: the check did reach a result for it.
-func (c *collection) manual(t core.Task, matter core.Matter, kind, title, reason string) {
+// mailboxID is our id of the mailbox the task's matter is followed up from, or "".
+func (c *collection) manual(t core.Task, matter core.Matter, mailboxID, kind, title, reason string) {
 	c.report.Counts.FollowUpsKept++
+	share(&c.report, mailboxID).Counts.FollowUpsKept++
 	label := matterLabel(matter)
 	c.problems = append(c.problems, problem{
 		taskID:    t.ProviderID,
-		exception: core.ReportException{Kind: kind, Matter: label, Task: oneLine(t.Name), Detail: reason},
+		exception: core.ReportException{Kind: kind, Matter: label, Task: oneLine(t.Name), Detail: reason, MailboxID: mailboxID},
 		review: &store.ReviewItem{
 			Kind: "manual", Title: title, Reason: reason, DedupeKey: "followup:" + kind + ":task:" + t.ProviderID,
-			DueStatus: rules.Classify(t, c.today),
+			IntegrationID: mailboxID, DueStatus: rules.Classify(t, c.today),
 			Payload: core.ReviewPayload{MatterLabel: label, TaskName: oneLine(t.Name),
 				Evidence: []core.ReviewEvidence{taskEvidence(t)}},
 		},
@@ -322,12 +362,20 @@ func taskEvidence(t core.Task) core.ReviewEvidence {
 	return core.ReviewEvidence{Source: "Clio", Reference: t.ProviderID, Description: text + "."}
 }
 
-// fingerprint is what Clio says about a group. While it stays the same, a finished group has
-// nothing new to be looked at for, until a message arrives.
-func fingerprint(g rules.FollowUpGroup, matter core.Matter) (string, error) {
+// fingerprint is what Clio says about a group, and after how many reminder days the firm calls.
+// While it stays the same, a finished group has nothing new to be looked at for, until a message
+// arrives. So a changed task in Clio, and a changed number in Settings, have every follow-up it
+// concerns looked at again at the next check.
+func fingerprint(g rules.FollowUpGroup, matter core.Matter, mailboxID string, callAfter int) (string, error) {
 	tasks := slices.Clone(g.Tasks)
 	slices.SortFunc(tasks, func(a, b core.Task) int { return cmp.Compare(a.ProviderID, b.ProviderID) })
-	body, err := json.Marshal([]any{g.Person, tasks, matter})
+	parts := []any{g.Person, tasks, matter, mailboxID}
+	// The usual number is left out, so that the stamps written before the number could be chosen
+	// still fit and an upgrade does not have every follow-up looked at again.
+	if callAfter != rules.DefaultReminderDays {
+		parts = append(parts, callAfter)
+	}
+	body, err := json.Marshal(parts)
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:]), err
 }
@@ -376,7 +424,7 @@ func (w *collectWorker) save(ctx context.Context, firmID, runID string, c collec
 
 		seen := []string{}
 		for _, g := range c.groups {
-			id, err := queueGroup(ctx, tx, firmID, runID, g, c.matters[g.MatterID])
+			id, err := queueGroup(ctx, tx, firmID, runID, g, c.matters[g.MatterID], c.mailboxOf[g.MatterID], c.callAfter)
 			if err != nil {
 				return err
 			}
@@ -405,9 +453,10 @@ func (w *collectWorker) save(ctx context.Context, firmID, runID string, c collec
 }
 
 // queueGroup adds the group to the day, or finds it there, and queues it when there is a reason
-// to look: it is new, Clio says something else about it than last time, or its last look
-// failed. It returns our id of the group.
-func queueGroup(ctx context.Context, tx pgx.Tx, firmID, runID string, g rules.FollowUpGroup, matter core.Matter) (string, error) {
+// to look: it is new, Clio says something else about it than last time, its mailbox changed, or
+// its last look failed. It returns our id of the group. mailboxID is our id of the mailbox the
+// matter is followed up from, or "".
+func queueGroup(ctx context.Context, tx pgx.Tx, firmID, runID string, g rules.FollowUpGroup, matter core.Matter, mailboxID string, callAfter int) (string, error) {
 	taskIDs := make([]string, len(g.Tasks))
 	for i, t := range g.Tasks {
 		taskIDs[i] = t.ProviderID
@@ -416,7 +465,7 @@ func queueGroup(ctx context.Context, tx pgx.Tx, firmID, runID string, g rules.Fo
 	if err != nil {
 		return "", err
 	}
-	stamp, err := fingerprint(g, matter)
+	stamp, err := fingerprint(g, matter, mailboxID, callAfter)
 	if err != nil {
 		return "", err
 	}
@@ -429,10 +478,10 @@ func queueGroup(ctx context.Context, tx pgx.Tx, firmID, runID string, g rules.Fo
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		err = tx.QueryRow(ctx, `
-			insert into follow_up_groups (firm_id, daily_run_id, position, provider_matter_id, person_key, person, provider_task_ids, fingerprint)
+			insert into follow_up_groups (firm_id, daily_run_id, position, provider_matter_id, person_key, person, provider_task_ids, fingerprint, integration_id)
 			values (current_firm(), $1, (select coalesce(max(position), -1) + 1 from follow_up_groups where daily_run_id = $1),
-				$2, $3, $4, $5, $6)
-			returning id::text`, runID, g.MatterID, g.Person.Key(), person, taskIDs, stamp).Scan(&id)
+				$2, $3, $4, $5, $6, nullif($7, '')::uuid)
+			returning id::text`, runID, g.MatterID, g.Person.Key(), person, taskIDs, stamp, mailboxID).Scan(&id)
 		if err != nil {
 			return "", err
 		}
@@ -440,8 +489,15 @@ func queueGroup(ctx context.Context, tx pgx.Tx, firmID, runID string, g rules.Fo
 	case err != nil:
 		return "", err
 	case last == nil || *last != stamp:
-		if _, err := tx.Exec(ctx, "update follow_up_groups set person = $2, provider_task_ids = $3, fingerprint = $4 where id = $1",
-			id, person, taskIDs, stamp); err != nil {
+		// A follow-up that has its reminder draft today keeps its mailbox until tomorrow: a
+		// second draft from another mailbox would be a second reminder. Without one it moves,
+		// and forgets the conversation it had in the old mailbox.
+		if _, err := tx.Exec(ctx, `
+			update follow_up_groups set person = $2, provider_task_ids = $3, fingerprint = $4,
+				integration_id = case when draft_id is null then nullif($5, '')::uuid else integration_id end,
+				provider_thread_id = case when draft_id is null and integration_id is distinct from nullif($5, '')::uuid then null else provider_thread_id end,
+				thread_tied = thread_tied and not (draft_id is null and integration_id is distinct from nullif($5, '')::uuid)
+			where id = $1`, id, person, taskIDs, stamp, mailboxID); err != nil {
 			return "", err
 		}
 		return id, again(ctx, tx, firmID, id, true)

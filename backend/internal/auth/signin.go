@@ -116,7 +116,11 @@ func (s *Service) FinishSignIn(ctx context.Context, code, state, sealed string) 
 	var session string
 	err = db.WithFirm(ctx, s.pool, user.FirmID, func(tx pgx.Tx) error {
 		// One statement ties a first sign-in to the Google account and checks every later one.
-		tied, err := tx.Exec(ctx, `update users set google_subject = $2, last_sign_in_at = $3
+		//
+		// A firm that was accepted with a password is not accepted by this person: an administrator
+		// set that password, and could have answered in their place. They are asked themselves, once.
+		tied, err := tx.Exec(ctx, `update users set google_subject = $2, last_sign_in_at = $3,
+				joined_at = case when joined_with_password then null else joined_at end, joined_with_password = false
 			where id = $1 and role <> 'none' and coalesce(google_subject, $2) = $2`, user.ID, id.Subject, s.clock.Now())
 		if err != nil {
 			return err
@@ -126,7 +130,7 @@ func (s *Service) FinishSignIn(ctx context.Context, code, state, sealed string) 
 		if tied.RowsAffected() == 0 {
 			event.ActorID, event.ActorName, event.Type = "", "", "user.sign_in_refused"
 			event.Summary = "A sign-in for " + user.Name + " was refused, because it came from a different Google account than before."
-		} else if session, err = s.startSession(ctx, tx, user.ID); err != nil {
+		} else if session, err = s.startSession(ctx, tx, user.ID, false); err != nil {
 			return err
 		}
 		return audit.Record(ctx, tx, event)

@@ -9,7 +9,6 @@ import {
   type ClioValues,
   type EmailFormatValues,
   type SavedBusinessHours,
-  type SendingValues,
   WEEKDAYS,
 } from "./schema";
 
@@ -72,9 +71,8 @@ export const settingsSchema = z.object({
     signOffLine: z.string(),
     footer: z.string(),
     followUpTaskRule: z.string(),
+    reminderDays: z.number(),
   }) satisfies z.ZodType<EmailFormatValues>,
-  /** What the system may send without a person. Both are off until an administrator switches them on. */
-  sending: z.object({ reminders: z.boolean(), answers: z.boolean() }) satisfies z.ZodType<SendingValues>,
   clio: z.object({
     lawFirmName: z.string(),
     lawFirmEmail: z.string(),

@@ -11,7 +11,7 @@ export default async function Page() {
   return (
     <div className="flex flex-col gap-4">
       <div className="space-y-1">
-        <h1 className="text-3xl tracking-tight">Audit log</h1>
+        <h1 className="text-3xl font-semibold tracking-tight">Audit log</h1>
         <p className="text-muted-foreground text-sm">
           Every decision and action, by people and by the system, newest first. Times are New York time. Sensitive
           content is left out of the details.

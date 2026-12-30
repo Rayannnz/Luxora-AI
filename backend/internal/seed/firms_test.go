@@ -84,7 +84,7 @@ func TestTheTrialFirmKeepsWhatItsAdministratorSet(t *testing.T) {
 		t.Errorf("users: %s", got)
 	}
 	// The mailbox is a real one, so nobody but its owner can connect it.
-	if got := one(t, d, "select string_agg(provider || ' ' || status || ' ' || sends_reminders, ', ' order by provider) from integrations"); got != "clio connected false, gmail not_connected true" {
+	if got := one(t, d, "select string_agg(provider || ' ' || status || ' ' || is_default, ', ' order by provider) from integrations"); got != "clio connected false, gmail not_connected true" {
 		t.Errorf("connections: %s", got)
 	}
 	if got := one(t, d, "select count(*) || ' ' || string_agg(version || ' ' || active || ' ' || (length(body) > 20), ',') from instruction_versions"); got != "1 1 true true" {

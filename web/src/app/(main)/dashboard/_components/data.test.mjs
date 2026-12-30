@@ -5,11 +5,18 @@ import { authorizationSchema, sessionSchema } from "../../../../lib/sign-in-sche
 import { visibleItems } from "../../../../navigation/sidebar/sidebar-items.ts";
 import { auditEventsSchema, getAuditEvents } from "../audit-log/_components/data.ts";
 import { connectionsSchema, getConnections } from "../connections/_components/data.ts";
+import {
+  conversationDetailSchema,
+  conversationsSchema,
+  getConversation,
+  getConversations,
+} from "../conversations/_components/data.ts";
 import { dailyReportSchema, getDailyReport } from "../daily-report/_components/data.ts";
 import { failedJobsSchema, getFailedJobs } from "../failed-jobs/_components/data.ts";
 import { getReviewItem, getReviewItems, reviewItemSchema, reviewItemsSchema } from "../review/_components/data.ts";
 import { aiModelsSchema, getSettings, settingsSchema } from "../settings/_components/data.ts";
 import { getUsers, usersSchema } from "../users/_components/data.ts";
+import { getMailboxes, mailboxesSchema } from "./mailbox.ts";
 import { getMe, meSchema } from "./me.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -35,7 +42,8 @@ let asked;
 const api = createServer((request, response) => {
   asked = request.url;
   const route = routes.find(({ method, path }) => method === request.method && path === request.url);
-  const stub = route?.stub ?? (request.url === "/v1/review-items/R-1042" ? "review-item.json" : undefined);
+  const one = { "/v1/review-items/R-1042": "review-item.json", "/v1/conversations/m-1": "conversation.json" };
+  const stub = route?.stub ?? one[request.url];
   if (failure) response.writeHead(failure.status).end(JSON.stringify({ error: { message: "No.", ...failure } }));
   else if (stub) response.writeHead(200).end(JSON.stringify(contract(stub)));
   else response.writeHead(404).end();
@@ -49,9 +57,12 @@ after(() => api.close());
 test("each screen shows the answer of its own endpoint, unchanged", async () => {
   const screens = {
     "me.json": getMe,
+    "mailboxes.json": getMailboxes,
     "daily-report.json": getDailyReport,
     "review-items.json": getReviewItems,
     "review-item.json": () => getReviewItem("R-1042"),
+    "conversations.json": getConversations,
+    "conversation.json": () => getConversation("m-1"),
     "connections.json": getConnections,
     "settings.json": getSettings,
     "users.json": getUsers,
@@ -97,6 +108,7 @@ test("the navigation hides from staff exactly the screens whose data the API ref
   const endpoints = {
     "/dashboard/daily-report": "/v1/daily-report",
     "/dashboard/review": "/v1/review-items",
+    "/dashboard/conversations": "/v1/conversations",
     "/dashboard/connections": "/v1/connections",
     "/dashboard/settings": "/v1/settings",
     "/dashboard/users": "/v1/users",
@@ -149,8 +161,14 @@ const REVIEW = {
     "model",
     "draft",
     "proposedChange",
+    "mailboxId",
+    "thread[].sentBy",
   ],
-  closed: ["kind", "dueStatus", "label", "createdAt", "thread[].sentAt", "evidence[].source"],
+  closed: ["kind", "dueStatus", "label", "createdAt", "thread[].sentAt", "thread[].sentBy.how", "evidence[].source"],
+};
+const CONVERSATION = {
+  nullable: ["lastMessageAt"],
+  closed: ["lastMessageAt", "confidence", "status", "senders[].how"],
 };
 const inList = ({ nullable, closed }) => ({
   nullable: nullable.map((name) => `[].${name}`),
@@ -165,6 +183,7 @@ const allowed = {
   "authorization.json": [authorizationSchema, { closed: ["url"] }],
   "session.json": [sessionSchema, {}],
   "me.json": [meSchema, { closed: ["role"] }],
+  "mailboxes.json": [mailboxesSchema, { nullable: ["[].account"], closed: ["[].status"] }],
   "users.json": [usersSchema, { nullable: ["[].lastSignInAt"], closed: ["[].role", "[].lastSignInAt"] }],
   "audit-events.json": [auditEventsSchema, { closed: ["[].createdAt", "[].actorType"] }],
   "failed-jobs.json": [failedJobsSchema, { closed: ["[].failedAt"] }],
@@ -187,6 +206,30 @@ const allowed = {
         "reminders[].label",
         "callTasks[].state",
         "exceptions[].kind",
+      ],
+    },
+  ],
+  "conversations.json": [conversationsSchema, inList(CONVERSATION)],
+  "conversation.json": [
+    conversationDetailSchema,
+    {
+      nullable: [
+        ...CONVERSATION.nullable,
+        "decidedAt",
+        "conversations[].firstMessageAt",
+        "conversations[].lastMessageAt",
+        "conversations[].thread[].sentBy",
+      ],
+      closed: [
+        ...CONVERSATION.closed,
+        "decidedAt",
+        "conversations[].firstMessageAt",
+        "conversations[].lastMessageAt",
+        "conversations[].senders[].how",
+        "conversations[].thread[].sentAt",
+        "conversations[].thread[].sentBy.how",
+        "context.state",
+        "newThread.state",
       ],
     },
   ],
@@ -293,7 +336,7 @@ test("a new firm can open its screens before anything is filled in", () => {
     ai: { ...settings.ai, endpoint: "", model: "" },
     aiEvaluations: [],
     businessHours: { ...settings.businessHours, days: [] },
-    emailFormat: empty(settings.emailFormat),
+    emailFormat: { ...empty(settings.emailFormat), reminderDays: 3 },
     clio: { ...empty(settings.clio), attorneyRoles: [], gmailPollSeconds: 60 },
     instructions: [],
   });

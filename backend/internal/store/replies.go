@@ -122,7 +122,19 @@ func SaveEmailMatch(ctx context.Context, tx pgx.Tx, m EmailMatch) (added bool, e
 	if err != nil {
 		return false, fmt.Errorf("store: saving the match of an email: %w", err)
 	}
-	return tag.RowsAffected() > 0, nil
+	if tag.RowsAffected() == 0 || m.MatterID == "" {
+		return false, nil
+	}
+	// The email's conversation is the matter's from now on (FR-17).
+	link := ThreadLink{MatterID: m.MatterID, Method: rules.MatchMethod(m.Method), Confidence: m.Confidence}
+	if m.Settled == MatchChosen {
+		link.Method, link.ByPerson = rules.MatchChosen, true
+	}
+	if err := tx.QueryRow(ctx, "select integration_id::text, provider_thread_id from email_messages where id = $1", m.EmailMessageID).
+		Scan(&link.IntegrationID, &link.ThreadID); err != nil {
+		return false, fmt.Errorf("store: reading the conversation of an email: %w", err)
+	}
+	return true, LinkThread(ctx, tx, link)
 }
 
 // ChosenMatch returns the match a person chose for an email. found is false when nobody did.
@@ -175,8 +187,7 @@ func FollowUpMatter(ctx context.Context, tx pgx.Tx, integrationID, threadID stri
 	err := tx.QueryRow(ctx, `
 		select min(g.provider_matter_id)
 		from follow_up_groups g
-		where g.provider_thread_id = $2
-		  and exists (select from integrations i where i.id = $1 and i.sends_reminders)
+		where g.provider_thread_id = $2 and g.integration_id = $1
 		having count(distinct g.provider_matter_id) = 1 and bool_or(g.thread_tied)`, integrationID, threadID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil

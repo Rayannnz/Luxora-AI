@@ -1,0 +1,23 @@
+[
+  {
+    "id": "gmail-closings",
+    "name": "Closings mailbox",
+    "account": "closings@example.com",
+    "status": "connected",
+    "isDefault": true
+  },
+  {
+    "id": "gmail-bank-closings",
+    "name": "Bank Closings mailbox",
+    "account": "bankclosings@example.com",
+    "status": "needs_reconnecting",
+    "isDefault": false
+  },
+  {
+    "id": "gmail-general",
+    "name": "General mailbox",
+    "account": null,
+    "status": "not_connected",
+    "isDefault": false
+  }
+]

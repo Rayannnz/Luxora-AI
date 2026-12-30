@@ -81,8 +81,14 @@ type group struct {
 	person   rules.Person
 	taskIDs  []string // Clio's
 
-	addresses    []string // the firm's own
-	mailboxes    []string // our ids of the mailboxes that send reminders
+	addresses []string // the firm's own
+	// mailboxID is our id of the mailbox this follow-up belongs to: the one that handles its
+	// matter, or the firm's default mailbox. "" when the firm has none. mailboxName is the
+	// firm's own name for it.
+	mailboxID, mailboxName string
+	mailboxes              []rules.Mailbox // every Gmail mailbox of the firm
+	// sending is what the administrator lets the system send from this follow-up's mailbox.
+	sending      store.Sending
 	instructions ai.Instructions
 	contacts     []core.Contact
 	others       []rules.MatchCandidate // every other matter we know
@@ -100,8 +106,10 @@ type result struct {
 	// the report. Our ids of the matter and the task are filled in when it is saved.
 	review *store.ReviewItem
 	events []event
-	// withdrawn are the dedupe keys of proposals that no longer stand: the person has replied.
+	// withdrawn are the dedupe keys of proposals that no longer stand: the person has replied,
+	// or (remindsOn) the firm has raised its number of reminder days and reminders go on.
 	withdrawn []string
+	remindsOn bool
 	// tookBack is true when this look removed the unsent reminder draft from Gmail.
 	tookBack bool
 }
@@ -116,6 +124,10 @@ type event struct {
 
 func (w *groupWorker) Work(ctx context.Context, job *river.Job[GroupArgs]) error {
 	g, err := w.load(ctx, job.Args)
+	if errors.Is(err, errGone) {
+		w.Log.Info("follow-up is gone, nothing to look at", "firm_id", job.Args.FirmID, "group_id", job.Args.GroupID)
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -150,9 +162,17 @@ func (w *groupWorker) Work(ctx context.Context, job *river.Job[GroupArgs]) error
 		return river.JobSnooze(0)
 	}
 	if wait, ok := waitFor(err); ok {
+		var limit *gmail.RateLimitError
+		if errors.As(err, &limit) {
+			w.Log.Info("follow-up waits for Gmail", "firm_id", g.firm.ID, "group_id", g.id, "limit", limit.Limit, "wait", wait.String())
+		}
 		return river.JobSnooze(wait)
 	}
-	if !permanent(err) && job.Attempt < job.MaxAttempts {
+	// An AI that cannot be reached is not asked again within minutes. Every attempt reads the
+	// person's conversations from Gmail before it comes to the AI, and with the AI's address
+	// wrong for a day that was 180 attempts an hour for nine follow-ups: Gmail then refused the
+	// review screen's own reads (29 December 2026). The next check looks again.
+	if !permanent(err) && !errors.Is(err, ai.ErrUnavailable) && job.Attempt < job.MaxAttempts {
 		return err
 	}
 
@@ -190,9 +210,15 @@ func (g *group) carry(res *result) {
 	if len(r.Reminders) == 0 && len(g.last.Reminders) > 0 && !res.tookBack {
 		r.Reminders, kept = g.last.Reminders, true
 	}
-	// A look that found an answer withdraws the proposal (res.withdrawn).
-	if len(r.CallTasks) == 0 && len(g.last.CallTasks) > 0 && len(res.withdrawn) == 0 {
-		r.CallTasks, kept = g.last.CallTasks, true
+	// A look that found an answer withdraws the proposal (res.withdrawn). So does one that
+	// reminds on because the firm raised its number of reminder days, but a call task that was
+	// created in Clio today, or was found open, stays a fact of the day.
+	if len(r.CallTasks) == 0 && len(g.last.CallTasks) > 0 {
+		for _, c := range g.last.CallTasks {
+			if len(res.withdrawn) == 0 || res.remindsOn && c.State != "proposed" {
+				r.CallTasks, kept = append(r.CallTasks, c), true
+			}
+		}
 	}
 	if kept {
 		// "Held back: staff engaged" is the line of a follow-up nothing else happened to today.
@@ -230,9 +256,15 @@ func (w *groupWorker) load(ctx context.Context, args GroupArgs) (*group, error) 
 		var person, last []byte
 		if err := tx.QueryRow(ctx, `
 			select g.daily_run_id::text, r.run_date, g.status, g.wanted, g.provider_matter_id, g.person, g.provider_task_ids,
-			       g.outcome, g.looked_at
-			from follow_up_groups g join daily_runs r on r.id = g.daily_run_id where g.id = $1`, g.id).
-			Scan(&g.runID, &g.runDate, &g.status, &g.wanted, &g.matterID, &person, &g.taskIDs, &last, &g.lookedAt); err != nil {
+			       g.outcome, g.looked_at, coalesce(g.integration_id::text, ''), coalesce(i.name, '')
+			from follow_up_groups g join daily_runs r on r.id = g.daily_run_id
+			left join integrations i on i.id = g.integration_id
+			where g.id = $1`, g.id).
+			Scan(&g.runID, &g.runDate, &g.status, &g.wanted, &g.matterID, &person, &g.taskIDs, &last, &g.lookedAt,
+				&g.mailboxID, &g.mailboxName); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errGone
+			}
 			return err
 		}
 		if last != nil {
@@ -247,11 +279,10 @@ func (w *groupWorker) load(ctx context.Context, args GroupArgs) (*group, error) 
 		if g.addresses, err = store.FirmAddresses(ctx, tx); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, "select id::text from integrations where provider = 'gmail' and sends_reminders")
-		if err != nil {
+		if g.mailboxes, err = firmMailboxes(ctx, tx); err != nil {
 			return err
 		}
-		if g.mailboxes, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+		if g.sending, err = store.MailboxSending(ctx, tx, g.mailboxID); err != nil {
 			return err
 		}
 		err = tx.QueryRow(ctx, "select version, body from instruction_versions where active").
@@ -316,10 +347,10 @@ func (g *group) process(ctx context.Context) (result, error) {
 	if err != nil {
 		return result{}, failed("Clio", err)
 	}
-	if len(g.mailboxes) != 1 {
-		return result{}, failed("Gmail", settingError("Exactly one mailbox must be chosen to send reminders, so no reminder was drafted. Choose it on the Connections page."))
+	if g.mailboxID == "" {
+		return result{}, failed("Gmail", settingError("No mailbox handles this matter and the firm has no default mailbox, so no reminder was drafted. Choose it on the Connections page."))
 	}
-	mailbox, err := g.Connectors.Gmail(ctx, g.firm.ID, g.mailboxes[0])
+	mailbox, err := g.Connectors.Gmail(ctx, g.firm.ID, g.mailboxID)
 	if err != nil {
 		return result{}, failed("Gmail", err)
 	}
@@ -402,7 +433,7 @@ func (g *group) process(ctx context.Context) (result, error) {
 
 	// The backend decides whether a reminder is due. The AI is asked only when there is a reply to
 	// judge or a text to write.
-	reminderDue := rules.Decide(found, rules.ResponseNone, engagement, len(history.Days)).Action == rules.ActionRemind &&
+	reminderDue := rules.Decide(found, rules.ResponseNone, engagement, len(history.Days), g.firm.ReminderDays).Action == rules.ActionRemind &&
 		drafted.IsZero() && g.reaches(found.LastSent) && !hasAnswer
 	judged := rules.ResponseNone
 	var answer *ai.FollowUpResult
@@ -452,7 +483,7 @@ func (g *group) process(ctx context.Context) (result, error) {
 	res := result{report: newReport(), events: g.history(thread.ID, history)}
 	res.report.Counts.FollowUpsKept = len(g.tasks)
 	res.report.Counts.FollowUpsSkipped = len(g.taskIDs) - len(g.tasks)
-	decision := rules.Decide(found, judged, engagement, len(history.Days))
+	decision := rules.Decide(found, judged, engagement, len(history.Days), g.firm.ReminderDays)
 	switch decision.Action {
 	case rules.ActionResponded:
 		g.responded(&res, thread, later, *answer)
@@ -490,6 +521,12 @@ func (g *group) process(ctx context.Context) (result, error) {
 		}
 		if decision.Action == rules.ActionCallTask {
 			return g.callTask(ctx, clioClient, res, thread.ID, history, answer)
+		}
+		// A call task that was proposed in this round still waits in Review when the firm has
+		// raised its number of reminder days since. Reminders go on, so the proposal goes: a
+		// person who approved it now would have staff call somebody who is still being reminded.
+		if key, err := rules.CallTaskKey(g.firm.ID, g.matterID, g.person, history.RoundStarted); err == nil {
+			res.withdrawn, res.remindsOn = append(res.withdrawn, callDedupe(key)), true
 		}
 		return g.remind(ctx, mailbox, clioClient, res, thread, found.LastSent, decision, history, drafted, answer, tied)
 	default:
@@ -554,13 +591,21 @@ func (g *group) reread(ctx context.Context, client clio.Client) (*result, error)
 			Person: personLabel(g.person), Evidence: "The task was completed, moved or changed in Clio since it was listed."})
 		return &res, nil
 	}
-	if skip, detail := excluded(rules.MatterExclusion(g.firm, g.matter)); skip {
+	// The same question the collector asked, with what Clio says now. This look stays in the
+	// mailbox the collector gave it: the next check moves a follow-up whose matter changed hands.
+	_, why, routeErr := rules.FollowUpMailbox(g.firm, g.matter, g.mailboxes)
+	if skip, detail := excluded(why); skip {
 		res.report.Counts.FollowUpsSkipped = len(g.taskIDs)
 		res.report.Exceptions = append(res.report.Exceptions, core.ReportException{Kind: "excluded_matter",
 			Matter: g.label(), Task: taskNames(g.tasks), Detail: detail})
 		return &res, nil
 	} else if detail != "" {
 		res = g.manual("missing_clio_data", "The matter of a follow-up task could not be used", detail, "")
+		return &res, nil
+	}
+	var unclear *rules.ReviewError
+	if errors.As(routeErr, &unclear) {
+		res = g.manual("missing_clio_data", unclearMailbox, unclear.Reason, "")
 		return &res, nil
 	}
 	return nil, nil
@@ -572,7 +617,7 @@ func (g *group) reread(ctx context.Context, client clio.Client) (*result, error)
 // have it in front of them, and a second copy could be sent as well.
 func (g *group) threadHistory(ctx context.Context, thread core.Thread, lastSent string) (offTopic, answered []string, drafted core.Date, err error) {
 	err = g.inFirm(ctx, g.firm.ID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, "select provider_message_id from off_topic_replies where provider_thread_id = $1", thread.ID)
+		rows, err := tx.Query(ctx, "select provider_message_id from off_topic_replies where provider_thread_id = $1 and integration_id = $2", thread.ID, g.mailboxID)
 		if err != nil {
 			return err
 		}
@@ -584,7 +629,7 @@ func (g *group) threadHistory(ctx context.Context, thread core.Thread, lastSent 
 			select distinct e.provider_message_id
 			from reminder_events e join clio_tasks t on t.id = e.clio_task_id
 			where e.event_type = 'response_received' and e.provider_thread_id = $1 and e.provider_message_id is not null
-			  and t.provider_task_id = any($2)`, thread.ID, g.taskIDs)
+			  and t.provider_task_id = any($2) and e.integration_id = $3`, thread.ID, g.taskIDs, g.mailboxID)
 		if err != nil {
 			return err
 		}
@@ -593,8 +638,9 @@ func (g *group) threadHistory(ctx context.Context, thread core.Thread, lastSent 
 		}
 		return tx.QueryRow(ctx, `
 			select max(event_date) from reminder_events
-			where event_type = 'reminder_drafted' and provider_thread_id = $1 and (provider_message_id = $2 or event_date = $3)`,
-			thread.ID, lastSent, g.today).Scan(&drafted)
+			where event_type = 'reminder_drafted' and provider_thread_id = $1 and (provider_message_id = $2 or event_date = $3)
+			  and integration_id = $4`,
+			thread.ID, lastSent, g.today, g.mailboxID).Scan(&drafted)
 	})
 	if !slices.ContainsFunc(thread.Messages, func(m core.Message) bool { return m.IsDraft }) && drafted != g.today {
 		drafted = core.Date{}
@@ -640,7 +686,12 @@ func (g *group) unfinishedDraft(ctx context.Context, thread core.Thread, lastSen
 func (g *group) claim(ctx context.Context, mailbox gmail.Client, threadID string, tied bool) (core.Thread, error) {
 	err := g.inFirm(ctx, g.firm.ID, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, "update follow_up_groups set provider_thread_id = $2, thread_tied = $3 where id = $1", g.id, threadID, tied)
-		return err
+		if err != nil || !tied {
+			return err
+		}
+		// The firm's own messages in it name the matter: the conversation is the matter's (FR-17).
+		return store.LinkThread(ctx, tx, store.ThreadLink{IntegrationID: g.mailboxID, ThreadID: threadID,
+			MatterProviderID: g.matter.ProviderID, Method: rules.MatchFollowUp, Confidence: 1})
 	})
 	if err != nil {
 		return core.Thread{}, err
@@ -710,8 +761,8 @@ func (g *group) askAI(ctx context.Context, thread core.Thread, lastSent core.Mes
 		}
 		for _, id := range later {
 			if _, err := tx.Exec(saveCtx, `
-				insert into off_topic_replies (firm_id, provider_thread_id, provider_message_id)
-				values (current_firm(), $1, $2) on conflict do nothing`, thread.ID, id); err != nil {
+				insert into off_topic_replies (firm_id, provider_thread_id, provider_message_id, integration_id)
+				values (current_firm(), $1, $2, $3) on conflict do nothing`, thread.ID, id, g.mailboxID); err != nil {
 				return err
 			}
 		}
@@ -780,7 +831,7 @@ func (g *group) reminderEntry(day int, history rules.ReminderHistory) (core.Repo
 	if !ok {
 		return core.ReportReminder{}, errors.New("followup: a reminder has no label")
 	}
-	entry := core.ReportReminder{Person: personLabel(g.person), Matter: g.label(), ReminderDay: day,
+	entry := core.ReportReminder{Person: personLabel(g.person), Matter: g.label(), ReminderDay: day, Of: g.firm.ReminderDays,
 		Reason: joined(g.tasks, rules.TaskReason), Label: label}
 	if note := g.loggedDates(history); note != "" {
 		entry.Reason += ". " + note
@@ -825,25 +876,34 @@ func (g *group) takeBack(ctx context.Context, mailbox gmail.Client, res *result,
 		return m.IsDraft && lastSent.MessageIDHeader != "" && len(m.References) > 0 &&
 			m.References[len(m.References)-1] == lastSent.MessageIDHeader
 	}
-	if !slices.ContainsFunc(thread.Messages, reminder) {
-		return nil
-	}
+	waits := slices.ContainsFunc(thread.Messages, reminder)
 	var id, mark *string
 	var shared bool
 	err := g.inFirm(ctx, g.firm.ID, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `select exists (select from follow_up_groups
-			where daily_run_id = $1 and provider_thread_id = $2 and id <> $3)`, g.runID, thread.ID, g.id).Scan(&shared); err != nil {
+			where daily_run_id = $1 and provider_thread_id = $2 and id <> $3 and integration_id = $4)`, g.runID, thread.ID, g.id, g.mailboxID).Scan(&shared); err != nil {
 			return err
 		}
 		err := tx.QueryRow(ctx, `
 			select draft_id, draft_hash from follow_up_groups
-			where provider_thread_id = $1 and draft_id is not null order by created_at desc limit 1`, thread.ID).Scan(&id, &mark)
+			where provider_thread_id = $1 and integration_id = $2 and draft_id is not null order by created_at desc limit 1`, thread.ID, g.mailboxID).Scan(&id, &mark)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
-		return err
+		if err != nil || waits {
+			return err
+		}
+		// No draft waits. An earlier attempt of this look may have removed it and then failed
+		// to save its result: the ledger remembers, and the day's report must not go on naming
+		// a reminder that is gone (carry).
+		key, err := rules.Key("withdraw_reminder", map[string]string{"firm": g.firm.ID, "draft": *id})
+		if err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, "select exists (select from action_executions where idempotency_key = $1 and execution_status = 'succeeded')",
+			key).Scan(&res.tookBack)
 	})
-	if err != nil {
+	if err != nil || !waits {
 		return err
 	}
 	// The AI can take minutes. Look at the clock and at the conversation again before writing.
@@ -908,6 +968,11 @@ func (g *group) remind(ctx context.Context, mailbox gmail.Client, clioClient cli
 		if err != nil {
 			return result{}, err
 		}
+		if drafted == g.today {
+			// The look that wrote today's draft may not have been able to save its result. The
+			// reminder history (PRD FR-12) gets its line here then: saving keeps one a day.
+			res.events = append(res.events, event{"reminder_drafted", g.today, thread.ID, lastSent.ID})
+		}
 		switch {
 		case sent:
 			entry.Sent = true
@@ -942,7 +1007,7 @@ func (g *group) remind(ctx context.Context, mailbox gmail.Client, clioClient cli
 		return result{}, notYet(time.Second) // something arrived or was sent: decide again
 	}
 
-	key, err := rules.ReminderDraftKey(g.firm.ID, thread.ID, g.today)
+	key, err := rules.ReminderDraftKey(g.firm.ID, g.mailboxID, thread.ID, g.today)
 	if err != nil {
 		return result{}, err
 	}
@@ -1011,7 +1076,7 @@ const minConfidence = 0.7
 // report when it may not, and doubt is true when a person should look at the conversation.
 func (g *group) mayBeSent(tied bool, answer *ai.FollowUpResult) (send bool, why string, doubt bool) {
 	switch {
-	case !g.firm.SendReminders:
+	case !g.sending.Reminders:
 		return false, "", false
 	case g.severalFit:
 		// The latest of several conversations is a good guess, and a guess is not sent.
@@ -1035,7 +1100,7 @@ func (g *group) mayBeSent(tied bool, answer *ai.FollowUpResult) (send bool, why 
 // be sent and was not, because the firm closed or the job died, is sent at the next look under
 // the key of the day it was written, so it can go out once.
 func (g *group) send(ctx context.Context, mailbox gmail.Client, clioClient clio.Client, thread core.Thread, lastSent core.Message, label core.GmailLabel) (sent bool, err error) {
-	if !g.firm.SendReminders {
+	if !g.sending.Reminders {
 		return false, nil
 	}
 	var id, mark *string
@@ -1045,7 +1110,7 @@ func (g *group) send(ctx context.Context, mailbox gmail.Client, clioClient clio.
 		err := tx.QueryRow(ctx, `
 			select g.draft_id, g.draft_hash, g.draft_to_send, r.run_date
 			from follow_up_groups g join daily_runs r on r.id = g.daily_run_id
-			where g.provider_thread_id = $1 and g.draft_id is not null order by g.created_at desc limit 1`, thread.ID).
+			where g.provider_thread_id = $1 and g.integration_id = $2 and g.draft_id is not null order by g.created_at desc limit 1`, thread.ID, g.mailboxID).
 			Scan(&id, &mark, &toSend, &written)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -1089,7 +1154,7 @@ func (g *group) send(ctx context.Context, mailbox gmail.Client, clioClient clio.
 		return false, err
 	}
 	_, _, err = drafts.Send(ctx, g.Pool, mailbox, g.firm.ID, drafts.Sending{
-		Type: drafts.Reminder, Key: key, DraftID: *id, ReplyTo: lastSent, To: lastSent.To, Cc: lastSent.Cc,
+		Type: drafts.Reminder, Key: key, MailboxID: g.mailboxID, DraftID: *id, ReplyTo: lastSent, To: lastSent.To, Cc: lastSent.Cc,
 		Body: waiting[0].Body, Label: label, Summary: g.sentSummary(), Clock: g.Clock,
 	})
 	switch {
@@ -1102,7 +1167,7 @@ func (g *group) send(ctx context.Context, mailbox gmail.Client, clioClient clio.
 }
 
 func (g *group) sendKey(threadID string, written core.Date) (string, error) {
-	draftKey, err := rules.ReminderDraftKey(g.firm.ID, threadID, written)
+	draftKey, err := rules.ReminderDraftKey(g.firm.ID, g.mailboxID, threadID, written)
 	if err != nil {
 		return "", err
 	}
@@ -1124,8 +1189,8 @@ func (g *group) settle(ctx context.Context, mailbox gmail.Client, thread core.Th
 	err = g.inFirm(ctx, g.firm.ID, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `
 			select g.draft_id, r.run_date from follow_up_groups g join daily_runs r on r.id = g.daily_run_id
-			where g.provider_thread_id = $1 and g.draft_id is not null and g.draft_to_send
-			order by g.created_at desc limit 1`, thread.ID).Scan(&id, &written)
+			where g.provider_thread_id = $1 and g.integration_id = $2 and g.draft_id is not null and g.draft_to_send
+			order by g.created_at desc limit 1`, thread.ID, g.mailboxID).Scan(&id, &written)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -1219,7 +1284,7 @@ func (g *group) callTask(ctx context.Context, client clio.Client, res result, th
 	if err != nil {
 		return result{}, err
 	}
-	days := fmt.Sprintf("%d reminder days with no reply: %s.", len(history.Days), shortDates(history.Days))
+	days := fmt.Sprintf("%s with no reply: %s.", rules.ReminderDays(len(history.Days)), shortDates(history.Days))
 	entry := core.ReportCallTask{Title: task.Name, Matter: g.label()}
 	report := func(state, detail, reviewID string) (result, error) {
 		entry.State, entry.Detail, entry.ReviewID = state, detail, reviewID
@@ -1270,15 +1335,15 @@ func (g *group) callTask(ctx context.Context, client clio.Client, res result, th
 	}
 	if task.AssigneeID == "" {
 		manual := g.manual("missing_clio_data", "A call task has nobody to do it",
-			"No reply after three reminder days, but the follow-up task is not assigned to a user in Clio. Create the call task by hand.", threadID)
+			"No reply after "+rules.ReminderDays(len(history.Days))+", but the follow-up task is not assigned to a user in Clio. Create the call task by hand.", threadID)
 		manual.events = res.events
 		return manual, nil
 	}
 
 	due := task.DueDate.At(0, 0, time.UTC).Format("Jan 2, 2006") + " (next business day)"
 	res.review = g.item("Create a call task for "+g.person.Name,
-		fmt.Sprintf("%d reminder days with no reply since the original request on %s. No call task is open on this matter, so a call task is proposed instead of another reminder.",
-			len(history.Days), shortDate(history.OriginalRequest)), "", threadID)
+		fmt.Sprintf("%s with no reply since the original request on %s. No call task is open on this matter, so a call task is proposed instead of another reminder.",
+			rules.ReminderDays(len(history.Days)), shortDate(history.OriginalRequest)), "", threadID)
 	res.review.Kind, res.review.DedupeKey = "clio_change", callDedupe(key)
 	res.review.Payload.CustomFields = g.relevantFields()
 	res.review.Payload.Evidence = append(res.review.Payload.Evidence, core.ReviewEvidence{Source: "Clio", Reference: g.matterID,
@@ -1327,8 +1392,10 @@ func (g *group) item(title, reason, subject, threadID string) *store.ReviewItem 
 		ProviderThreadID: threadID, Person: personLabel(g.person),
 		Payload: core.ReviewPayload{MatterLabel: g.label(), TaskName: taskNames(g.tasks)},
 	}
+	// The mailbox the follow-up belongs to, with or without a conversation: the review queue
+	// can be narrowed to a mailbox.
+	item.IntegrationID = g.mailboxID
 	if threadID != "" {
-		item.IntegrationID = g.mailboxes[0]
 		item.Payload.Evidence = append(item.Payload.Evidence, core.ReviewEvidence{Source: "Gmail", Reference: threadID,
 			Description: "The conversation of this follow-up."})
 	}
@@ -1363,6 +1430,10 @@ func (g *group) manual(kind, title, reason, threadID string) result {
 // failure is the result when the job gives up.
 func (g *group) failure(err error) result {
 	e := reportError(err)
+	// A firm can have several mailboxes: the report says which one must be repaired.
+	if e.Source == "Gmail" && g.mailboxName != "" {
+		e.Message = oneLine(g.mailboxName) + ": " + e.Message
+	}
 	res := result{report: newReport()}
 	res.report.Counts.FollowUpsNotProcessed = len(g.taskIDs)
 	res.report.Errors = append(res.report.Errors, e)
@@ -1452,12 +1523,12 @@ func (g *group) save(ctx context.Context, res result, status string) error {
 				// A thread has one draft a day, so the unique index keeps one row of that kind.
 				if _, err := tx.Exec(ctx, `
 					insert into reminder_events (firm_id, clio_task_id, matter_id, provider_thread_id, recipient_reference,
-						event_type, event_date, provider_message_id)
-					select current_firm(), $1, nullif($2, '')::uuid, $3, $4, $5, $6, nullif($7, '')
+						event_type, event_date, provider_message_id, integration_id)
+					select current_firm(), $1, nullif($2, '')::uuid, $3, $4, $5, $6, nullif($7, ''), nullif($8, '')::uuid
 					where not exists (select from reminder_events where clio_task_id = $1 and provider_thread_id = $3
-						and event_type = $5 and event_date = $6)
+						and event_type = $5 and event_date = $6 and integration_id is not distinct from nullif($8, '')::uuid)
 					on conflict do nothing`,
-					t.ID, t.MatterID, e.threadID, g.person.Key(), e.kind, e.date, e.messageID); err != nil {
+					t.ID, t.MatterID, e.threadID, g.person.Key(), e.kind, e.date, e.messageID, g.mailboxID); err != nil {
 					return err
 				}
 			}
@@ -1473,10 +1544,14 @@ func (g *group) save(ctx context.Context, res result, status string) error {
 			if err != nil {
 				return err
 			}
+			why := "Withdrew a proposed call task because the person has replied."
+			if res.remindsOn {
+				why = "Withdrew a proposed call task because the firm now reminds for more days before a call."
+			}
 			for _, n := range numbers {
 				if err := audit.Record(ctx, tx, audit.Event{
 					Type: "review.superseded", ResourceType: "review_item", ResourceID: fmt.Sprintf("R-%d", n),
-					Summary: "Withdrew a proposed call task because the person has replied.",
+					Summary: why,
 				}); err != nil {
 					return err
 				}

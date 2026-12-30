@@ -138,7 +138,7 @@ func TestAddFirmCommand(t *testing.T) {
 		t.Fatalf("exit code %d, want 0 and the firm's id:\n%s", code, output)
 	}
 	const all = `select concat_ws(' | ', name, timezone, sign_off_line, (select string_agg(email || ' ' || name || ' ' || role || ' ' || (joined_at is null), ',') from users),
-		(select string_agg(concat_ws(' ', provider, name, status, sends_reminders, region), ', ' order by provider, name) from integrations)) from firms`
+		(select string_agg(concat_ws(' ', provider, name, status, is_default, region), ', ' order by provider, name) from integrations)) from firms`
 	want := "Example Law | America/Chicago | Example Closing | kim.park@example.com Kim Park administrator true | " +
 		"clio Clio Manage not_connected f ca, gmail Bank closings not_connected f us, gmail Closings not_connected t us"
 	if got := one(t, d, all); got != want {

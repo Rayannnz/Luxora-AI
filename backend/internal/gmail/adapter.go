@@ -169,6 +169,18 @@ func (a *Adapter) CreateReplyDraft(ctx context.Context, replyTo core.Message, to
 	return readDraft(d), nil
 }
 
+func (a *Adapter) CreateDraft(ctx context.Context, to, cc []core.Address, subject, body string) (Draft, error) {
+	message, err := buildNew(to, cc, subject, body)
+	if err != nil {
+		return Draft{}, fmt.Errorf("gmail: create draft: %w", err)
+	}
+	d, err := a.users.Drafts.Create(me, &gmailapi.Draft{Message: message}).Context(ctx).Do()
+	if err != nil {
+		return Draft{}, wrap("create draft", err)
+	}
+	return readDraft(d), nil
+}
+
 func (a *Adapter) UpdateDraft(ctx context.Context, draftID string, replyTo core.Message, to, cc []core.Address, body string) (Draft, error) {
 	message, err := buildReply(replyTo, to, cc, body)
 	if err != nil {
@@ -286,7 +298,13 @@ func wrap(op string, err error) error {
 			return ErrNotFound
 		case api.Code == http.StatusTooManyRequests,
 			api.Code == http.StatusForbidden && (reason == "rateLimitExceeded" || reason == "userRateLimitExceeded"):
-			return &RateLimitError{RetryAfter: retryAfter(api.Header)}
+			// Google's message is not copied (see above). It is only looked at for the one word
+			// that tells its two limits apart, which the status and the reason do not.
+			limit := strings.TrimSpace(fmt.Sprintf("%d %s", api.Code, reason))
+			if strings.Contains(strings.ToLower(api.Message), "concurrent") {
+				limit += ", too many at once"
+			}
+			return &RateLimitError{RetryAfter: retryAfter(api.Header), Limit: limit}
 		}
 		return fmt.Errorf("gmail: %s: Google answered HTTP %d (%s)", op, api.Code, reason)
 	}

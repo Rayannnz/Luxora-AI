@@ -55,23 +55,55 @@ func (s *Server) whoAmI(r *http.Request) (any, error) {
 		FirmName        string    `json:"firmName"`
 		MustConfirmFirm bool      `json:"mustConfirmFirm"`
 		AddedBy         string    `json:"addedBy"`
+		// AllMailboxes is false for a staff member whom an administrator limited to chosen
+		// mailboxes. Their screens then say whose work they show.
+		AllMailboxes bool `json:"allMailboxes"`
+		// HasPassword is whether they can sign in with a password, and so change it.
+		HasPassword bool `json:"hasPassword"`
 	}
 	err := s.inFirm(r, func(ctx context.Context, tx pgx.Tx, user core.User) error {
 		a.ID, a.Name, a.Email, a.Role = user.ID, user.Name, user.Email, user.Role
 		a.MustConfirmFirm = !whoFrom(ctx).Joined
 		// A firm's first administrator was added by whoever runs the installation, with no such event.
+		allowed, err := mayUse(ctx, tx, user)
+		if err != nil {
+			return err
+		}
+		a.AllMailboxes = allowed.all
 		return tx.QueryRow(ctx, `select name, coalesce((select actor_name from audit_events
-				where $2 and event_type = 'user.added' and resource_id = $1 order by created_at desc limit 1), '')
-			from firms where id = current_firm()`, user.ID, a.MustConfirmFirm).Scan(&a.FirmName, &a.AddedBy)
+				where $2 and event_type = 'user.added' and resource_id = $1 order by created_at desc limit 1), ''),
+				coalesce((select password_hash is not null from users where id::text = $1), false)
+			from firms where id = current_firm()`, user.ID, a.MustConfirmFirm).Scan(&a.FirmName, &a.AddedBy, &a.HasPassword)
 	})
 	return a, err
 }
 
+// errConfirmWithGoogle answers a password session that tries to accept a firm for an address
+// whose owner has signed in with Google.
+var errConfirmWithGoogle = &apiError{status: http.StatusConflict, code: "confirm_with_google",
+	message: "This address has signed in with Google. Sign in with Google to confirm the firm."}
+
 // acceptFirm records that the person agrees to belong to the firm that added them.
+//
+// A password that an administrator set proves nobody's address: whoever has it can answer here
+// (DECISIONS.md 11.7). So an answer from a session that began with a password is marked, and
+// the address's owner is asked again at their first sign-in with Google (auth.FinishSignIn).
+// Once they have signed in with Google, only a session that began with Google can answer.
 func (s *Server) acceptFirm(r *http.Request) error {
 	return s.inFirm(r, func(ctx context.Context, tx pgx.Tx, user core.User) error {
-		changed, err := tx.Exec(ctx, "update users set joined_at = $2 where id = $1 and joined_at is null", user.ID, s.Clock.Now())
-		if err != nil || changed.RowsAffected() == 0 {
+		var joined, proven, withPassword bool
+		// The development login has no session, and its user has joined already.
+		err := tx.QueryRow(ctx, `select u.joined_at is not null, u.google_subject is not null,
+				coalesce((select with_password from sessions where id::text = $2), false)
+			from users u where u.id = $1 for update`, user.ID, whoFrom(ctx).SessionID).Scan(&joined, &proven, &withPassword)
+		if err != nil || joined {
+			return err
+		}
+		if proven && withPassword {
+			return errConfirmWithGoogle
+		}
+		if _, err := tx.Exec(ctx, "update users set joined_at = $2, joined_with_password = $3 where id = $1",
+			user.ID, s.Clock.Now(), withPassword); err != nil {
 			return err
 		}
 		return audit.Record(ctx, tx, audit.Event{ActorID: user.ID, ActorName: user.Name, Type: "user.joined",

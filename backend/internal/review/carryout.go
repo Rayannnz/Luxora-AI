@@ -22,6 +22,7 @@ import (
 	"luxora/backend/internal/gmail"
 	"luxora/backend/internal/ledger"
 	"luxora/backend/internal/rules"
+	"luxora/backend/internal/store"
 )
 
 // maxAttempts spreads the attempts over about six minutes. After that the job is on the
@@ -79,8 +80,10 @@ type approval struct {
 	done                                 bool
 	user                                 core.User
 	taskID, mailboxID, threadID, emailID string // taskID is Clio's id, emailID is ours
-	payload                              core.ReviewPayload
-	label                                core.GmailLabel // of the item's draft; empty when it has none
+	// sending is what the administrator lets the system send from the item's mailbox.
+	sending store.Sending
+	payload core.ReviewPayload
+	label   core.GmailLabel // of the item's draft; empty when it has none
 	// agreed is true when the person was told that approving sends the email. seenMessageID
 	// is the newest message of the conversation they had on the screen then.
 	agreed        bool
@@ -151,14 +154,27 @@ func (w *worker) load(ctx context.Context, args Args) (approval, error) {
 			&a.itemID, &number, &a.kind, &a.decision, &a.edited, &a.candidateID,
 			&a.decidedAt, &a.done, &a.user.ID, &a.user.Name, &a.user.Email, &a.user.Role,
 			&a.taskID, &a.mailboxID, &a.threadID, &a.emailID, &raw, &a.label, &a.agreed, &a.seenMessageID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			// The approval went with its review item: the firm's data was reset, or the item's
+			// mailbox was deleted with its data. Nothing is carried out for a decision that is
+			// no longer there, and the job ends without an error.
+			a.done = true
+			return nil
+		}
 		if err != nil {
 			return err
 		}
-		a.firm, err = db.LoadFirm(ctx, tx)
+		if a.firm, err = db.LoadFirm(ctx, tx); err != nil {
+			return err
+		}
+		a.sending, err = store.MailboxSending(ctx, tx, a.mailboxID)
 		return err
 	})
 	if err != nil {
 		return a, fmt.Errorf("review: loading the approval: %w", err)
+	}
+	if a.done {
+		return a, nil
 	}
 	a.reviewID, a.user.FirmID = fmt.Sprintf("R-%d", number), args.FirmID
 	if err := json.Unmarshal(raw, &a.payload); err != nil {
@@ -391,9 +407,9 @@ func (w *worker) approveDraft(ctx context.Context, a approval) error {
 	left := "the draft was not updated"
 	if a.sends() {
 		left = "nothing was sent"
-		// What the person agreed to was an email that leaves at once. When the firm has
-		// switched sending off since, that is no longer theirs to decide alone.
-		if !a.firm.SendAnswers {
+		// What the person agreed to was an email that leaves at once. When sending was switched
+		// off for the mailbox since, that is no longer theirs to decide alone.
+		if !a.sending.Answers {
 			return returned("Automatic sending was switched off after this was approved, so nothing was sent. Send the draft from Gmail, or decide again.")
 		}
 	}
@@ -426,7 +442,7 @@ func (w *worker) approveDraft(ctx context.Context, a approval) error {
 
 	by := ledger.Action{ApprovalID: a.id, ReviewItemID: a.itemID, ActorID: a.user.ID, ActorName: a.user.Name}
 	sending := drafts.Sending{
-		Type: drafts.Answer, ReplyTo: *replyTo, To: a.payload.DraftTo, Cc: a.payload.DraftCc, Label: a.label,
+		Type: drafts.Answer, MailboxID: a.mailboxID, ReplyTo: *replyTo, To: a.payload.DraftTo, Cc: a.payload.DraftCc, Label: a.label,
 		Summary: "Sent the answer approved in " + a.reviewID + " from Gmail.", Approval: by, Clock: w.Clock,
 	}
 	if a.sends() {

@@ -7,6 +7,9 @@ const otherHost = process.env.LUXORA_DEV_ORIGIN ? [process.env.LUXORA_DEV_ORIGIN
 const nextConfig = {
   allowedDevOrigins: otherHost,
   experimental: { serverActions: { allowedOrigins: otherHost } },
+  // The development server otherwise writes every Server Action into its log with what it was given: a new
+  // password, an AI key. This installation runs the development server (CLAUDE.md, rule 13), so that is off.
+  logging: { serverFunctions: false },
   // A small server with only the files it needs, for web/Dockerfile.
   output: "standalone",
   reactCompiler: true,

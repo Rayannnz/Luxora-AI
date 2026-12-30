@@ -86,7 +86,7 @@ func TestMailboxes(t *testing.T) {
 	name := func(n string) map[string]string { return map[string]string{"name": n} }
 	idOf := func(n string) string { return s.one(t, "select id::text from integrations where name = $1", n) }
 	sender := func(firmID string) string {
-		return s.one(t, "select coalesce(string_agg(name, ', '), '') from integrations where sends_reminders and firm_id = $1", firmID)
+		return s.one(t, "select coalesce(string_agg(name, ', '), '') from integrations where is_default and firm_id = $1", firmID)
 	}
 
 	s.want(t, 422, `"name":`, testkit.AdminEmail, "POST", path, name(" "))
@@ -95,7 +95,7 @@ func TestMailboxes(t *testing.T) {
 	s.want(t, 403, "", testkit.StaffEmail, "POST", path, name("Bank"))
 	s.want(t, 204, "", testkit.AdminEmail, "POST", path, name(" Bank "))
 	bank := idOf("Bank")
-	s.want(t, 200, `"name":"Bank","account":null,"status":"not_connected","note":null,"permissions":[],"lastCheckedAt":null,"checkedEvery":"Checked every 60 seconds","sendsReminders":false,"canRemove":true`,
+	s.want(t, 200, `"name":"Bank","account":null,"status":"not_connected","note":null,"permissions":[],"lastCheckedAt":null,"checkedEvery":"Checked every 60 seconds","isDefault":false,"handlesFields":[],"sendReminders":false,"sendAnswers":false,"canRemove":true`,
 		testkit.AdminEmail, "GET", path, nil)
 
 	// Another firm can have the same name, sees only its own, and changes nothing here.
@@ -104,7 +104,7 @@ func TestMailboxes(t *testing.T) {
 		t.Errorf("a firm's first mailbox must send its reminders, got %q", got)
 	}
 	s.want(t, 404, "", otherAdmin, "PUT", path+"/"+bank+"/name", name("Stolen"))
-	s.want(t, 404, "", otherAdmin, "POST", path+"/"+s.MailboxID+"/send-reminders", nil)
+	s.want(t, 404, "", otherAdmin, "POST", path+"/"+s.MailboxID+"/make-default", nil)
 	s.want(t, 404, "", otherAdmin, "DELETE", path+"/"+bank, nil)
 
 	s.want(t, 422, `"name":`, testkit.AdminEmail, "PUT", path+"/"+bank+"/name", name("Closings mailbox"))
@@ -113,34 +113,35 @@ func TestMailboxes(t *testing.T) {
 	s.want(t, 404, "", testkit.AdminEmail, "DELETE", path+"/"+s.ClioID, nil)
 
 	// Exactly one mailbox sends reminders, also when two are chosen at the same moment.
-	s.want(t, 409, `"not_connected"`, testkit.AdminEmail, "POST", path+"/"+bank+"/send-reminders", nil)
+	s.want(t, 409, `"not_connected"`, testkit.AdminEmail, "POST", path+"/"+bank+"/make-default", nil)
 	s.exec(t, "update integrations set status = 'connected', account_reference = 'bank@firm.example' where id = $1", bank)
-	s.want(t, 204, "", testkit.AdminEmail, "POST", path+"/"+bank+"/send-reminders", nil)
+	s.want(t, 204, "", testkit.AdminEmail, "POST", path+"/"+bank+"/make-default", nil)
 	if got := sender(s.FirmID); got != "BANK" {
 		t.Errorf("reminders are sent from %q", got)
 	}
 	var group sync.WaitGroup
 	for _, id := range []string{bank, s.MailboxID, bank, s.MailboxID} {
-		group.Go(func() { s.want(t, 204, "", testkit.AdminEmail, "POST", path+"/"+id+"/send-reminders", nil) })
+		group.Go(func() { s.want(t, 204, "", testkit.AdminEmail, "POST", path+"/"+id+"/make-default", nil) })
 	}
 	group.Wait()
-	if n := s.one(t, "select count(*)::text from integrations where sends_reminders and firm_id = $1", s.FirmID); n != "1" {
+	if n := s.one(t, "select count(*)::text from integrations where is_default and firm_id = $1", s.FirmID); n != "1" {
 		t.Errorf("%s mailboxes send reminders", n)
 	}
-	s.want(t, 204, "", testkit.AdminEmail, "POST", path+"/"+s.MailboxID+"/send-reminders", nil)
+	s.want(t, 204, "", testkit.AdminEmail, "POST", path+"/"+s.MailboxID+"/make-default", nil)
 
-	// Only a mailbox that was never connected and does not send reminders can go.
+	// Only a mailbox that is not connected can go. TestDeletingAMailboxDeletesItsData has the rest.
 	s.want(t, 409, `"connected"`, testkit.AdminEmail, "DELETE", path+"/"+bank, nil)
-	s.exec(t, "update integrations set status = 'not_connected' where firm_id = $1 and provider = 'gmail'", s.FirmID)
-	s.want(t, 409, `"was_connected"`, testkit.AdminEmail, "DELETE", path+"/"+bank, nil)
-	s.want(t, 409, `"sends_reminders"`, testkit.AdminEmail, "DELETE", path+"/"+s.MailboxID, nil)
+	s.want(t, 409, `"connected"`, testkit.AdminEmail, "DELETE", path+"/"+s.MailboxID, nil)
 	s.want(t, 204, "", testkit.AdminEmail, "POST", path, name("Mistake"))
 	s.want(t, 403, "", testkit.StaffEmail, "DELETE", path+"/"+idOf("Mistake"), nil)
 	s.want(t, 204, "", testkit.AdminEmail, "DELETE", path+"/"+idOf("Mistake"), nil)
-	if n := s.one(t, "select count(*)::text from integrations where name = 'Mistake'"); n != "0" {
-		t.Error("the mailbox was not removed")
+	// One that was connected before goes too, once it is disconnected.
+	s.exec(t, "update integrations set status = 'not_connected' where id = $1", bank)
+	s.want(t, 204, "", testkit.AdminEmail, "DELETE", path+"/"+bank, nil)
+	if n := s.one(t, "select count(*)::text from integrations where name in ('Mistake', 'BANK')"); n != "0" {
+		t.Error("a mailbox was not removed")
 	}
-	if kinds := s.one(t, "select string_agg(distinct event_type, ' ' order by event_type) from audit_events where firm_id = $1", s.FirmID); kinds != "mailbox.added mailbox.reminders_chosen mailbox.removed mailbox.renamed" {
+	if kinds := s.one(t, "select string_agg(distinct event_type, ' ' order by event_type) from audit_events where firm_id = $1", s.FirmID); kinds != "mailbox.added mailbox.made_default mailbox.removed mailbox.renamed" {
 		t.Errorf("audit records: %s", kinds)
 	}
 }

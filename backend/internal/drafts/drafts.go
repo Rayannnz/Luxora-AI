@@ -28,6 +28,7 @@ import (
 	"luxora/backend/internal/gmail"
 	"luxora/backend/internal/ledger"
 	"luxora/backend/internal/rules"
+	"luxora/backend/internal/store"
 )
 
 // Reply is one draft to create.
@@ -138,6 +139,9 @@ type Sending struct {
 	// Key is the idempotency key of the sending: rules.SendKey for a reminder,
 	// rules.AnswerSendKey for an answer.
 	Key string
+	// MailboxID is our id of the mailbox the draft is in. Its own switch decides whether this
+	// kind of email may be sent from it.
+	MailboxID string
 	// DraftID is Gmail's id of the draft, as Create returned it.
 	DraftID string
 	ReplyTo core.Message   // the message the draft answers
@@ -157,9 +161,9 @@ var (
 	// changed its words, its recipients or its attachments, or sent or deleted it. Nothing was
 	// sent. What a person touched is theirs.
 	ErrNotOurs = errors.New("drafts: the draft is gone or was changed by a person")
-	// ErrSwitchedOff means the firm's administrator has not switched this kind of sending on,
-	// or switched it off while the draft was being written. Nothing was sent.
-	ErrSwitchedOff = errors.New("drafts: the firm has not switched this sending on")
+	// ErrSwitchedOff means the firm's administrator has not switched this kind of sending on for
+	// the mailbox, or switched it off while the draft was being written. Nothing was sent.
+	ErrSwitchedOff = errors.New("drafts: this sending is not switched on for the mailbox")
 	// ErrClosed means the firm is closed at this moment. Nothing was sent.
 	ErrClosed = errors.New("drafts: the firm is closed")
 	// ErrSentElsewhere means the ledger holds this sending as done, and the sent message is
@@ -177,7 +181,7 @@ var (
 // Whatever its caller checked, it checks the things that must hold at the moment of sending
 // itself, immediately before Gmail is asked:
 //
-//   - the firm's switch for this kind of sending is on now (ErrSwitchedOff),
+//   - the mailbox's switch for this kind of sending is on now (ErrSwitchedOff),
 //   - the firm is open now (ErrClosed),
 //   - the draft with this id still is what the system wrote: the same words, the same
 //     recipients, no blind copy, no attachment, in the same conversation and answering the
@@ -192,9 +196,9 @@ var (
 // in Gmail, and the change would be sent. The gap is one request long. Gmail has no "send only
 // if unchanged".
 func Send(ctx context.Context, pool *pgxpool.Pool, mailbox gmail.Client, firmID string, s Sending) (messageID string, already bool, err error) {
-	if (s.Type != Reminder && s.Type != Answer) || s.Key == "" || s.DraftID == "" || s.Body == "" || s.Label == "" || s.Summary == "" ||
+	if (s.Type != Reminder && s.Type != Answer) || s.Key == "" || s.MailboxID == "" || s.DraftID == "" || s.Body == "" || s.Label == "" || s.Summary == "" ||
 		s.ReplyTo.ThreadID == "" || s.ReplyTo.MessageIDHeader == "" || len(s.To) == 0 || s.Clock == nil {
-		return "", false, errors.New("drafts: a sending needs a type, a key, a draft, its text and recipients, a label, a summary and a clock")
+		return "", false, errors.New("drafts: a sending needs a type, a key, a mailbox, a draft, its text and recipients, a label, a summary and a clock")
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
@@ -305,19 +309,24 @@ func (s Sending) action() ledger.Action {
 	return action
 }
 
-// allowedNow reads the firm again and says whether it may send this kind of email at this
-// moment. The job that asks read the firm when it started, which can be many minutes ago: an
-// administrator may have switched sending off since, or the firm may have closed.
+// allowedNow reads the firm and the mailbox again and says whether this kind of email may be sent
+// from this mailbox at this moment. The job that asks read them when it started, which can be
+// many minutes ago: an administrator may have switched sending off since, or the firm may have
+// closed.
 func allowedNow(ctx context.Context, pool *pgxpool.Pool, firmID string, s Sending) error {
 	var firm core.Firm
+	var may store.Sending
 	err := db.WithFirm(ctx, pool, firmID, func(tx pgx.Tx) (err error) {
-		firm, err = db.LoadFirm(ctx, tx)
+		if firm, err = db.LoadFirm(ctx, tx); err != nil {
+			return err
+		}
+		may, err = store.MailboxSending(ctx, tx, s.MailboxID)
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	if s.Type == Reminder && !firm.SendReminders || s.Type == Answer && !firm.SendAnswers {
+	if s.Type == Reminder && !may.Reminders || s.Type == Answer && !may.Answers {
 		return ErrSwitchedOff
 	}
 	hours, err := rules.NewBusinessHours(firm)

@@ -69,7 +69,7 @@ export function DataTable<TData extends RowData>({
   const visibleRows = table.getRowModel().rows;
 
   return (
-    <div className="border-border/70 bg-background overflow-hidden rounded-xl border">
+    <div className="bg-card overflow-hidden rounded-xl border shadow-xs">
       {searchText && (
         <div className="border-b px-4 py-4">
           <Input
@@ -88,7 +88,7 @@ export function DataTable<TData extends RowData>({
       <Table className="**:data-[slot=table-cell]:px-4 **:data-[slot=table-head]:px-4">
         <TableHeader>
           {table.getHeaderGroups().map((headerGroup) => (
-            <TableRow key={headerGroup.id} className="hover:bg-transparent">
+            <TableRow key={headerGroup.id} className="bg-muted/60 hover:bg-muted/60">
               {headerGroup.headers.map((header) => {
                 const label = header.isPlaceholder ? null : <table.FlexRender header={header} />;
                 const sorted = header.column.getIsSorted();
@@ -122,7 +122,7 @@ export function DataTable<TData extends RowData>({
         <TableBody>
           {visibleRows.length ? (
             visibleRows.map((row) => (
-              <TableRow key={row.id} className="border-border/60 hover:bg-muted/20">
+              <TableRow key={row.id}>
                 {row.getVisibleCells().map((cell) => (
                   <TableCell key={cell.id} className="py-3 align-middle whitespace-normal">
                     <table.FlexRender cell={cell} />
@@ -142,7 +142,7 @@ export function DataTable<TData extends RowData>({
           )}
         </TableBody>
       </Table>
-      <div className="flex flex-col gap-3 border-t px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="bg-muted/40 flex flex-col gap-3 border-t px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="text-muted-foreground text-sm">
           {rows.length} {rows.length === 1 ? "row" : "rows"}
         </div>

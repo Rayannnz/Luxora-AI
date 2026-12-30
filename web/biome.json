@@ -34,6 +34,7 @@
     "includes": [
       "**",
       "!**/*.md",
+      "!**/*.svg",
       "!.github",
       "!.husky",
       "!node_modules",

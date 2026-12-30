@@ -42,8 +42,8 @@ const sentSince = (before: { id: string }[]) =>
   gmailMessages("in:sent").filter(({ id }) => !before.some((old) => old.id === id));
 
 async function switchOn(page: Page, name: string) {
-  await page.goto("/dashboard/settings");
-  await page.getByRole("tab", { name: "Automatic sending" }).click();
+  await page.goto("/dashboard/connections");
+  await page.getByRole("button", { name: "Automatic sending from Closings mailbox" }).click();
   await page.getByRole("switch", { name }).click();
   await page.getByRole("button", { name: "Switch on" }).click();
   await expect(notice(page, `${name}: switched on`)).toBeVisible();

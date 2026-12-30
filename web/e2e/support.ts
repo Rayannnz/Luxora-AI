@@ -55,6 +55,7 @@ export const test = base.extend<{ consoleErrors: string[] }>({
 export const SCREENS = [
   ["Daily report", "/dashboard/daily-report"],
   ["Review", "/dashboard/review"],
+  ["Conversations", "/dashboard/conversations"],
   ["Connections", "/dashboard/connections"],
   ["Settings", "/dashboard/settings"],
   ["Users", "/dashboard/users"],

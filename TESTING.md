@@ -22,13 +22,15 @@ Related documents: [PRD.md](PRD.md) sections 13 and 14 (what must hold), [TASKS.
 
 ## 1. In short
 
-- The backend has 795 test functions in 30 packages. With their sub-cases they run about 1,800 checks. They run the real code on a real PostgreSQL, with stand-in Gmail, Clio and AI servers and a clock that the test sets.
-- The web app has 96 unit tests for its data shapes, forms, sign-in routes, proxy and Server Actions, and 60 browser tests that drive every screen in Chrome against a copy of the demo: 54 in the main run, 2 that need a copy of their own, and 4 for automatic sending.
+- The backend has 995 test functions in 31 packages (30 December 2026; 989 on 29 December, 795 on 25 December). Many hold several cases. They run the real code on a real PostgreSQL, with stand-in Gmail, Clio and AI servers and a clock that the test sets.
+- The web app has 112 unit tests for its data shapes, forms, sign-in routes, proxy and Server Actions, and 70 browser tests that drive every screen in Chrome against a copy of the demo: 64 in the main run, 2 that need a copy of their own, and 4 for automatic sending.
 - **The tests were themselves tested.** On 25 December 2026 a separate AI agent, which had written none of the code and none of the tests, broke the backend on purpose 324 times. The tests noticed 271 breaks at once. 43 breaks showed a hole, and each hole now has a test. 10 changed nothing that is promised. [Section 9](#9-do-the-tests-notice-a-fault) has the table.
-- The tests ran 92.0% of the backend's statements when that was last measured, on 25 December before automatic sending was added (86.8% on 24 December). 7 of 811 functions were run by no test then (22 of 810 before). It has not been measured again since.
+- **The tests run 97.5% of the backend's statements** (30 December 2026: 10,360 of 10,631 in the coverage profile, measured with `-coverpkg=./...`; `go tool cover -func` prints 97.4% as its total; 6 of 953 functions are run by no test). It was 97.6% on 29 December, 91.0% that morning, 92.0% on 25 December and 86.8% on 24 December. The 271 statements that are left are mostly errors that cannot happen with valid input, such as encoding a plain struct; nobody wrote a test that only runs such a line.
 - **No automated test calls a real Google, Gmail, Clio or AI service.** The product ran once with real accounts, on 23 and 24 December 2026 ([section 7](#7-checked-by-hand)). What depends on how those services really behave and is still untried is in [TASKS.md](TASKS.md), section 3.
 - **The AI's quality is not tested:** whether a reminder reads well, and whether a model judges a reply correctly. The tests check the form of an answer and what the system does with it.
-- Last full runs, 25 December 2026, on the code with automatic sending and the OpenRouter provider: `scripts/go vet ./...` is clean. The whole backend passed three times in a row (`-count=3`) with the Go installed on the Windows machine, and once in the Linux container with the race detector on (30 packages, no data race). In `web/`, `npm run check` (one known warning), `npm test` and `npm run build` pass. The browser tests passed on fresh copies: 53 of 53 in the main run, 4 of 4 for automatic sending, 2 of 2 for the second part. No test is skipped. Three small changes came after those full runs, each run with its own tests only: a saved report is answered in today's shape (the API, contract and end-to-end packages), the label after an approved sending and two rules for answers (their packages), and the standard addresses in the AI provider form (lint, unit tests, build and the 14 browser tests of the Settings screen).
+- Last full run, 30 December 2026, after sign-in with a password, the new look (PRD 1.9) and the two faults that their first try and its review found: `scripts/go vet ./...` is clean and all 31 packages pass. In `web/`, `npm run check` (one known warning), the 112 unit tests and `npm run build` pass, and the browser tests passed on a fresh copy: 64 of 64 in the main run. The six that need copies of their own were not run again. In the built copy the sign-in picture, the Google icon and the tab icon were each asked for and served.
+- The full run before that, 29 December 2026, after the end-to-end test on the test accounts ([section 7](#7-checked-by-hand)): `scripts/go vet ./...` is clean and all 31 packages pass. In `web/`, where nothing changed that day after its last build, `npm run check` (one known warning) and the unit tests pass, and the browser tests passed on a fresh copy: 62 of 62 in the main run. The six that need copies of their own were not run again. All of it was run once more after the number of reminder days became a setting that evening, with the same result: 31 packages, 97.6%, 108 unit tests, 62 browser tests.
+- The full runs before that, 25 December 2026, on the code with automatic sending and the OpenRouter provider: `scripts/go vet ./...` is clean. The whole backend passed three times in a row (`-count=3`) with the Go installed on the Windows machine, and once in the Linux container with the race detector on (30 packages, no data race). In `web/`, `npm run check` (one known warning), `npm test` and `npm run build` pass. The browser tests passed on fresh copies: 53 of 53 in the main run, 4 of 4 for automatic sending, 2 of 2 for the second part. No test is skipped. Three small changes came after those full runs, each run with its own tests only: a saved report is answered in today's shape (the API, contract and end-to-end packages), the label after an approved sending and two rules for answers (their packages), and the standard addresses in the AI provider form (lint, unit tests, build and the 14 browser tests of the Settings screen).
 
 ---
 
@@ -60,7 +62,7 @@ The screens in a browser. Playwright drives the Chrome that is installed on the 
 ```bash
 web/e2e/stack reset            # builds the current code and starts a fresh copy
 cd web
-npm run test:browser           # 53 tests, about five minutes
+npm run test:browser           # 62 tests, about six minutes
 
 # What cannot share a copy with the rest: rejecting the call task, and a failed job. About eight minutes.
 e2e/stack reset
@@ -100,13 +102,15 @@ Tests per backend package (test functions; many hold several cases):
 
 | Package | Tests | Package | Tests | Package | Tests |
 |---|---|---|---|---|---|
-| `followup` | 85 | `gmail` | 37 | `alerts` | 12 |
-| `api` | 63 | `review` | 36 | `cmd/luxora` | 11 |
-| `rules` | 50 | `ai` | 35 | `core` | 10 |
-| `replies` | 48 | `clio` | 32 | `evaluation`, `config` | 8 each |
-| `auth` | 43 | `db` | 17 | `connect` | 7 |
-| `sync` | 42 | `drafts` | 13 | `seed` | 5 |
-| `e2e` | 40 | `store`, `ledger` | 12 each | others | 22 |
+| `followup` | 145 | `gmail`, `ai` | 47 each | `alerts` | 14 |
+| `api` | 107 | `drafts` | 42 | `ledger`, `cmd/luxora` | 13 each |
+| `replies` | 98 | `clio` | 35 | `core` | 11 |
+| `review` | 69 | `db`, `conversations` | 20 each | `migrations`, `connect`, `config` | 8 each |
+| `rules` | 61 | `store` | 17 | `seed` | 7 |
+| `sync`, `auth` | 54 each | `evaluation` | 15 | others | 22 |
+| `e2e` | 52 | | | | |
+
+Counted on 29 December 2026.
 
 Every API endpoint is asked signed out, as staff, as an administrator, with another firm's id and with a wrong body (`api/refusals_test.go`). Every table with firm data is checked from the other firm's side: it can be neither read, changed nor deleted (`db/separation_test.go`).
 
@@ -148,7 +152,7 @@ Each line of PRD section 13 (version 1.3) with the tests that check it. A name w
 |---|---|
 | Gmail can be connected using approved OAuth scopes, including permission to create drafts and apply labels. | TestANewFirmFromSignInToItsFirstReport; api.TestConnectingThroughTheAPI; auth.TestConnectingAndUsingGmail. All against a stand-in Google. Not automated: Google's own consent page and its approval of the scopes, which need a registered app and a real account. |
 | New Gmail events are ingested and deduplicated. | TestAnyOtherEmail; TestTwoWorkersAndTwoTicksAtOnce; sync.TestMailboxCheck; sync.TestMessageReportedTwiceIsRecordedOnce; replies.TestSameMessageTwiceAndJobTwiceGiveOneDraft |
-| Full thread context can be retrieved. | gmail.TestThreadAsPlainText; replies.TestLongConversation; api.TestAReviewItemShowsItsConversation |
+| Full thread context can be retrieved. | gmail.TestThreadAsPlainText; replies.TestLongConversation; api.TestAReviewItemShowsItsConversation (also after Gmail refused twice for too many requests) |
 | Missed Gmail events can be recovered through reconciliation. | TestStoppedInTheMiddle (mail that came while the program was down); TestSwitchedOffOvernight (a night with the program off, and a history position that expired); sync.TestExpiredHistoryLeadsToFullResync; sync.TestFailedCheckLosesNothing; gmail.TestExpiredHistoryThenFullResynchronisation |
 | Clio tasks can be retrieved and paginated correctly. | clio.TestTasksDueByReadsEveryPage; clio.TestTask; sync.TestClioCopy |
 | Associated matters can be retrieved where authorized. | clio.TestMattersInBatchesWithCustomFields; clio.TestRelatedContacts; followup.TestExcludedMattersAreSkippedAndCounted (a task whose matter Clio does not give) |
@@ -170,12 +174,12 @@ Each line of PRD section 13 (version 1.3) with the tests that check it. A name w
 | A draft or send is not treated as complete if the required label cannot be applied. | TestAFailedJobIsReplayed; followup.TestLabelNeverAppliedLeavesNoDraft; followup.TestMissingLabelIsAnErrorUntilTheLabelExists; replies.TestMissingLabelLeavesNoDraftAndIsReported; drafts.TestNothingIsLeftBehind |
 | Clio updates require explicit authorization and approval. | TestADayWithTheMonitor; TestTwoFirmsOnOneInstallation; TestTheApproverLeavesOvernight; review.TestApprovingCreatesOneTask; review.TestSomeoneWhoMayNoLongerApprove |
 | Duplicate actions are prevented. | TestStoppedInTheMiddle; TestTwoWorkersAndTwoTicksAtOnce; ledger.TestAnActionIsDoneOnce; ledger.TestManyWorkersOneAction; TestAnApprovalWhoseLastWriteFails; ledger.TestALateFailureDoesNotUndoASuccess |
-| Failures, retries, and manual replays are observable. | TestAFailedJobIsReplayed; TestGmailAccessIsRevoked; TestTheAIIsUnreachableAndComesBack; TestAccessEndsAndIsGivenAgain; replies.TestUnavailableToolIsRetriedThenGivenToAPerson; alerts.TestEachConditionIsReportedOncePerDay |
+| Failures, retries, and manual replays are observable. | TestAFailedJobIsReplayed; TestGmailAccessIsRevoked; TestTheAIIsUnreachableAndComesBack; TestAccessEndsAndIsGivenAgain; replies.TestUnavailableToolIsRetriedThenGivenToAPerson; followup.TestAIDownIsReportedAndQueued (an AI that cannot be reached is asked once a look); gmail.TestRateLimitsAndOtherFailures (the log names Gmail's limit); alerts.TestEachConditionIsReportedOncePerDay |
 | Audit records capture every approval and external action. | TestADayWithTheMonitor; TestAnyOtherEmail; TestAReplyToAFollowUp; review.TestApprovingCreatesOneTask; ledger.TestAnActionIsDoneOnce; db.TestAuditLogIsAppendOnly |
 | A follow-up task whose person has replied gets no reminder. | TestADayWithTheMonitor; followup.TestPersonWhoRepliedGetsNoReminder; rules.TestDecide |
 | A follow-up task gets no reminder when staff engaged that day. | TestADayWithTheMonitor; followup.TestStaffEngagementTodayMeansNoReminder; followup.TestEngagementThatCannotBeCheckedMeansNoReminder |
 | At most one reminder is created per thread per day, and drafts are not counted as reminders. | TestAFollowUpThatDidNotChangeIsNotAnalysedAgain; TestStoppedInTheMiddle; followup.TestDraftIsNotAReminderDay; followup.TestTwoPeopleInOneThreadGetOneDraft |
-| After three reminder days without a reply, one High-priority call task is created or proposed, and never duplicated. | TestADayWithTheMonitor; TestTwoWorkersAndTwoTicksAtOnce; followup.TestThreeReminderDaysGiveOneCallTaskProposal; TestFromTheFirstReminderToTheCall (six working days lived through) |
+| After three reminder days without a reply, one High-priority call task is created or proposed, and never duplicated. | TestADayWithTheMonitor; TestTwoWorkersAndTwoTicksAtOnce; followup.TestThreeReminderDaysGiveOneCallTaskProposal; rules.TestTheFirmChoosesWhenToCall and followup.TestTheFirmsNumberOfReminderDays (two, five, lowered during the day, raised while a proposal waits); TestFromTheFirstReminderToTheCall (six working days lived through) |
 | Every AI-drafted email ends with "Regards," and the firm's sign-off line ("Baksh Law Closing" for the first firm), with no personal name after "Regards,". | TestTheFormatOfEveryEmail, and every test that reads o.drafts; rules.TestSalutationAndComposeEmail; rules.TestValidateSentences |
 | The daily report is kept up to date through the day and reports tool failures as errors. | TestADayWithTheMonitor; TestAReplyToAFollowUp; TestClioIsDownAndComesBack; TestGmailAccessIsRevoked; TestTheReportKeepsWhatHappenedEarlierInTheDay; TestTheReportShowsThatTheCallTaskWasCreated |
 | A follow-up is looked at again when an email arrives in its conversation, and within 15 minutes of a change to its task or matter in Clio. A follow-up that has not changed is not analysed again. | TestAReplyToAFollowUp; TestATaskThatFallsDueLaterIsPickedUpAtTheNextLook; TestACorrectionInClioIsPickedUpAtTheNextLook; TestAnAddressIsCorrectedInClio; TestATaskThatIsRenamedToAnotherPerson; TestAFollowUpThatDidNotChangeIsNotAnalysedAgain |
@@ -185,6 +189,25 @@ Each line of PRD section 13 (version 1.3) with the tests that check it. A name w
 | The follow-up criteria above pass on each AI provider the firm may use. | Not automated: it needs the real models and their keys, and tests never call them. An administrator runs the evaluation set against the saved provider in Settings, or `luxora eval` does. That this works is checked by TestAnotherAIProviderIsChosenAndEvaluated, against a stand-in. |
 | Staff can complete a full day in the web app without anyone touching the database. | In part: TestANewFirmFromSignInToItsFirstReport and TestADayWithTheMonitor do every step of the day through the API the web app calls. The screens themselves are driven by the browser tests in `web/e2e`, against the demo: the report, an approval, the answer to a reply, settings and users. |
 | Security and privacy review is completed. | Not automated: it is a review by people. Tests that support it: TestMailThatCannotBeTrusted; TestTwoFirmsOnOneInstallation; auth.TestNothingIsKeptInTheClear; ai.TestUntrustedTextStaysInItsBlock. |
+
+**Several mailboxes (PRD 1.5, 29 December 2026).** These are not lines of section 13, which is older. All against stand-ins.
+
+| What | Checked by |
+|---|---|
+| A matter is followed up from the mailbox that handles its Clio field, and from no other. Bank closings are skipped until a mailbox handles them. | rules.TestMatterMailbox; rules.TestFollowUpMailbox; followup.TestAMatterIsFollowedUpFromTheMailboxThatHandlesIt; followup.TestBankClosingsWithoutAMailboxAreSkipped; followup.TestAMatterThatTwoMailboxesClaimGoesToAPerson |
+| A changed rule never gives a second reminder, and one mailbox that is down does not stop the other. | followup.TestAChangedMailboxNeverGivesASecondReminder; followup.TestAFollowUpWithoutAReminderMovesWithItsMatter; followup.TestOneMailboxDownDoesNotStopTheOther; followup.TestAReplyBringsBackTheFollowUpOfItsOwnMailbox |
+| One field belongs to one mailbox. | api.TestTheMattersOfAMailbox; the browser test of Connections |
+| The daily report and the review queue are narrowed to one mailbox. | api.TestTheWorkOfOneMailbox; browser test `07-mailboxes.spec.ts` |
+| Each mailbox has its own two sending switches, and one mailbox's switch never lets another send. | api.TestEachMailboxHasItsOwnSwitches; drafts.TestTheSwitchAndTheHoursAreReadAtTheMomentOfSending; the sending tests of `followup`, `replies`, `review` and `e2e`, which all switch the mailbox; the browser test of Connections |
+| Who sent a firm email is said only on proof: the ledger, Gmail's delegate mark, the user's own mailbox, otherwise "unknown". Mail that arrived names nobody (PRD 1.6, FR-16). | rules.TestAttribution; api.TestAConversationSaysWhoSentEachEmail; the browser test of the call task's conversation |
+| A conversation becomes a matter's by a matched email, by the follow-up monitor, or by what the firm itself wrote. No email text is kept (FR-17). | rules.TestLinkSent; rules.TestSummarise; conversations.TestAConversationTheFirmBeganIsNotedUnderItsMatter; conversations.TestTheSweepReadsWhatWasLinkedButNeverRead; followup.TestEveryConversationOfTheMatterWithThePersonIsNoted; sync.TestMailboxCheck |
+| Matters with two or more conversations are listed by overlap, the same conversation in two mailboxes counts once, and a person's decision is kept until another conversation joins. | rules.TestConversationsAndOverlap; api.TestTheConversationsOfAMatter; api.TestAClosedMattersConversationsAreNotListed; browser test `08-conversations.spec.ts` |
+| The context is written from the emails that can be relied on and from no other, and a model that cannot answer leaves a sentence, not a failed job (FR-17). | conversations.TestTheContextIsWrittenFromWhatCanBeReliedOn; conversations.TestAContextIsSavedOnlyForTheRequestItWasWrittenFor (a second request overtakes a slow model) |
+| One new conversation: only people of the chosen conversations, one draft, inside business hours, never sent by the system; sent by a person it is the matter's, deleted it ends the request. | api.TestANewConversationIsAskedForFromTheMattersPage; conversations.TestANewConversationIsDraftedOnceAndFollowedUntilAPersonSendsIt; conversations.TestADraftThatAPersonDeletedEndsTheRequest; conversations.TestNoNewConversationWithoutTheLabel; gmail.TestADraftThatBeginsANewConversation; rules.TestNewConversationEmail; the third browser test of `08-conversations.spec.ts` |
+| A staff member who is limited to mailboxes gets nothing of another mailbox from any route, for reading or deciding. | api.TestAStaffMemberSeesOnlyTheirMailboxes; db.TestEveryFirmTableKeepsFirmsApart for the new table; the browser test of Users for the administrator's side |
+| Deleting a mailbox deletes its data, and nothing of another mailbox or another firm: no row and no stored report names it afterwards (PRD 1.7). A connected mailbox, and a default with a connected sibling, are refused. | api.TestDeletingAMailboxDeletesItsData; api.TestWhichMailboxCanBeRemoved; core.TestAReportWithoutAMailbox; browser tests `03-connections.spec.ts` and `09-reset.spec.ts` |
+| A reset empties the firm's work and its audit log, keeps users, settings and connections, switches sending off, and touches no other firm (PRD 1.7). Every table with firm data is named as cleared or kept. | api.TestAResetDeletesTheFirmsWorkAndKeepsItsSettings; api.TestAResetNamesEveryFirmTable; db.TestAResetEmptiesOnlyTheOwnAuditLog; db.TestOnlyTheKnownFunctionsCrossFirms; browser test `09-reset.spec.ts`, which runs last because it empties the copy |
+| A person signs in with an email address and a password that an administrator gave them. Every refused password gets one answer, five wrong ones lock the address for 15 minutes, and no password is written anywhere (PRD 1.9, FR-15). | auth.TestWhoMaySignInWithAPassword; auth.TestFiveWrongPasswordsLockAnAddress; auth.TestChangingOnesOwnPassword; api.TestPasswordsThroughTheAPI; api.TestAPasswordDoesNotAcceptAFirmForTheAddressesOwner; the route tests of `auth/password` in the web app; the browser tests of the two password forms and of the sign-in page |
 
 ---
 
@@ -246,6 +269,64 @@ The run found faults that no stand-in could show, among them a Clio application 
 
 The day found three faults of our own, all fixed with tests. A genuine reply was refused as "sender could not be verified", because Gmail had put the start of a DKIM signature in quotes (`TestSenderIsAuthenticatedOnlyByGmailsOwnVerdict` in `internal/gmail/read_security_test.go`). Every answer ended with a request for an update, because the firm's instructions, written for reminders, were given to answers too (`TestPromptHoldsOnlyWhatIsNeeded`). And items of the monitor that a later look no longer raised stayed in the queue (`TestCorrectionInClioIsPickedUpByTheNextLook`). Not seen: a reminder being sent, which is due on 29 December, and a change of a task made in Clio. [TASKS.md](TASKS.md), section 3, has each line.
 
+**On the test accounts, end to end.** On 29 December 2026 the installation on this PC ran with the firm's test mailbox, a second test mailbox as the other side's attorney, the Clio trial account and `openai/gpt-6.1-terra` through OpenRouter, after a reset of the firm's data. Everything was done in a browser, as a person would: a new matter with three follow-up tasks in Clio, eleven emails from the firm's mailbox (two of them from a send-as alias), and six replies from the second mailbox. Each result was read on the product's screen and in Gmail or Clio, and confirmed by counts in the database.
+
+| Check | Result |
+|---|---|
+| **Who sent an email (FR-16).** A person wrote from the mailbox, whose address is a user's | "Sent by <the user> (own mailbox)", on a review item and on the matter's page. |
+| An email sent from a send-as alias that no user has | "Sent from <the alias> — individual sender unknown". |
+| An answer approved on its review item and sent by the system | "Approved by <the user>, sent by Lexora". |
+| An answer the system wrote and sent by itself | "Sent by Lexora (automatic)". |
+| An email that arrived | No sender line. |
+| Markup typed into an email (`<b>`, `<script>`) and into a mailbox's name | Shown as typed, on the review item, the mailbox card and the audit log. |
+| **Conversations (FR-17).** The firm's email names the matter's number; another names only the client | Linked, as "the matter's number" and "the client's name". |
+| An email that names neither | Not linked. When the attorney replied in it, it went to Review with three matters to choose from. After the choice the conversation was the matter's: "A person chose this matter". |
+| The list, with its reason and overlap | High: one person, written to from the mailbox and from the alias. Medium: more than one conversation with a person. Low: "The conversations are with different people". High came first. |
+| Search | By a subject and by a client's name: one row each. |
+| Reviewed, keep separate, open again | Each changed the status and is in the audit log. |
+| A reviewed matter when a third conversation joins | Open again by itself. |
+| One conversation taken off the matter | Gone from the page, and still off after the next checks. |
+| A matter marked dead in Clio, with two conversations | Not listed. |
+| A matter closed in Clio during the test | Left the list at the next Clio check, ten minutes later. Its page no longer opens. |
+| **The context.** Written by the real model for three conversations, and again for six | About 20 seconds each. Every statement was in the emails, and the open points were right. The markup of one email was not repeated. It was in no draft. |
+| **One new conversation.** To one chosen person of two | A draft to that person only. |
+| To everyone, two people who were never in one conversation | The warning showed before. Both addresses in the draft. |
+| A person who is no contact of the matter; the firm's own address | Marked "Not a contact of this matter"; not offered. |
+| The button pressed twice | One draft, one ledger entry, one job. |
+| What the draft holds | The matter's number and description as subject, the text, "Regards," with the sign-off line, and the footer that was set in Settings for the test. |
+| A word added to the draft in Gmail, and sent from there | 20 seconds later: "Consolidation completed", the label Email Replies on the sent email, and the conversation listed under the matter. |
+| The draft deleted in Gmail (twice) | "No new conversation was started", and the matter counts as reviewed. |
+| **Follow-ups and answers.** After the reset | Two reminder drafts, each in its conversation with its label. Two follow-ups without a conversation, each with an item. No reminder for the new matter's two follow-ups: the firm had written that day. |
+| The attorney replies to a follow-up | Read and summarised correctly, and a labelled answer drafted. The reminder draft stayed: the conversation held two, one from before the reset, so the system took neither back and raised an item (see below). |
+| A question the matter's fields answer, sent to the firm's address, sending on | Answered from the field and sent by the system two seconds after the draft, with its label. |
+| The same question sent to the alias | Held: "The email was not addressed to the firm itself". The text was changed on the review item, approved, and sent once with the change. |
+| Three questions the records do not answer | No draft. An item for a person each. |
+| Emails the system sent in the whole test | Two answers. Both sending switches were off again afterwards. |
+| **The other screens.** Daily report, Review, Failed jobs | The counts matched the database. Two failed jobs were replayed and ended. |
+| Settings | The model check answered. A value that was too small was refused with its sentence. Business hours, the footer, the Gmail interval and the active instructions were each changed, found in the audit log, and put back: the settings afterwards equalled the ones before. |
+| Users | A user was added, made administrator and staff again, limited to one mailbox, and removed. When that mailbox was deleted, the user saw no mailbox, not all of them. |
+| Connections | A second mailbox card was added, renamed, given a Clio field, and deleted. Both labels show "Found". The switcher narrowed the report and the queue to the chosen mailbox. |
+| Audit log | 71 lines since the reset, newest first. A search for the sending event found exactly the two emails. |
+
+**Sign-in with a password and the new look** (PRD 1.9, 30 December 2026) were tried on this PC the night they were built, with a throwaway user of an `example.com` address and generated passwords. An administrator added the user and set a password on the Users screen; a password that was too short was refused on the form with its sentence. The user signed in with it, was asked whether this is their firm, and saw no administration screen. A wrong password, and the old one after a change, got the one sentence of `wrong_password`, and nothing that was typed stood in the address of the page. The user changed their own password in the user menu: a wrong current one was refused on its field, the right one was accepted, and the browser stayed signed in. Five wrong passwords locked the address, and the right password was then refused too. The administrator's new password lifted the lock at once. The user was removed, and their session and their password were worth nothing afterwards. The audit log held one line for each step and no password. The sign-in page was compared with the Figma design at 1440 by 1024: the picture as shown differed from Figma's own render of it by 0.7 of 255 on average. It was looked at on a phone's width, where the picture is left out, and in dark mode. A wrong password was also sent through the tunnel's address, with an invented address, and was refused the same way.
+
+That try found one fault, which is fixed: **the development web server wrote each Server Action into its log with what it was given,** so the password set on the Users screen stood in `.dev/web.log` in clear. This installation runs the development server (`CLAUDE.md`, rule 13). `logging.serverFunctions` is now off in `web/next.config.mjs`, a unit test fails when it is not, and after the restart a new password left no line in any log. Not tried by hand: the person's own Google account beside a password, and a real administrator's own password, which they set themselves.
+
+The automated security review of the change found a second fault the same night, also fixed: **an administrator could sign in with the password they had set for a person and answer "Is this your firm?" in that person's place,** for good. Such an answer no longer counts for the address's owner ([DECISIONS.md](DECISIONS.md) 11.3, migration `0840`, `api.TestAPasswordDoesNotAcceptAFirmForTheAddressesOwner`). This was run in tests only, not by hand: it needs a second Google account.
+
+**The number of reminder days before a call task** became a setting on 29 December (PRD 1.8), and was tried at once on the same accounts. Zero was refused on the form with its sentence. With the number at one, the next check looked at every follow-up again and proposed a call task for the one with one reminder day. The proposal was approved, and the task stood in Clio once, as proposed. The number was then put back to three.
+
+Not run that day, and why: a Gmail delegate (Gmail asks the mailbox's owner to verify their identity before it grants access); a reminder sent by the system (it sends only reminders written after the switch is on, and the day's were written before); taking a reminder back from a conversation with one draft (seen on 28 December); "Reject draft" (no second held draft came about); and unrelated mail being skipped (no other mail arrived in that hour).
+
+The day found four faults of our own, all fixed with tests:
+
+- **A job whose row is gone failed five times and raised an alert.** Two follow-up jobs that a restart had left marked as running came back twenty minutes after the reset. Such a job now ends at once without an error, in the follow-up monitor and for an approval (`TestALookAtAFollowUpThatIsGoneEndsQuietly`, `TestAComparisonForADayThatIsGoneEndsQuietly`, `TestAJobWhoseApprovalIsGoneEndsQuietly`; the answer and conversation jobs already did, and now have tests too).
+- **The firm's own send-as alias counted as somebody outside,** so the dialog for one new conversation offered it as a person to write to. An address the firm itself sent from is the firm's (`rules.TestTheFirmsOwnAliasIsNotSomebodyOutside`, migration `0810` for the summaries that existed).
+- **After a reply, the report could go on naming a reminder that was already removed,** when the look that removed it could not save its result. Found by a new test, not by hand (`TestOneDatabaseFailureLosesAndDoublesNothing`, the story "reply to a reminder").
+- **The reminder history missed a draft** in the same kind of failure. Same test, the story "reminder".
+
+What the day showed and nobody has decided yet is in [TASKS.md](TASKS.md), section 8: the drafts that a reset leaves in Gmail, a matter that stays "Consolidation completed" when more conversations join, and a context that outlives a conversation taken off its matter.
+
 The trial setup with a real mailbox and a stand-in Clio ([deploy/README.md](deploy/README.md)) was started once with invented addresses. `TestTrialWithARealMailbox` runs it with the test's mailbox in the real one's place.
 
 ---
@@ -254,7 +335,7 @@ The trial setup with a real mailbox and a stand-in Clio ([deploy/README.md](depl
 
 - **Real services, by any automated test.** Gmail, Clio, Google sign-in and each AI provider. One run by hand is in section 7; the rest is in [TASKS.md](TASKS.md), section 3.
 - **AI quality.** The tests check the form of an answer and what the system does with it, not whether a reminder reads well or a reply is judged correctly. The evaluation set in Settings is the tool for that, and its cases are invented by us.
-- **What the demo cannot show in a browser.** It has one connected mailbox, no sign-in and one administrator. So no browser test covers: choosing the mailbox that sends reminders, creating a missing label, checking a draft, choosing a matter for an unclear email, a real sign-in, and what staff see. The API under each of them is tested. Dark mode, the layout preferences and small screens have no test.
+- **What the demo cannot show in a browser.** It has one connected mailbox, no sign-in and one administrator. So no browser test covers: choosing the default mailbox, a reminder from a second mailbox, what a staff member who is limited to mailboxes sees, creating a missing label, checking a draft, choosing a matter for an unclear email, a real sign-in, and what staff see. The API under each of them is tested. Dark mode, the layout preferences and small screens have no test.
 - **The web app's components.** Nothing renders a component outside the browser tests. The unit tests cover the functions the components call.
 - **Performance.** Nothing measures the PRD's targets (section 8).
 - **The deployment scripts.** `deploy/backup`, `restore`, `check-backup` and `make-env` were run by hand, not by a test.
@@ -307,6 +388,10 @@ Each agent that wrote tests in this work also proved them the same way, in a cop
 | **Total** | **128** | **120** | **5** | **3** |
 
 The holes: a draft addressed to another person, or sitting in another conversation, would have been sent; the mark of a sending did not include the message it answers; an answer that another mailbox had already sent was not recognised; and dates counted as long numbers. The web app's tests for sending were proven with three breaks of their own.
+
+**Sign-in with a password (30 December 2026) was broken on purpose eleven times** in a copy outside the repository, and its tests noticed each: five wrong passwords that do not lock, a locked address whose password is still looked at, another answer for an unknown address, a count that a right password does not start again, a change of one's own password without the current one, a new password from an administrator that leaves the person signed in, a password of any length, a password written into the audit log, a first sign-in with Google that does not ask about the firm again, a password session that answers after the address was proven with Google, and a password session that is not marked as one.
+
+**On 29 December 2026 four more agents wrote tests for what no test ran,** package by package, with a list of the statements that were left. They added 41 test files and no product code. Most of the new tests make one database statement fail in the middle of real work and then check three things: the failure was reported and not passed off as "nothing to do", nothing was left half done, and the same work ends right once the database answers again, with one draft, one email or one task. Each agent broke its own packages on purpose in a private copy; afterwards seven more breaks were made, one for each fix of that day and one in an agent's package, and each was noticed by its test. The tests found two faults (section 7). What stayed unrun was left unrun on purpose: an error branch that valid input cannot reach is not worth a test that only runs the line.
 
 Not broken on purpose: the SQL of the migrations, the stand-ins, `internal/app` and `internal/testkit`, and most of the code that reads the colours and styles of an HTML email.
 

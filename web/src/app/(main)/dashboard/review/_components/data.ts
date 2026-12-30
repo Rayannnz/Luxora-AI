@@ -2,7 +2,9 @@ import { z } from "zod";
 
 import { ApiError, apiGet } from "@/lib/api";
 
+import { type Mailbox, mailboxQuery } from "../../_components/mailbox";
 import { dueStatusSchema, gmailLabelSchema, timestampSchema } from "../../_components/shared-schemas";
+import { threadMessageSchema } from "../../_components/thread-message";
 
 /**
  * Why an item is in the queue, which also decides what a person can do with it:
@@ -14,16 +16,6 @@ import { dueStatusSchema, gmailLabelSchema, timestampSchema } from "../../_compo
 const reviewKindSchema = z.enum(["clio_change", "draft_check", "unclear_match", "manual"]);
 
 export type ReviewKind = z.infer<typeof reviewKindSchema>;
-
-const threadMessageSchema = z.object({
-  id: z.string(),
-  from: z.string(),
-  to: z.string(),
-  sentAt: timestampSchema,
-  /** Email text is untrusted input. It is only ever shown as plain text. */
-  body: z.string(),
-  fromFirm: z.boolean(),
-});
 
 const namedValueSchema = z.object({ name: z.string(), value: z.string() });
 
@@ -60,14 +52,17 @@ export const reviewItemSchema = z.object({
   proposedChange: z.object({ summary: z.string(), fields: z.array(namedValueSchema), note: z.string() }).nullable(),
   /** True when approving the item sends its draft as an email, because the firm switched the sending of answers on. */
   approvalSends: z.boolean(),
+  /** The mailbox the item belongs to: where its email arrived, or where its matter is followed up from. */
+  mailboxId: z.string().nullable(),
 });
 
 export type ReviewItem = z.infer<typeof reviewItemSchema>;
 
 export const reviewItemsSchema = z.array(reviewItemSchema);
 
-export async function getReviewItems(): Promise<ReviewItem[]> {
-  return apiGet("/v1/review-items", reviewItemsSchema);
+/** The items that wait for a person. With a mailbox, only that mailbox's. */
+export async function getReviewItems(mailbox: Mailbox | null = null): Promise<ReviewItem[]> {
+  return apiGet(`/v1/review-items${mailboxQuery(mailbox)}`, reviewItemsSchema);
 }
 
 /** One item, or undefined when the API does not know the id. */

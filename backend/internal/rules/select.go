@@ -54,15 +54,99 @@ func MatterExclusion(firm core.Firm, matter core.Matter) Exclusion {
 		key string
 		why Exclusion
 	}{{"dead", ExcludedDead}, {"bank_closing", ExcludedBankClosing}} {
-		switch strings.ToLower(oneLine(matterField(firm, matter, field.key))) {
-		case "yes", "y", "true", "1":
+		switch yesNo(matterField(firm, matter, field.key)) {
+		case "yes":
 			return field.why
-		case "", "no", "n", "false", "0", "n/a", "none":
-		default:
+		case "":
 			result = ExcludedUnclear
 		}
 	}
 	return result
+}
+
+// yesNo reads a yes/no field of Clio: "yes", "no" (an empty field too), or "" when the value is
+// neither.
+func yesNo(value string) string {
+	switch strings.ToLower(oneLine(value)) {
+	case "yes", "y", "true", "1":
+		return "yes"
+	case "", "no", "n", "false", "0", "n/a", "none":
+		return "no"
+	}
+	return ""
+}
+
+// FollowUpMailbox decides whether a matter is followed up, and from which mailbox (section 6A, step 1).
+// It is MatterExclusion with one difference: a bank closing gets reminders once a mailbox is set
+// to handle it (PRD section 16, question 23). The collector and each look ask this one function.
+//
+// why says that the matter is left out, and then err is nil. Otherwise mailboxID is our id of the
+// matter's mailbox, or err is a *ReviewError (a person must look) or ErrNoDefaultMailbox.
+func FollowUpMailbox(firm core.Firm, matter core.Matter, mailboxes []Mailbox) (mailboxID string, why Exclusion, err error) {
+	why = MatterExclusion(firm, matter)
+	mailboxID, claimed, err := MatterMailbox(matter, mailboxes)
+	var unclear *ReviewError
+	if why == ExcludedBankClosing && (claimed || errors.As(err, &unclear)) {
+		why = NotExcluded
+		// MatterExclusion stopped at the bank closing: an unclear DEAD field still needs a person.
+		if yesNo(matterField(firm, matter, "dead")) == "" {
+			why = ExcludedUnclear
+		}
+	}
+	if why != NotExcluded {
+		return mailboxID, why, nil
+	}
+	return mailboxID, why, err
+}
+
+// Mailbox is one Gmail mailbox of the firm, as far as it decides whose a matter is.
+type Mailbox struct {
+	ID   string // ours
+	Name string // the firm's own name for it
+	// Default is true for the one mailbox that takes every matter no other mailbox claims.
+	Default bool
+	// Fields are the names of Clio matter fields. Yes in one of them gives the matter to this
+	// mailbox: "BANK CLOSING" for the mailbox that handles bank closings.
+	Fields []string
+}
+
+// ErrNoDefaultMailbox means no mailbox claims the matter and the firm has not chosen exactly one
+// default mailbox. Report it as a settings error.
+var ErrNoDefaultMailbox = errors.New("rules: the firm has no default mailbox")
+
+// MatterMailbox returns our id of the mailbox that a matter's follow-ups belong to (section 6A,
+// step 1): where its conversation is looked for and its reminder is written. claimed is true
+// when the mailbox handles one of the matter's fields, and false for the default mailbox.
+//
+// A matter that two mailboxes claim, or whose field for it holds neither yes nor no, is a
+// ReviewError: a reminder from the wrong mailbox would start a second conversation.
+func MatterMailbox(matter core.Matter, mailboxes []Mailbox) (id string, claimed bool, err error) {
+	var claims, defaults []Mailbox
+	for _, m := range mailboxes {
+		if m.Default {
+			defaults = append(defaults, m)
+		}
+		for _, field := range m.Fields {
+			value, _ := matter.Field(field)
+			switch yesNo(value) {
+			case "yes":
+				if len(claims) == 0 || claims[len(claims)-1].ID != m.ID {
+					claims = append(claims, m)
+				}
+			case "":
+				return "", false, review("The matter's " + oneLine(field) + " field holds neither yes nor no, so it is unclear which mailbox handles the matter.")
+			}
+		}
+	}
+	switch {
+	case len(claims) > 1:
+		return "", false, review("More than one mailbox is set to handle this matter: " + claims[0].Name + " and " + claims[1].Name + ". An administrator corrects that on the Connections page, or staff correct the matter's fields in Clio.")
+	case len(claims) == 1:
+		return claims[0].ID, true, nil
+	case len(defaults) != 1:
+		return "", false, ErrNoDefaultMailbox
+	}
+	return defaults[0].ID, false, nil
 }
 
 // FollowUp is one follow-up task with the person it is about.

@@ -61,8 +61,8 @@ func TestWhatTheReportSaysAboutEachProblem(t *testing.T) {
 			"AI", "no active instructions", false},
 		{"no AI model", sql("update firms set ai_model = ''"), sql("update firms set ai_model = 'stand-in'"),
 			"AI", "The AI provider is not set up", false},
-		{"no mailbox for reminders", sql("update integrations set sends_reminders = false"),
-			sql("update integrations set sends_reminders = true where provider = 'gmail'"), "Gmail", "Choose it on the Connections page", false},
+		{"no mailbox for reminders", sql("update integrations set is_default = false"),
+			sql("update integrations set is_default = true where provider = 'gmail'"), "Gmail", "Choose it on the Connections page", false},
 		{"Gmail access withdrawn", func(s *scene) { s.Mailbox.SetRevoked(true) }, func(s *scene) { s.Mailbox.SetRevoked(false) },
 			"Gmail", "Gmail is not connected, or its access has expired", false},
 		{"no permission for Clio's notes", func(s *scene) { s.Clio.Forbid("notes") }, func(s *scene) { s.Clio.Forbid() },
@@ -524,8 +524,8 @@ func TestApprovedCallTaskIsReportedAsCreated(t *testing.T) {
 	}
 }
 
-// Only a message in the conversation of one of today's follow-ups, in the mailbox that sends the
-// reminders, has a follow-up looked at again.
+// Only a message in the conversation of one of today's follow-ups, in the mailbox of that
+// follow-up, has it looked at again.
 func TestOtherMailStartsNoLook(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -534,8 +534,9 @@ func TestOtherMailStartsNoLook(t *testing.T) {
 	}{
 		{"in the conversation", 2, func(_ *scene, thread string) string { return thread }},
 		{"in another conversation", 1, func(*scene, string) string { return "another" }},
-		{"in a mailbox that sends no reminders", 1, func(s *scene, thread string) string {
-			s.exec("update integrations set sends_reminders = false where provider = 'gmail'")
+		{"in another mailbox than the follow-up's", 1, func(s *scene, thread string) string {
+			s.exec(`with other as (insert into integrations (firm_id, provider, name) values ($1, 'gmail', 'Other') returning id)
+				update follow_up_groups set integration_id = (select id from other)`, s.FirmID)
 			return thread
 		}},
 		{"with settings that are not valid", 1, func(s *scene, thread string) string {
@@ -825,7 +826,7 @@ func TestNoPrivateTextInLogsJobsOrAudit(t *testing.T) {
 // and because that is a guess, it stays a draft even for a firm that sends its reminders.
 func TestOfSeveralFittingConversationsTheLatestGetsTheReminder(t *testing.T) {
 	s := newScene(t, now)
-	s.exec("update firms set send_reminders = true")
+	s.exec("update integrations set send_reminders = true")
 	older, _ := s.asked("2026-12-14")
 	newer := s.Mailbox.AddThread()
 	s.sent(newer, "2026-12-21", "Please send the signed contract.")

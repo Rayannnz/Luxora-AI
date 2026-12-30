@@ -7,9 +7,12 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/jackc/pgx/v5"
+
 	"luxora/backend/internal/core"
 	"luxora/backend/internal/gmail"
 	"luxora/backend/internal/rules"
+	"luxora/backend/internal/store"
 )
 
 // maxThreads is how many conversations with one person are read to find the right one. With
@@ -83,6 +86,8 @@ func (g *group) findThread(ctx context.Context, mailbox gmail.Client) (thread co
 		namesItem  bool
 	}
 	var candidates, untied []candidate
+	var matters []core.Thread
+	var how []int
 	unclear := false
 	for _, id := range ids {
 		thread, err := mailbox.Thread(ctx, id)
@@ -91,6 +96,9 @@ func (g *group) findThread(ctx context.Context, mailbox gmail.Client) (thread co
 		}
 		c := candidate{thread: thread}
 		c.own, c.other, c.namesItem = g.ties(thread)
+		if c.own > tieItem && c.other < c.own {
+			matters, how = append(matters, thread), append(how, c.own)
+		}
 		switch {
 		case c.other > c.own:
 		case c.own <= tieItem && (g.knownElsewhere || narrowed && c.own == tieNone):
@@ -103,6 +111,9 @@ func (g *group) findThread(ctx context.Context, mailbox gmail.Client) (thread co
 	}
 	if len(candidates) == 0 {
 		candidates = untied
+	}
+	if err := g.noteConversations(ctx, matters, how); err != nil {
+		return core.Thread{}, false, err
 	}
 	// Several conversations fit. On a real firm's mail that is the usual case, not the odd
 	// one: the firm writes to the same attorney about the same matter many times, and with the
@@ -175,6 +186,38 @@ func search(ctx context.Context, mailbox gmail.Client, recipients, terms []strin
 		}
 	}
 	return ids, nil
+}
+
+// noteConversations records that these conversations are the matter's (PRD FR-17): the firm
+// wrote in each to this person and named the matter's number or its client, and no other matter
+// as clearly. The follow-up is about one of them, but a firm writes to the same attorney about
+// the same matter many times, and the Conversations screen lists them all. Each was just read
+// for the choice, so this asks Gmail for nothing.
+func (g *group) noteConversations(ctx context.Context, threads []core.Thread, ties []int) error {
+	if len(threads) == 0 {
+		return nil
+	}
+	return g.inFirm(ctx, g.firm.ID, func(tx pgx.Tx) error {
+		for i, thread := range threads {
+			link := store.ThreadLink{IntegrationID: g.mailboxID, ThreadID: thread.ID, MatterProviderID: g.matter.ProviderID,
+				Method: rules.MatchClientName, Confidence: 0.8}
+			if ties[i] == tieNumber {
+				link.Method, link.Confidence = rules.MatchMatterNumber, 0.95
+			}
+			if err := store.LinkThread(ctx, tx, link); err != nil {
+				return err
+			}
+			who, err := store.LoadSenders(ctx, tx, g.mailboxID, thread)
+			if err != nil {
+				return err
+			}
+			summary := rules.Summarise(thread, who.Mailbox, g.addresses, who.Staff, who.Ours)
+			if _, err := store.SaveThreadSummary(ctx, tx, g.mailboxID, thread.ID, summary); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // quoted makes a search phrase of text from Clio. Only what cannot be a search operator stays.

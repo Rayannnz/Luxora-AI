@@ -75,7 +75,7 @@ func newSender(t *testing.T, at time.Time) (*scene, *moments) {
 			return watched{client, m}, err
 		}
 	})
-	s.exec("update firms set send_answers = true")
+	s.exec("update integrations set send_answers = true")
 	return s, m
 }
 
@@ -317,14 +317,14 @@ func TestAReminderDoesNotUseUpTheAnswerOfTheDay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.exec("update firms set send_reminders = true")
+	s.exec("update integrations set send_reminders = true")
 	body := "Dear Marcus Harlow,\n\nWe are following up." + ending
 	draft, _, err := drafts.Create(ctx, s.DB.App, mailbox, s.FirmID, drafts.Reply{Key: "r", ReplyTo: read.Messages[0], To: []core.Address{marcus}, Body: body,
 		Label: core.LabelEmailReplies, Summary: "Drafted a reminder."})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := drafts.Send(ctx, s.DB.App, mailbox, s.FirmID, drafts.Sending{Type: drafts.Reminder, Key: "s", DraftID: draft.ID, ReplyTo: read.Messages[0],
+	if _, _, err := drafts.Send(ctx, s.DB.App, mailbox, s.FirmID, drafts.Sending{Type: drafts.Reminder, Key: "s", MailboxID: s.MailboxID, DraftID: draft.ID, ReplyTo: read.Messages[0],
 		To: []core.Address{marcus}, Clock: s.Clock, Body: body, Label: core.LabelEmailReplies, Summary: "Sent a reminder."}); err != nil {
 		t.Fatal(err)
 	}
@@ -398,7 +398,7 @@ func TestAnEmailArrivesBetweenTheDraftAndTheSending(t *testing.T) {
 func TestAnswerSendingIsSwitchedOffBeforeTheSending(t *testing.T) {
 	s, m := newSender(t, morning)
 	thread := s.asked()
-	m.drafted = func(gmail.Client, gmail.Draft, core.Message) { s.exec("update firms set send_answers = false") }
+	m.drafted = func(gmail.Client, gmail.Draft, core.Message) { s.exec("update integrations set send_answers = false") }
 	s.receive(thread, about(marcus, "The signed contract is attached."))
 	s.retry()
 	s.sent(0)
@@ -563,10 +563,10 @@ func TestTwoJobsAtOnceSendOneAnswer(t *testing.T) {
 // Switching sending on sends nothing that was written before: those drafts are in front of staff.
 func TestSwitchingOnDoesNotSendOldAnswers(t *testing.T) {
 	s, _ := newSender(t, morning)
-	s.exec("update firms set send_answers = false")
+	s.exec("update integrations set send_answers = false")
 	_, id := s.receive(s.asked(), about(marcus, "The signed contract is attached."))
 	s.expect(id, "processed", 1)
-	s.exec("update firms set send_answers = true")
+	s.exec("update integrations set send_answers = true")
 	s.again(id)
 	s.expect(id, "processed", 1)
 	s.sent(0)
@@ -595,7 +595,7 @@ func TestNoPrivateTextAboutASentAnswer(t *testing.T) {
 	replies.Register(workers, replies.Deps{Pool: w.DB.App, Connectors: w.Connectors, Clock: w.Clock,
 		Log: slog.New(slog.NewTextHandler(io.Writer(log), &slog.HandlerOptions{Level: slog.LevelDebug}))})
 	s := &scene{World: w, t: t, ctx: w.StartWorkers(t, workers)}
-	s.exec("update firms set send_answers = true")
+	s.exec("update integrations set send_answers = true")
 	thread := s.asked()
 	messageID := s.Mailbox.AddMessage(thread, about(marcus, "The signed contract is attached."))
 	s.script(nil, aifake.Answer{Status: 500}, answer(messageID, fields{"text": "Thank you for the PRIVATE-WORDS."}))
@@ -801,7 +801,7 @@ func TestAnEmailInTwoMailboxesIsAnsweredOnce(t *testing.T) {
 			return first(ctx, firmID, id)
 		}
 	})
-	s.exec("update firms set send_answers = true")
+	s.exec("update integrations set send_answers = true")
 	m := about(marcus, "The signed contract is on its way.")
 	m.To, m.MessageID = []core.Address{office, desk}, "<one@harlow.example>"
 	_, id := s.receive(s.asked(), m)

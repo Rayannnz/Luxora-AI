@@ -95,7 +95,7 @@ All paths are under [`backend/internal/`](backend/internal/) unless they say oth
 |---|---|
 | `gmail`, `clio`, `ai` | One outside service each. Each has a stand-in: `gmail/gmailfake`, `clio/cliofake`, `ai/aifake`. |
 | `connect` | `Connectors`: the only way for a feature to open a connection. |
-| `auth` | Sessions, sign-in with Google, the stored access to Gmail and Clio, adding a firm. Stand-in: `auth/authfake`. |
+| `auth` | Sessions, sign-in with Google or with a password, the stored access to Gmail and Clio, adding a firm. Stand-in: `auth/authfake`. |
 
 **Rules**
 
@@ -113,6 +113,7 @@ All paths are under [`backend/internal/`](backend/internal/) unless they say oth
 | `review` | A person's decision on a review item, and carrying it out. |
 | `evaluation` | The AI evaluation that an administrator starts in Settings. |
 | `alerts` | Alerts for administrators. |
+| `conversations` | Which email conversations belong to each matter, and who is in them (PRD FR-17). |
 | `drafts` | Creates one labelled reply draft. `followup` and `replies` both use it. |
 
 **API and wiring**
@@ -159,6 +160,7 @@ The schema is in [`backend/migrations/`](backend/migrations/). The files run in 
 |---|---|
 | `firms` | One row for each firm: hours, timezone, email format, Clio field names, AI settings. |
 | `users` | The people of a firm, with their role. A removed person keeps the row, with the role `none`. |
+| `user_mailboxes` | The mailboxes a staff member sees the work of, when an administrator limited them (`users.all_mailboxes` is then false). |
 | `sessions` | Sign-in sessions. Only a hash of the token is stored. |
 | `instruction_versions` | The firm's instructions for the AI. One version is active. |
 
@@ -166,7 +168,7 @@ The schema is in [`backend/migrations/`](backend/migrations/). The files run in 
 
 | Table | Holds |
 |---|---|
-| `integrations` | One row for each Gmail mailbox and one for Clio: state, encrypted access, last position read. |
+| `integrations` | One row for each Gmail mailbox and one for Clio: state, encrypted access, last position read. For a mailbox also whether it is the firm's default mailbox (`is_default`) and the Clio matter fields it handles (`handles_fields`): together they say which mailbox a matter is followed up from. Its two switches of automatic sending are here too (`send_reminders`, `send_answers`). |
 | `gmail_labels` | Whether each mailbox has the two labels. |
 
 **Our copy of Clio**
@@ -184,6 +186,8 @@ The schema is in [`backend/migrations/`](backend/migrations/). The files run in 
 |---|---|
 | `email_messages` | One row for each incoming message: ids, sender, subject, state. No body. |
 | `email_task_matches` | Which matter and task an email belongs to, and why. |
+| `matter_threads` | One row for each conversation in a mailbox that belongs to a matter: how we know, who is in it and when. No email text. |
+| `matter_conversations` | What a person decided about a matter's conversations: reviewed, kept separate, and since when. Also the context the AI wrote about them (the one summary of email text in the database), and the one new conversation a person asked for: mailbox, subject, recipients, and Gmail's ids of its draft. |
 
 **Follow-ups**
 
@@ -201,7 +205,7 @@ The schema is in [`backend/migrations/`](backend/migrations/). The files run in 
 | `review_items` | Everything that waits for a person. People see the number as `R-1042`. |
 | `approvals` | What a person decided, and when it was carried out. |
 | `action_executions` | The ledger: every action outside the database, by its key. |
-| `audit_events` | The audit log. The program can add and read rows, not change or delete them. |
+| `audit_events` | The audit log. The program can add and read rows, not change or delete them. The one exception is a reset of the firm's data, which empties the firm's own log through the database function `clear_audit_events()` (migration `0800`, `DECISIONS.md` 8.6). |
 
 **AI**
 
@@ -251,6 +255,9 @@ The queue is River. It lives in the same PostgreSQL. A job is added in the same 
 | `carry_out_approval` | default | `review.Decide`, when the decision needs an action | Checks everything again and does what was approved. |
 | `ai_evaluation` | ai | An administrator, in Settings | Asks the AI one case, then returns to the queue for the next. |
 | `alerts_check` | default | River, every five minutes | Looks for problems and writes alerts. |
+| `conversations_sweep` | default | River, every two minutes | Reads from Gmail the conversations that became a matter's but were never read, 20 for each firm at a time. Looks at each draft of a new conversation that waits in Gmail: sent by a person, deleted, or still waiting. |
+| `conversation_context` | ai | The API, when a person asks for the context | Has the firm's AI write what the chosen conversations of a matter say. |
+| `conversation_new_thread` | default | The API, when a person asks for one new conversation | Creates the draft in Gmail, once, inside business hours. Sends nothing. |
 | `alert_webhook` | default | `alerts_check`, when a webhook address is set | Posts one alert. |
 | `ping` | default | Tests only | Nothing. It proves that the queue works. |
 
@@ -289,7 +296,7 @@ A job that waits for business hours sleeps until the opening time it computed wh
 
 1. `sync_tick` runs. `tickWorker.firm` in [`sync/tick.go`](backend/internal/sync/tick.go) sees that the firm is open and calls `checkFollowUps`.
 2. `Deps.Check` in [`followup/followup.go`](backend/internal/followup/followup.go) finds or adds today's row in `daily_runs`. It gives every follow-up that waits without a job its job back. When the last check is 15 minutes old, it queues `followup_collect`.
-3. `collectWorker.collect` in [`followup/collect.go`](backend/internal/followup/collect.go) reads the due tasks from Clio. `rules.IsFollowUpTask` keeps the follow-ups. `rules.MatterExclusion` leaves out closed, dead and bank-closing matters. `rules.IdentifyPerson` finds who must answer. `rules.GroupFollowUps` makes one group for each person and matter. A matter's related contacts are asked for once a day and otherwise taken from our copy, with two exceptions that ask Clio again at every check: a task whose person is unclear, and a follow-up for which no conversation was found. Both wait for staff to correct a contact in Clio.
+3. `collectWorker.collect` in [`followup/collect.go`](backend/internal/followup/collect.go) reads the due tasks from Clio. `rules.IsFollowUpTask` keeps the follow-ups. `rules.FollowUpMailbox` leaves out closed and dead matters, and bank-closing matters that no mailbox handles, and says which mailbox each other matter is followed up from (DECISIONS.md, 2.14). `rules.IdentifyPerson` finds who must answer. `rules.GroupFollowUps` makes one group for each person and matter. A matter's related contacts are asked for once a day and otherwise taken from our copy, with two exceptions that ask Clio again at every check: a task whose person is unclear, and a follow-up for which no conversation was found. Both wait for staff to correct a contact in Clio.
 4. `collectWorker.save` calls `queueGroup` for each group. It queues `followup_group` when the group is new, when Clio says something else about it, or when the last look failed.
 5. `groupWorker.Work` in [`followup/group.go`](backend/internal/followup/group.go) loads the group and calls `process`. `reread` reads the matter and tasks again, because staff may have changed them.
 6. `findThread` in [`followup/thread.go`](backend/internal/followup/thread.go) finds the one Gmail conversation. When none or several fit, a person gets a review item.
@@ -318,7 +325,7 @@ Otherwise staff send the draft from Gmail. A draft that was not sent does not co
 
 Three limits:
 
-- Step 4 works for the mailbox that sends the reminders, and in business hours only. After a reply at night, the first check of the next working day finds it.
+- Step 4 works for the mailbox of the follow-up (`follow_up_groups.integration_id`), and in business hours only. After a reply at night, the first check of the next working day finds it.
 - When the reply's sender cannot be verified, the AI does not see it. The report asks staff to check the conversation, and the draft stays.
 - When the AI judges that the message is not about the request, the draft stays too.
 
@@ -438,6 +445,8 @@ Every endpoint is in [`backend/internal/api/routes.go`](backend/internal/api/rou
 | `s.get` | Reading | 200 with JSON |
 | `s.act` | An action | 204, no body |
 | `s.answer` | A POST that returns something | 200 with JSON |
+
+**Two actions delete on purpose** ([`forget.go`](backend/internal/api/forget.go), PRD 1.7). `DELETE /v1/connections/{id}` deletes a mailbox that is not connected with everything that is kept about it. `POST /v1/settings/reset-data` deletes the firm's work and its audit log, and keeps users, settings and connections. Each runs in one transaction of the firm and changes nothing in Gmail or Clio. The reset lists every table with firm data as cleared or kept, and a test fails for a table that is in neither list.
 
 **Contract files.** [`backend/contract/`](backend/contract/) holds one JSON file for each kind of answer. The stub API answers with these files. The backend's tests compare real answers with them. The web app's tests compare them with its own schemas.
 

@@ -39,7 +39,7 @@
 //
 // # Follow-up reminders (section 6A), in the order the steps run
 //
-//   - Select: IsFollowUpTask, MatterExclusion
+//   - Select: IsFollowUpTask, MatterExclusion, FollowUpMailbox, MatterMailbox
 //   - Identify the person: IdentifyPerson, Person
 //   - Group: GroupFollowUps, TaskReason
 //   - Thread: ChooseThread

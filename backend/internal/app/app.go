@@ -6,6 +6,7 @@ package app
 import (
 	"context"
 	"log/slog"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -13,6 +14,7 @@ import (
 
 	"luxora/backend/internal/alerts"
 	"luxora/backend/internal/connect"
+	"luxora/backend/internal/conversations"
 	"luxora/backend/internal/core"
 	"luxora/backend/internal/evaluation"
 	"luxora/backend/internal/followup"
@@ -39,7 +41,11 @@ func Workers(workers *river.Workers, d Deps) ([]*river.PeriodicJob, error) {
 	river.AddWorker(workers, &queue.PingWorker{})
 	monitor := followup.Deps{Pool: d.Pool, Connectors: d.Connectors, Clock: d.Clock, Log: d.Log}
 	followup.Register(workers, monitor)
+	threads := conversations.Deps{Pool: d.Pool, Connectors: d.Connectors, Clock: d.Clock, Log: d.Log}
+	conversations.Register(workers, threads)
 	firmsync.Register(workers, firmsync.Deps{Pool: d.Pool, Connectors: d.Connectors, Clock: d.Clock, Log: d.Log,
+		// Each conversation the mailbox check reads is noted under its matter, when it has one.
+		OnThread: threads.OnThread,
 		// The follow-up monitor looks at the due tasks all through the firm's day.
 		CheckFollowUps: monitor.Check,
 		// Each new email goes to the reply workflow, and to the monitor: it may answer a follow-up.
@@ -60,5 +66,5 @@ func Workers(workers *river.Workers, d Deps) ([]*river.PeriodicJob, error) {
 	if err := alerts.Register(workers, alerts.Deps{Pool: d.Pool, Clock: d.Clock, Log: d.Log, WebhookURL: d.AlertWebhookURL}); err != nil {
 		return nil, err
 	}
-	return append(firmsync.PeriodicJobs(), alerts.PeriodicJobs()...), nil
+	return slices.Concat(firmsync.PeriodicJobs(), alerts.PeriodicJobs(), conversations.PeriodicJobs()), nil
 }

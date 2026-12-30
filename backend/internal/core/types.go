@@ -61,6 +61,9 @@ type Firm struct {
 	SignOffLine      string
 	Footer           string
 	FollowUpTaskRule string // a task is a follow-up task when its name contains this, any case
+	// ReminderDays is how many reminder days pass before a call task replaces the next reminder
+	// (PRD 6A, step 9): 3 unless an administrator chose another number, from 1 to 10.
+	ReminderDays int
 
 	// AttorneyRoles are the related-contact roles that mean "the other side's attorney" in this
 	// firm's Clio, for example "Seller Attorney". Clio stores a role as free text, so compare
@@ -73,12 +76,6 @@ type Firm struct {
 
 	AI               AISettings
 	GmailPollSeconds int
-
-	// SendReminders and SendAnswers let the system send what it wrote, where it otherwise stops
-	// at a labelled draft for staff to send. Both are false until the firm's administrator
-	// switches them on. Only internal/drafts sends, and only a draft the system made itself.
-	SendReminders bool
-	SendAnswers   bool
 }
 
 // Location is the firm's timezone.
@@ -235,6 +232,13 @@ type Message struct {
 	// answer, a mailing list, a bounce, a no-reply sender. The system never sends an answer to
 	// such a message by itself, or two programs could answer each other for ever.
 	Automatic bool
+	// Sender is the address in the Sender header: whoever handed the message to the mail
+	// system, when the header is there. Delegate is the address Gmail names as the delegate who
+	// sent the message from another person's mailbox (Gmail delegation). Both are headers, and
+	// anyone can write a header: they say who sent a message only for mail that carries
+	// Gmail's SENT label in a mailbox the firm connected (rules.Attribution).
+	Sender   string
+	Delegate string
 }
 
 // Thread is a whole email conversation, oldest message first.

@@ -158,8 +158,7 @@ func (d Deps) OnNewMessage(ctx context.Context, tx pgx.Tx, firmID, emailMessageI
 	rows, err := tx.Query(ctx, `
 		select g.id::text
 		from email_messages m
-		join integrations i on i.id = m.integration_id and i.sends_reminders
-		join follow_up_groups g on g.provider_thread_id = m.provider_thread_id
+		join follow_up_groups g on g.provider_thread_id = m.provider_thread_id and g.integration_id = m.integration_id
 		join daily_runs r on r.id = g.daily_run_id
 		where m.id = $1 and r.run_date = $2`, emailMessageID, core.On(d.Clock.Now(), loc))
 	if err != nil {
@@ -237,6 +236,11 @@ var (
 	errAgain = errors.New("followup: look again")
 	// errKeep means there is nothing left to look at, and what was found earlier in the day stands.
 	errKeep = errors.New("followup: nothing new")
+	// errGone means the follow-up or the day that a job was queued for is no longer there: the
+	// firm's data was reset, or the follow-up's mailbox was deleted with its data. The job ends
+	// without an error. On 29 December 2026 two such jobs, left as "running" by a restart, came
+	// back twenty minutes after a reset, failed five times each and raised an alert.
+	errGone = errors.New("followup: gone")
 )
 
 // toolError is a failed tool or integration, for the errors of the report.
@@ -322,9 +326,12 @@ func reportError(err error) core.ReportError {
 	case errors.Is(err, ai.ErrNotConfigured):
 		message = "The AI provider is not set up. An administrator must complete its settings."
 	case errors.Is(err, drafts.ErrNoLabel):
-		message = fmt.Sprintf("The label %q does not exist in the mailbox that sends reminders, so no reminder was drafted. Create the label in Gmail.", core.LabelTaskDraft)
+		message = fmt.Sprintf("The label %q does not exist in the mailbox, so no reminder was drafted. Create the label on the Connections page.", core.LabelTaskDraft)
 	case !isTool:
 		message = "The check failed inside the program. The failed jobs list has the details."
+	case errors.Is(err, ai.ErrUnavailable):
+		// It was asked once (see Work), so "also after trying again" would not be true.
+		message = "The AI provider could not be reached. The next check tries again. If this stays, an administrator checks the AI provider in Settings."
 	default:
 		message = fmt.Sprintf("%s failed, also after trying again (%s).", source, tool.err)
 	}

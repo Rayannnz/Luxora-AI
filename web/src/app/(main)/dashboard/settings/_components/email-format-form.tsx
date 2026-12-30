@@ -27,8 +27,8 @@ export function EmailFormatForm({ saved }: { saved: EmailFormatValues }) {
         <CardHeader>
           <CardTitle className="leading-none">Email format</CardTitle>
           <CardDescription>
-            How every email the system writes ends, and which Clio tasks count as follow-up tasks. These belong to this
-            firm.
+            How every email the system writes ends, which Clio tasks count as follow-up tasks, and after how many
+            reminder days a call replaces the next reminder. These belong to this firm.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-5">
@@ -52,6 +52,26 @@ export function EmailFormatForm({ saved }: { saved: EmailFormatValues }) {
             label="Follow-up task name contains"
             description="A Clio task is a follow-up task when its name contains this text, in any capitalisation."
             render={(field, props) => <Input {...field} {...props} className="lg:max-w-md" />}
+          />
+          <FormField
+            control={form.control}
+            name="reminderDays"
+            label="Reminder days before a call task"
+            description="After this many reminder days with no reply, the system proposes a high-priority call task in Clio instead of another reminder. From 1 to 10. A change counts from the next check of the follow-ups."
+            render={(field, props) => (
+              <Input
+                {...field}
+                {...props}
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={10}
+                className="lg:max-w-md"
+                // An emptied number box reads as NaN, which React will not accept as a value.
+                value={Number.isNaN(field.value) ? "" : field.value}
+                onChange={(event) => field.onChange(event.target.valueAsNumber)}
+              />
+            )}
           />
           <div className="flex flex-col gap-1.5 text-sm">
             <div className="font-medium">Gmail labels</div>

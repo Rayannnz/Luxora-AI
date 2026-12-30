@@ -60,7 +60,8 @@ export function AddUser() {
           <DialogHeader>
             <DialogTitle>Add user</DialogTitle>
             <DialogDescription>
-              The person signs in with the Google account of this address. No email is sent to them.
+              The person signs in with the Google account of this address, or with a password that you set for them in
+              the list afterwards. No email is sent to them.
             </DialogDescription>
           </DialogHeader>
           <FormField

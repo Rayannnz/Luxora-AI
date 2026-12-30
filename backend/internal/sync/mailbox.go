@@ -109,6 +109,11 @@ func (w *mailboxWorker) checkMail(ctx context.Context, firmID string, c connecti
 		case err != nil:
 			// The position is not saved below, so this conversation is read again.
 			problems = append(problems, err)
+		case w.OnThread != nil:
+			// The same: a conversation that could not be noted is read again.
+			if err := w.OnThread(ctx, firmID, c.id, thread); err != nil {
+				problems = append(problems, err)
+			}
 		}
 		for _, m := range thread.Messages {
 			if wanted[m.ID] && incoming(m) {

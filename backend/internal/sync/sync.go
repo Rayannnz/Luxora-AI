@@ -38,6 +38,10 @@ type Deps struct {
 	CheckFollowUps func(ctx context.Context, tx pgx.Tx, firmID string, date core.Date) error
 	// OnNewMessage is called once for each incoming message, in the transaction that records it.
 	OnNewMessage func(ctx context.Context, tx pgx.Tx, firmID, emailMessageID string) error
+	// OnThread is called with each conversation the mailbox check has read because a message
+	// in it is new to the mailbox: one that arrived, or one that the firm sent. It may be
+	// called again with the same conversation. Nil means nobody wants to know.
+	OnThread func(ctx context.Context, firmID, mailboxID string, thread core.Thread) error
 }
 
 // Register adds the workers of this package. The program must also pass PeriodicJobs to the

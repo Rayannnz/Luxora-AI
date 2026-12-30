@@ -90,7 +90,7 @@ func TestTwoFirmsOnOneInstallation(t *testing.T) {
 		s.want(404, "not_found", o.admin, "DELETE", "/v1/users/"+user, nil)
 		s.want(404, "not_found", o.admin, "PUT", "/v1/users/"+user+"/role", map[string]string{"role": "administrator"})
 		s.want(404, "not_found", o.admin, "POST", "/v1/connections/"+other.mailboxID+"/disconnect", nil)
-		s.want(404, "not_found", o.admin, "POST", "/v1/connections/"+other.mailboxID+"/send-reminders", nil)
+		s.want(404, "not_found", o.admin, "POST", "/v1/connections/"+other.mailboxID+"/make-default", nil)
 		s.want(404, "not_found", o.admin, "PUT", "/v1/connections/"+other.mailboxID+"/name", map[string]string{"name": "Mine"})
 		s.want(404, "not_found", o.admin, "POST", "/v1/gmail-labels", map[string]string{"mailbox": other.address.Email, "label": mailLabel})
 	}

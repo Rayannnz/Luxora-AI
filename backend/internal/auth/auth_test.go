@@ -319,7 +319,7 @@ func (w *world) connect(t *testing.T, who auth.Who, id string) error {
 	return w.FinishConnect(ctx, who, code, state, start.Flow)
 }
 
-const integration = `select concat_ws('|', status, status_note, account_reference, sync_position, credentials_encrypted is null, sends_reminders, scopes[1])
+const integration = `select concat_ws('|', status, status_note, account_reference, sync_position, credentials_encrypted is null, is_default, scopes[1])
 	from integrations where id = $1`
 
 func TestConnectingAndUsingGmail(t *testing.T) {
@@ -501,7 +501,8 @@ func TestWhichMailboxMayBeConnected(t *testing.T) {
 	wantCode(t, "reconnecting with another mailbox", w.connect(t, who, w.MailboxID), "wrong_account")
 
 	// After disconnecting it is allowed. The old mailbox keeps its row and its address.
-	w.exec(t, "update integrations set status = 'not_connected' where id = $1", w.MailboxID)
+	w.exec(t, "update integrations set status = 'not_connected', send_reminders = true, send_answers = true where id = $1", w.MailboxID)
+	w.exec(t, "insert into user_mailboxes (firm_id, user_id, integration_id) select firm_id, id, $2 from users where firm_id = $1 limit 1", w.FirmID, w.MailboxID)
 	if err := w.connect(t, who, w.MailboxID); err != nil {
 		t.Fatal(err)
 	}
@@ -514,6 +515,14 @@ func TestWhichMailboxMayBeConnected(t *testing.T) {
 	}
 	if _, err := w.Service.Connectors().Gmail(ctx, w.FirmID, added); err != nil {
 		t.Error(err)
+	}
+	// The firm switched sending on for the account it knew, not for this one. Whoever was given
+	// the mailbox goes on seeing its work.
+	if got := w.one(t, "select send_reminders::text || send_answers::text from integrations where id = $1", added); got != "falsefalse" {
+		t.Errorf("the new account sends by itself: %s", got)
+	}
+	if got := w.one(t, "select count(*)::text from user_mailboxes where integration_id in ($1, $2)", added, w.MailboxID); got != "2" {
+		t.Errorf("%s rows say who sees the mailbox, want the old one and the new one", got)
 	}
 }
 
@@ -658,7 +667,7 @@ func TestAddingAFirm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := w.one(t, "select string_agg(concat_ws(' ', provider, name, region, status, sends_reminders), ', ' order by provider, name) from integrations where firm_id = $1", id); got !=
+	if got := w.one(t, "select string_agg(concat_ws(' ', provider, name, region, status, is_default), ', ' order by provider, name) from integrations where firm_id = $1", id); got !=
 		"clio Clio Manage eu not_connected f, gmail Closings us not_connected t, gmail General us not_connected f" {
 		t.Errorf("connections: %s", got)
 	}

@@ -34,7 +34,9 @@ type reply struct {
 	finished bool
 
 	mailboxID, messageID, threadID string // messageID and threadID are Gmail's
-	sender                         string
+	// sending is what the administrator lets the system send from the mailbox the email arrived in.
+	sending store.Sending
+	sender  string
 
 	addresses     []string // the firm's own
 	instructions  ai.Instructions
@@ -66,6 +68,9 @@ func (w *worker) load(ctx context.Context, args Args) (*reply, error) {
 			return err
 		}
 		if r.firm, err = db.LoadFirm(ctx, tx); err != nil {
+			return err
+		}
+		if r.sending, err = store.MailboxSending(ctx, tx, r.mailboxID); err != nil {
 			return err
 		}
 		if r.addresses, err = store.FirmAddresses(ctx, tx); err != nil {
@@ -339,7 +344,7 @@ func (r *reply) answer(ctx context.Context, mailbox gmail.Client, thread core.Th
 	// everyone on the email could tell the other side something meant for one person.
 	to := []core.Address{incoming.From}
 	summary := "Drafted an answer to an incoming email in Gmail for a person to send."
-	if r.firm.SendAnswers {
+	if r.sending.Answers {
 		summary = "Drafted an answer to an incoming email in Gmail."
 	}
 	draft, already, err := drafts.Create(ctx, r.Pool, mailbox, r.firm.ID, drafts.Reply{
@@ -367,7 +372,7 @@ func (r *reply) answer(ctx context.Context, mailbox gmail.Client, thread core.Th
 			return out, nil // sent or deleted by a person already
 		}
 	}
-	if r.firm.SendAnswers && draft.ID != "" {
+	if r.sending.Answers && draft.ID != "" {
 		// An answer goes out by itself only when nothing speaks against it. Every doubt above
 		// keeps it a draft, and so do these.
 		held, err := r.held(ctx, mailbox, thread, incoming, f, sentences)
@@ -567,7 +572,7 @@ func (r *reply) send(ctx context.Context, mailbox gmail.Client, incoming core.Me
 		return "", err
 	}
 	sent, _, err := drafts.Send(ctx, r.Pool, mailbox, r.firm.ID, drafts.Sending{
-		Type: drafts.Answer, Key: key, DraftID: draftID, ReplyTo: incoming, To: to, Body: body, Label: label,
+		Type: drafts.Answer, Key: key, MailboxID: r.mailboxID, DraftID: draftID, ReplyTo: incoming, To: to, Body: body, Label: label,
 		Summary: r.sentSummary(), Clock: r.Clock,
 	})
 	switch {
@@ -689,7 +694,7 @@ func (r *reply) askAI(ctx context.Context, thread core.Thread, incoming core.Mes
 		Task: f.task, DueStatus: f.due, Matter: &f.matter.Matter, SignOffLine: r.firm.SignOffLine, Footer: r.firm.Footer,
 		// Where answers are sent without a person reading them first, the firm's own words
 		// about its work stay out of what the AI is given.
-		Unread: r.firm.SendAnswers,
+		Unread: r.sending.Answers,
 	}
 	f.fields = r.relevantFields(f.matter.Matter, incoming)
 	in.CustomFields = f.fields

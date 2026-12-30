@@ -275,7 +275,7 @@ func TestSettingsChangedWhileAnEmailWaits(t *testing.T) {
 	}{
 		{"PUT", "/v1/settings/ai", map[string]any{"provider": "openai", "endpoint": url + "/v1", "model": "cloud-model",
 			"apiKey": "sk-invented", "timeoutSeconds": 30, "contextTokens": 16384, "concurrentJobs": 1}},
-		{"PUT", "/v1/settings/email-format", map[string]string{"signOffLine": o.signOff, "footer": o.footer, "followUpTaskRule": "follow up"}},
+		{"PUT", "/v1/settings/email-format", map[string]any{"signOffLine": o.signOff, "footer": o.footer, "followUpTaskRule": "follow up", "reminderDays": 3}},
 		{"POST", "/v1/instructions", map[string]string{"text": "NEW-INSTRUCTIONS: be brief."}},
 		{"POST", "/v1/instructions/v2/activate", nil},
 	}

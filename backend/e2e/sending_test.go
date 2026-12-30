@@ -13,13 +13,13 @@ import (
 	"luxora/backend/internal/testkit"
 )
 
-// PRD FR-09, automatic sending, through the whole product: an administrator switches it on in
-// Settings, and from then on nobody presses send.
+// PRD FR-09, automatic sending, through the whole product: an administrator switches it on for
+// the mailbox, and from then on nobody presses send.
 
-// sending is an administrator saving the two switches.
+// sending is an administrator saving the two switches of the firm's mailbox.
 func (o *office) sending(reminders, answers bool) {
 	o.t.Helper()
-	o.want(204, "", o.admin, "PUT", "/v1/settings/sending", map[string]bool{"reminders": reminders, "answers": answers})
+	o.want(204, "", o.admin, "PUT", "/v1/connections/"+o.mailboxID+"/sending", map[string]bool{"reminders": reminders, "answers": answers})
 }
 
 // sent returns what the system sent, oldest first. Whatever the test is about, every sent email has
@@ -448,14 +448,28 @@ func TestTwoWorkersSendOnce(t *testing.T) {
 func TestANewFirmDoesNotSend(t *testing.T) {
 	s, o := newSystem(t)
 	bravo := s.secondOffice() // added as `luxora add-firm` does
-	type settings struct {
-		Sending struct{ Reminders, Answers bool }
+	// What the Connections screen is told about each mailbox's two switches.
+	type connections struct {
+		Connections []struct {
+			ID, Provider               string
+			SendReminders, SendAnswers bool
+		}
 	}
-	var got settings
-	if s.read(bravo.admin, "/v1/settings", &got); got.Sending.Reminders || got.Sending.Answers {
+	sends := func(c connections) (mailbox string, any bool) {
+		for _, one := range c.Connections {
+			any = any || one.SendReminders || one.SendAnswers
+			if one.Provider == "Gmail" {
+				mailbox = one.ID
+			}
+		}
+		return mailbox, any
+	}
+	var got connections
+	s.read(bravo.admin, "/v1/connections", &got)
+	if _, any := sends(got); any {
 		t.Errorf("a firm that was just added sends: %+v", got)
 	}
-	s.want(403, "administrators_only", bravo.staff, "PUT", "/v1/settings/sending", map[string]bool{"reminders": true, "answers": true})
+	s.want(403, "administrators_only", bravo.staff, "PUT", "/v1/connections/"+bravo.mailboxID+"/sending", map[string]bool{"reminders": true, "answers": true})
 
 	p := s.withSignIn(o)
 	if _, err := auth.AddFirm(s.jobs, s.world.DB.Owner, auth.NewFirm{Name: "Cedar Law", AdminName: "Noor Haddad", AdminEmail: "noor.haddad@cedar.example",
@@ -465,13 +479,17 @@ func TestANewFirmDoesNotSend(t *testing.T) {
 	s.at(wednesday + " 09:00")
 	const noor = "noor.haddad@cedar.example"
 	p.signIn(noor)
-	got = settings{}
-	if s.read(noor, "/v1/settings", &got); got.Sending.Reminders || got.Sending.Answers {
+	got = connections{}
+	s.read(noor, "/v1/connections", &got)
+	cedar, any := sends(got)
+	if any || cedar == "" {
 		t.Errorf("a firm that was just signed in to sends: %+v", got)
 	}
-	s.want(401, "not_signed_in", "", "PUT", "/v1/settings/sending", map[string]bool{"reminders": true, "answers": true})
-	s.want(204, "", noor, "PUT", "/v1/settings/sending", map[string]bool{"reminders": true, "answers": true})
-	if n := s.number("select count(*) from firms where send_reminders or send_answers"); n != 1 {
+	s.want(401, "not_signed_in", "", "PUT", "/v1/connections/"+cedar+"/sending", map[string]bool{"reminders": true, "answers": true})
+	// A mailbox of another firm is not there for this administrator.
+	s.want(404, "not_found", noor, "PUT", "/v1/connections/"+bravo.mailboxID+"/sending", map[string]bool{"reminders": true, "answers": true})
+	s.want(204, "", noor, "PUT", "/v1/connections/"+cedar+"/sending", map[string]bool{"reminders": true, "answers": true})
+	if n := s.number("select count(distinct firm_id) from integrations where send_reminders or send_answers"); n != 1 {
 		t.Errorf("%d firms send, want only the one whose administrator chose it", n)
 	}
 }

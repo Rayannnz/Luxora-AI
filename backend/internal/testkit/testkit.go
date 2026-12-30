@@ -14,6 +14,7 @@ package testkit
 import (
 	"context"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -66,6 +67,9 @@ type World struct {
 
 	Box        *secrets.Box
 	Connectors connect.Connectors
+
+	// mailboxes are the stand-in mailboxes of AddMailbox, by our id.
+	mailboxes sync.Map
 }
 
 // New builds a world in which the time is now. The firm is in New York, open 9:00 AM to
@@ -103,7 +107,7 @@ func New(t testing.TB, now time.Time) *World {
 	w.AdminID = w.DB.User(t, w.FirmID, AdminEmail, "administrator")
 	w.StaffID = w.DB.User(t, w.FirmID, StaffEmail, "staff")
 	must(owner.QueryRow(ctx, `
-		insert into integrations (firm_id, provider, name, account_reference, status, sends_reminders)
+		insert into integrations (firm_id, provider, name, account_reference, status, is_default)
 		values ($1, 'gmail', 'Closings mailbox', $2, 'connected', true) returning id::text`,
 		w.FirmID, MailboxAddress).Scan(&w.MailboxID))
 	must(owner.QueryRow(ctx, `
@@ -122,10 +126,14 @@ func New(t testing.TB, now time.Time) *World {
 	must(err)
 	w.Connectors = connect.Connectors{
 		Gmail: func(_ context.Context, firmID, integrationID string) (gmail.Client, error) {
-			if firmID != w.FirmID || integrationID != w.MailboxID {
-				return nil, connect.ErrNotConnected
+			// MailboxID is read at each call: a test may give the first mailbox another row.
+			if firmID == w.FirmID && integrationID == w.MailboxID {
+				return mailbox, nil
 			}
-			return mailbox, nil
+			if client, known := w.mailboxes.Load(integrationID); known && firmID == w.FirmID {
+				return client.(gmail.Client), nil
+			}
+			return nil, connect.ErrNotConnected
 		},
 		Clio: func(_ context.Context, firmID string) (clio.Client, error) {
 			if firmID != w.FirmID {

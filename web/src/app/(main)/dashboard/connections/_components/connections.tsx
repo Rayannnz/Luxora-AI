@@ -15,9 +15,11 @@ import { formatDateTime } from "@/lib/utils";
 import { ConfirmButton } from "../../_components/confirm-button";
 import { type GmailLabel, GmailLabelBadge, StatusBadge, type Tone } from "../../_components/status-badges";
 import { useAction } from "../../_components/use-action";
-import { createGmailLabel, disconnect, removeMailbox, sendRemindersFrom } from "./actions";
+import { createGmailLabel, disconnect, makeDefault, removeMailbox } from "./actions";
 import type { Connection, ConnectionStatus, ConnectionsData } from "./data";
 import { MailboxDialog } from "./mailbox-dialog";
+import { MattersDialog } from "./matters-dialog";
+import { SendingDialog } from "./sending-dialog";
 
 const STATUSES: Record<ConnectionStatus, { label: string; tone: Tone }> = {
   connected: { label: "Connected", tone: "success" },
@@ -37,11 +39,21 @@ function ConnectButton({ connection, children }: { connection: Connection; child
   );
 }
 
+/** Which matters a mailbox is followed up from, in one sentence. */
+function mattersHandled({ isDefault, handlesFields }: Connection): string {
+  const fields = handlesFields.join(", ");
+  if (isDefault && fields) return `Every matter that no other mailbox handles, and matters with Yes in: ${fields}.`;
+  if (isDefault) return "Every matter that no other mailbox handles.";
+  if (fields) return `Matters with Yes in: ${fields}.`;
+  return "None. This mailbox only answers the email that arrives in it.";
+}
+
 function ConnectionCard({ connection }: { connection: Connection }) {
   const { pending, run } = useAction();
   const status = STATUSES[connection.status];
   const isLinked = connection.status !== "not_connected";
   const isMailbox = connection.provider === "Gmail";
+  const sendsReminders = connection.isDefault || connection.handlesFields.length > 0;
 
   return (
     <Card>
@@ -54,11 +66,24 @@ function ConnectionCard({ connection }: { connection: Connection }) {
       </CardHeader>
       <CardContent className="flex flex-1 flex-col gap-3 text-sm">
         {isMailbox && (
-          <div>
-            <StatusBadge tone={connection.sendsReminders ? "info" : "neutral"}>
-              {connection.sendsReminders ? "Sends reminders" : "Does not send reminders"}
-            </StatusBadge>
-          </div>
+          <>
+            <div className="flex flex-wrap gap-2">
+              {connection.isDefault && <StatusBadge tone="info">Default mailbox</StatusBadge>}
+              <StatusBadge tone={sendsReminders ? "info" : "neutral"}>
+                {sendsReminders ? "Sends reminders" : "Does not send reminders"}
+              </StatusBadge>
+            </div>
+            <div>
+              <div className="text-muted-foreground">Matters followed up from here</div>
+              <div className="break-words">{mattersHandled(connection)}</div>
+            </div>
+            <div>
+              <div className="text-muted-foreground">Automatic sending</div>
+              <div>
+                Reminders {connection.sendReminders ? "on" : "off"} · answers {connection.sendAnswers ? "on" : "off"}
+              </div>
+            </div>
+          </>
         )}
         {connection.note && (
           <p className={connection.status === "needs_reconnecting" ? "text-destructive" : "text-muted-foreground"}>
@@ -100,31 +125,31 @@ function ConnectionCard({ connection }: { connection: Connection }) {
             Disconnect
           </ConfirmButton>
         )}
-        {isMailbox && connection.status === "connected" && !connection.sendsReminders && (
+        {isMailbox && connection.status === "connected" && !connection.isDefault && (
           <ConfirmButton
             variant="outline"
             disabled={pending}
-            title={`Send reminders from ${connection.name}?`}
-            description="From now on the system looks for follow-up conversations in this mailbox only, and writes the reminders here, as drafts or as sent email, whichever is chosen in Settings. It does not find conversations that are only in another mailbox."
-            confirmLabel="Send reminders from here"
-            onConfirm={() =>
-              run(() => sendRemindersFrom(connection.id), `Reminders are now sent from ${connection.name}`)
-            }
+            title={`Make ${connection.name} the default mailbox?`}
+            description="From now on the system follows up every matter that no other mailbox handles from this mailbox: it looks for the conversation here and writes the reminder here, as a draft or as sent email, whichever is chosen under Sending for this mailbox. It does not find conversations that are only in another mailbox."
+            confirmLabel="Make default"
+            onConfirm={() => run(() => makeDefault(connection.id), `${connection.name} is now the default mailbox`)}
           >
-            Send reminders from here
+            Make default
           </ConfirmButton>
         )}
+        {isMailbox && <MattersDialog mailbox={connection} />}
+        {isMailbox && <SendingDialog mailbox={connection} />}
         {isMailbox && <MailboxDialog mailbox={connection} />}
         {connection.canRemove && (
           <ConfirmButton
-            variant="outline"
+            variant="destructive"
             disabled={pending}
-            title={`Remove ${connection.name}?`}
-            description="This mailbox was never connected, so nothing is lost. You can add it again at any time."
-            confirmLabel="Remove"
-            onConfirm={() => run(() => removeMailbox(connection.id), `Removed ${connection.name}`)}
+            title={`Delete ${connection.name}?`}
+            description="Deleting the mailbox deletes its data: Lexora forgets its review items, the emails it noted, its conversations, its follow-ups with their reminder history, its lines in the daily reports and the record of what was drafted or sent in it. Nothing is changed in Gmail. This cannot be undone."
+            confirmLabel="Delete mailbox and its data"
+            onConfirm={() => run(() => removeMailbox(connection.id), `Deleted ${connection.name}`)}
           >
-            Remove
+            Delete
           </ConfirmButton>
         )}
       </CardFooter>
@@ -159,7 +184,8 @@ export function Connections({ data }: { data: ConnectionsData }) {
             <h2 className="text-lg font-medium">Gmail</h2>
             <p className="text-muted-foreground text-sm">
               Google's permission to manage drafts also allows sending. The system sends only what an administrator of
-              this firm has switched on in Settings. Everything else waits as a draft that staff send from Gmail.
+              this firm has switched on for a mailbox, under Sending on its card. Everything else waits as a draft that
+              staff send from Gmail.
             </p>
           </div>
           <MailboxDialog />

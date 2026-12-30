@@ -2,7 +2,8 @@ import type { Page } from "@playwright/test";
 
 import { auditRow, expect, notice, patient, test } from "./support";
 
-// Changes the copy: Sam Patel is removed. Riley Chen's role is changed and put back.
+// Changes the copy: Sam Patel is removed. Riley Chen's role is changed and put back. Jordan Lee and Alex Morgan get a
+// password.
 // Many steps in one test: on a busy machine they need more than the usual half minute.
 test.describe.configure({ timeout: 60_000 });
 
@@ -78,6 +79,96 @@ test("a user is added, gets another role and is removed", async ({ page }) => {
   await page.reload();
   await expect(row(page, "Alex Morgan")).toBeVisible();
   await expect(row(page, "Noor Haddad")).toHaveCount(0);
+});
+
+// The copy signs everyone in as its administrator, so signing in with a password is the backend's to test
+// (TestPasswordsThroughTheAPI, TestFiveWrongPasswordsLockAnAddress). These are the two forms.
+test("an administrator gives a person a password, and changes their own", async ({ page }) => {
+  await page.goto("/dashboard/users");
+  const theirs = page.getByRole("button", { name: "Password of Jordan Lee" });
+  await expect(theirs).toHaveText("Set password");
+  await theirs.click();
+  const dialog = page.getByRole("dialog", { name: "Password of Jordan Lee" });
+  await expect(dialog).toContainText("No email is sent, so tell them yourself.");
+  await dialog.getByLabel("Password", { exact: true }).fill("too short");
+  await dialog.getByRole("button", { name: "Save password" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Use at least 10 characters.");
+  await dialog.getByLabel("Password", { exact: true }).fill("an invented password");
+  await dialog.getByRole("button", { name: "Save password" }).click();
+  await expect(notice(page, "Password set for Jordan Lee")).toBeVisible();
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await expect(theirs).toHaveText("New password");
+  // The audit log names the person and never the password.
+  await expect(await auditRow(page, "A password was set for Jordan Lee, who was signed out.")).toContainText(
+    "Alex Morgan",
+  );
+  await expect(page.getByRole("main")).not.toContainText("an invented password");
+
+  // Only someone who has a password can change it, so the menu offers it after the first one.
+  await page.goto("/dashboard/users");
+  const menu = page.getByRole("button", { name: /alex\.morgan@example\.com/ });
+  await menu.click();
+  await expect(page.getByRole("menuitem", { name: "Log out" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Change password" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Password of Alex Morgan" }).click();
+  const own = page.getByRole("dialog", { name: "Password of Alex Morgan" });
+  await expect(own).toContainText("You stay signed in.");
+  await own.getByLabel("Password", { exact: true }).fill("the first invented one");
+  await own.getByRole("button", { name: "Save password" }).click();
+  await expect(notice(page, "Password set for Alex Morgan")).toBeVisible();
+
+  await page.reload();
+  await menu.click();
+  await page.getByRole("menuitem", { name: "Change password" }).click();
+  const change = page.getByRole("dialog", { name: "Change password" });
+  await change.getByLabel("Current password").fill("not the password");
+  await change.getByLabel("New password").fill("the second invented one");
+  await change.getByRole("button", { name: "Change password" }).click();
+  await expect(change.getByRole("alert")).toContainText("This is not your current password.");
+  await change.getByLabel("Current password").fill("the first invented one");
+  await change.getByRole("button", { name: "Change password" }).click();
+  await expect(notice(page, "Password changed")).toBeVisible();
+  await expect(change).toBeHidden();
+  await expect(await auditRow(page, "Alex Morgan changed their own password.")).toBeVisible();
+});
+
+// The server holds the rest back from a limited staff member (TestAStaffMemberSeesOnlyTheirMailboxes in the
+// backend). The copy signs everyone in as the administrator, so this is the administrator's side of it.
+test("a staff member is limited to chosen mailboxes, and gets every mailbox back", async ({ page }) => {
+  await page.goto("/dashboard/users");
+  await expect(row(page, "Jordan Lee")).toContainText("All mailboxes");
+  // An administrator always sees every mailbox, so there is nothing to choose for one.
+  await expect(row(page, "Alex Morgan")).toContainText("All mailboxes");
+  await expect(page.getByRole("button", { name: "Mailboxes of Alex Morgan" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Mailboxes of Jordan Lee" }).click();
+  const dialog = page.getByRole("dialog", { name: "Mailboxes of Jordan Lee" });
+  await expect(dialog.getByRole("radio", { name: /^Every mailbox/ })).toBeChecked();
+  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+  await dialog.getByRole("radio", { name: /^Only these mailboxes/ }).click();
+  await expect(dialog.getByRole("checkbox")).toHaveCount(3);
+  await dialog.getByRole("checkbox", { name: "Bank Closings mailbox" }).click();
+  await dialog.getByRole("button", { name: "Save mailboxes" }).click();
+  await expect(notice(page, "Jordan Lee sees only the chosen mailboxes")).toBeVisible();
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await expect(row(page, "Jordan Lee")).toContainText("Bank Closings mailbox");
+  await expect(row(page, "Jordan Lee")).not.toContainText("All mailboxes");
+  await expect(await auditRow(page, "Jordan Lee sees only: Bank Closings mailbox.")).toContainText("Alex Morgan");
+
+  // The dialog opens with what is saved, and every mailbox is one choice away.
+  await page.goto("/dashboard/users");
+  await page.getByRole("button", { name: "Mailboxes of Jordan Lee" }).click();
+  await expect(dialog.getByRole("checkbox", { name: "Bank Closings mailbox" })).toBeChecked();
+  await expect(dialog.getByRole("checkbox", { name: "Closings mailbox", exact: true })).not.toBeChecked();
+  await dialog.getByRole("radio", { name: /^Every mailbox/ }).click();
+  await dialog.getByRole("button", { name: "Save mailboxes" }).click();
+  await expect(notice(page, "Jordan Lee sees every mailbox")).toBeVisible();
+  await page.reload();
+  await expect(row(page, "Jordan Lee")).toContainText("All mailboxes");
+  await expect(await auditRow(page, "Jordan Lee sees every mailbox.")).toContainText("Alex Morgan");
 });
 
 test("a change to a user whom a colleague has just removed is refused, and the list catches up", async ({

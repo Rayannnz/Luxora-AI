@@ -11,7 +11,7 @@ export default async function Page() {
   return (
     <div className="flex flex-col gap-4">
       <div className="space-y-1">
-        <h1 className="text-3xl tracking-tight">Failed jobs</h1>
+        <h1 className="text-3xl font-semibold tracking-tight">Failed jobs</h1>
         <p className="text-muted-foreground text-sm">
           Background jobs that gave up after their retries. Fix the cause where you can, then replay the job.
         </p>

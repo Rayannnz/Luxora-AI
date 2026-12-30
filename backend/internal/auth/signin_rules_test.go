@@ -495,7 +495,7 @@ func TestAFirmWithOnlyWhatIsRequired(t *testing.T) {
 		`America/New_York|Plain Law|09:00|19:00|{"Seller Attorney","Buyer Attorney"}` {
 		t.Errorf("firm: %s", got)
 	}
-	if got := w.one(t, "select string_agg(concat_ws(' ', provider, name, region, sends_reminders), ', ' order by provider) from integrations where firm_id = $1", id); got !=
+	if got := w.one(t, "select string_agg(concat_ws(' ', provider, name, region, is_default), ', ' order by provider) from integrations where firm_id = $1", id); got !=
 		"clio Clio Manage us f, gmail Main mailbox us t" {
 		t.Errorf("connections: %s", got)
 	}

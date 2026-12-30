@@ -4,16 +4,17 @@ import { useEffect } from "react";
 
 import { useRouter } from "next/navigation";
 
-const REFRESH_MS = 60_000;
-
-/** Reads the report again every minute while the tab is in view: the monitor updates it all day. */
-export function AutoRefresh() {
+/**
+ * Reads the screen again while the tab is in view. Every minute for the report, which the monitor updates all
+ * day; a screen that waits for a job asks more often.
+ */
+export function AutoRefresh({ ms = 60_000 }: { ms?: number }) {
   const router = useRouter();
   useEffect(() => {
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") router.refresh();
-    }, REFRESH_MS);
+    }, ms);
     return () => clearInterval(timer);
-  }, [router]);
+  }, [router, ms]);
   return null;
 }

@@ -22,12 +22,12 @@ import (
 // sending of answers on.
 func (f *fixture) sending(t *testing.T) drafts.Sending {
 	t.Helper()
-	f.set(t, "update firms set send_answers = true")
+	f.set(t, "update integrations set send_answers = true")
 	draft, _, err := f.create()
 	if err != nil || draft.ID == "" {
 		t.Fatalf("no draft to send: %+v %v", draft, err)
 	}
-	return drafts.Sending{Type: drafts.Answer, Key: "send-key", DraftID: draft.ID, ReplyTo: f.reply.ReplyTo, To: f.reply.To,
+	return drafts.Sending{Type: drafts.Answer, Key: "send-key", MailboxID: f.MailboxID, DraftID: draft.ID, ReplyTo: f.reply.ReplyTo, To: f.reply.To,
 		Body: f.reply.Body, Label: f.reply.Label, Summary: "Sent an answer.", Clock: f.Clock}
 }
 
@@ -172,7 +172,7 @@ func TestTheSwitchAndTheHoursAreReadAtTheMomentOfSending(t *testing.T) {
 	t.Run("switched off meanwhile", func(t *testing.T) {
 		f := setup(t)
 		s := f.sending(t)
-		f.set(t, "update firms set send_answers = false")
+		f.set(t, "update integrations set send_answers = false")
 		if _, _, err := f.send(s); !errors.Is(err, drafts.ErrSwitchedOff) {
 			t.Fatalf("error: %v", err)
 		}
@@ -181,7 +181,7 @@ func TestTheSwitchAndTheHoursAreReadAtTheMomentOfSending(t *testing.T) {
 	t.Run("the other switch is not this one", func(t *testing.T) {
 		f := setup(t)
 		s := f.sending(t)
-		f.set(t, "update firms set send_answers = false, send_reminders = true")
+		f.set(t, "update integrations set send_answers = false, send_reminders = true")
 		if _, _, err := f.send(s); !errors.Is(err, drafts.ErrSwitchedOff) {
 			t.Fatalf("an answer with only reminders on: %v", err)
 		}
@@ -189,6 +189,22 @@ func TestTheSwitchAndTheHoursAreReadAtTheMomentOfSending(t *testing.T) {
 		if _, _, err := f.send(s); err != nil || len(f.Mailbox.Sent()) != 1 {
 			t.Fatalf("a reminder with reminders on: %v, %d sent", err, len(f.Mailbox.Sent()))
 		}
+	})
+	// A firm switches sending on for each mailbox by itself (DECISIONS.md 14.1).
+	t.Run("another mailbox's switch is not this one's", func(t *testing.T) {
+		f := setup(t)
+		s := f.sending(t)
+		f.set(t, "update integrations set send_answers = false")
+		f.set(t, "insert into integrations (firm_id, provider, name, send_answers, send_reminders) select id, 'gmail', 'Other', true, true from firms")
+		if _, _, err := f.send(s); !errors.Is(err, drafts.ErrSwitchedOff) {
+			t.Fatalf("an answer from a mailbox that is switched off, while another is on: %v", err)
+		}
+		f.untouched(t)
+		s.MailboxID = ""
+		if _, _, err := f.send(s); err == nil || errors.Is(err, drafts.ErrSwitchedOff) {
+			t.Fatalf("a sending that names no mailbox: %v", err)
+		}
+		f.untouched(t)
 	})
 	t.Run("closed meanwhile", func(t *testing.T) {
 		f := setup(t)

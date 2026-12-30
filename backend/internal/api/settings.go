@@ -23,6 +23,7 @@ import (
 	"luxora/backend/internal/core"
 	"luxora/backend/internal/db"
 	"luxora/backend/internal/evaluation"
+	"luxora/backend/internal/rules"
 )
 
 // The settings forms. The rules and messages are those of the web app's schema.ts.
@@ -48,6 +49,7 @@ func (s *Server) settings(r *http.Request) (any, error) {
 		SignOffLine      string `json:"signOffLine"`
 		Footer           string `json:"footer"`
 		FollowUpTaskRule string `json:"followUpTaskRule"`
+		ReminderDays     int    `json:"reminderDays"`
 	}
 	type versionAnswer struct {
 		Version   string    `json:"version"`
@@ -56,17 +58,12 @@ func (s *Server) settings(r *http.Request) (any, error) {
 		Active    bool      `json:"active"`
 		Text      string    `json:"text"`
 	}
-	type sendingAnswer struct {
-		Reminders bool `json:"reminders"`
-		Answers   bool `json:"answers"`
-	}
 	var answer struct {
 		AI            aiAnswer         `json:"ai"`
 		AIEvaluations []evaluation.Run `json:"aiEvaluations"`
 		Clio          clioSettings     `json:"clio"`
 		BusinessHours hoursAnswer      `json:"businessHours"`
 		EmailFormat   formatAnswer     `json:"emailFormat"`
-		Sending       sendingAnswer    `json:"sending"`
 		Instructions  []versionAnswer  `json:"instructions"`
 	}
 	answer.Instructions = []versionAnswer{}
@@ -78,8 +75,7 @@ func (s *Server) settings(r *http.Request) (any, error) {
 		answer.AI = aiAnswer{Provider: firm.AI.Provider, Endpoint: firm.AI.Endpoint, Model: firm.AI.Model, HasSavedKey: firm.AI.HasKey,
 			TimeoutSeconds: firm.AI.TimeoutSeconds, ContextTokens: firm.AI.ContextTokens, ConcurrentJobs: firm.AI.ConcurrentJobs}
 		answer.BusinessHours = hoursAnswer{firm.Timezone, firm.OpensAt, firm.ClosesAt, append([]string{}, firm.WorkingDays...)}
-		answer.EmailFormat = formatAnswer{firm.SignOffLine, firm.Footer, firm.FollowUpTaskRule}
-		answer.Sending = sendingAnswer{firm.SendReminders, firm.SendAnswers}
+		answer.EmailFormat = formatAnswer{firm.SignOffLine, firm.Footer, firm.FollowUpTaskRule, firm.ReminderDays}
 		answer.Clio = clioSettingsOf(firm)
 		if answer.AIEvaluations, err = evaluation.Latest(ctx, tx, firm.AI); err != nil {
 			return err
@@ -435,6 +431,7 @@ func (s *Server) saveEmailFormat(r *http.Request) error {
 		SignOffLine      string `json:"signOffLine"`
 		Footer           string `json:"footer"`
 		FollowUpTaskRule string `json:"followUpTaskRule"`
+		ReminderDays     int    `json:"reminderDays"`
 	}
 	if err := readBody(r, &body); err != nil {
 		return err
@@ -453,50 +450,20 @@ func (s *Server) saveEmailFormat(r *http.Request) error {
 	if rule == "" {
 		fields["followUpTaskRule"] = "Enter the text that a follow-up task name contains."
 	}
+	if body.ReminderDays < 1 || body.ReminderDays > rules.MostReminderDays {
+		fields["reminderDays"] = fmt.Sprintf("Enter a whole number from 1 to %d.", rules.MostReminderDays)
+	}
 	if len(fields) > 0 {
 		return invalid(fields)
 	}
 	return s.inFirm(r, func(ctx context.Context, tx pgx.Tx, user core.User) error {
-		if _, err := tx.Exec(ctx, "update firms set sign_off_line = $1, footer = $2, follow_up_task_rule = $3 where id = current_firm()",
-			signOff, footer, rule); err != nil {
+		if _, err := tx.Exec(ctx, "update firms set sign_off_line = $1, footer = $2, follow_up_task_rule = $3, reminder_days = $4 where id = current_firm()",
+			signOff, footer, rule, body.ReminderDays); err != nil {
 			return err
 		}
-		return recordSettings(ctx, tx, user, audit.Event{Type: "settings.email_format_changed", Summary: "Email format saved."})
-	})
-}
-
-// saveSending switches automatic sending on or off (PRD FR-09). It is the firm's own decision
-// that the system may send what it wrote. A body names the switch it changes, or both; a
-// switch it leaves out keeps its value, so a page that has been open since yesterday cannot
-// put the other one back on.
-func (s *Server) saveSending(r *http.Request) error {
-	var body struct {
-		Reminders *bool `json:"reminders"`
-		Answers   *bool `json:"answers"`
-	}
-	if err := readBody(r, &body); err != nil {
-		return err
-	}
-	// Each switch is saved by itself. A request names the one it changes; the other keeps
-	// what it has, whatever the page that sent the request believed about it.
-	if body.Reminders == nil && body.Answers == nil {
-		return invalid(map[string]string{"reminders": "Choose on or off.", "answers": "Choose on or off."})
-	}
-	onOff := func(on bool) string {
-		if on {
-			return "on"
-		}
-		return "off"
-	}
-	return s.inFirm(r, func(ctx context.Context, tx pgx.Tx, user core.User) error {
-		var reminders, answers bool
-		if err := tx.QueryRow(ctx, `update firms set send_reminders = coalesce($1, send_reminders), send_answers = coalesce($2, send_answers)
-			where id = current_firm() returning send_reminders, send_answers`, body.Reminders, body.Answers).Scan(&reminders, &answers); err != nil {
-			return err
-		}
-		return recordSettings(ctx, tx, user, audit.Event{Type: "settings.sending_changed",
-			Summary:  fmt.Sprintf("Automatic sending set: reminders %s, answers %s.", onOff(reminders), onOff(answers)),
-			Metadata: map[string]any{"reminders": reminders, "answers": answers}})
+		// The follow-ups are looked at again at the next check, with the new number.
+		return recordSettings(ctx, tx, user, audit.Event{Type: "settings.email_format_changed",
+			Summary: fmt.Sprintf("Email format saved. A call task is proposed after %s.", plural(body.ReminderDays, "reminder day"))})
 	})
 }
 
@@ -687,6 +654,93 @@ func (s *Server) activateInstructions(r *http.Request) error {
 		}
 		return audit.Record(ctx, tx, audit.Event{ActorID: user.ID, ActorName: user.Name, Type: "instructions.version_activated",
 			ResourceType: "instructions", ResourceID: fmt.Sprintf("v%d", version), Summary: summary})
+	})
+}
+
+// setMailboxes says which mailboxes a staff member sees the work of: every mailbox, or the ones
+// that are named. The daily report, the review queue and each review item follow it at the
+// person's next request; nobody is signed out.
+func (s *Server) setMailboxes(r *http.Request) error {
+	id, err := uuidIn(r, "id")
+	if err != nil {
+		return err
+	}
+	var body struct {
+		All       *bool     `json:"all"`
+		Mailboxes *[]string `json:"mailboxes"`
+	}
+	if err := readBody(r, &body); err != nil {
+		return err
+	}
+	fields := map[string]string{}
+	if body.All == nil {
+		fields["all"] = "Choose every mailbox, or the mailboxes this person sees."
+	}
+	if body.Mailboxes == nil {
+		fields["mailboxes"] = "Choose the mailboxes this person sees, or none."
+	}
+	if len(fields) > 0 {
+		return invalid(fields)
+	}
+	chosen := []string{}
+	for _, mailbox := range *body.Mailboxes {
+		if !uuidPattern.MatchString(mailbox) {
+			return invalid(map[string]string{"mailboxes": "Choose mailboxes of this firm."})
+		}
+		if mailbox = strings.ToLower(mailbox); !slices.Contains(chosen, mailbox) {
+			chosen = append(chosen, mailbox)
+		}
+	}
+	return s.inFirm(r, func(ctx context.Context, tx pgx.Tx, user core.User) error {
+		if err := lockFirm(ctx, tx); err != nil {
+			return err
+		}
+		var name, role string
+		err := tx.QueryRow(ctx, "select name, role from users where id = $1 and role <> 'none' for update", id).Scan(&name, &role)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if role == string(core.RoleAdministrator) && !*body.All {
+			return invalid(map[string]string{"all": "An administrator always sees every mailbox. Change the role first."})
+		}
+		// The names, in the order the Connections screen has them. Another firm's id, or Clio's,
+		// is not among them.
+		rows, err := tx.Query(ctx, `select name from integrations where provider = 'gmail' and id::text = any($1) order by is_default desc, name, id`, chosen)
+		if err != nil {
+			return err
+		}
+		names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		if len(names) != len(chosen) {
+			return invalid(map[string]string{"mailboxes": "Choose mailboxes of this firm."})
+		}
+		if *body.All {
+			chosen, names = nil, nil
+		}
+		if _, err := tx.Exec(ctx, "update users set all_mailboxes = $2 where id = $1", id, *body.All); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "delete from user_mailboxes where user_id = $1", id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `insert into user_mailboxes (firm_id, user_id, integration_id)
+			select current_firm(), $1, i.id from integrations i where i.id::text = any($2)`, id, chosen); err != nil {
+			return err
+		}
+		summary := name + " sees every mailbox."
+		switch {
+		case !*body.All && len(names) == 0:
+			summary = name + " sees no mailbox."
+		case !*body.All:
+			summary = name + " sees only: " + strings.Join(names, ", ") + "."
+		}
+		return audit.Record(ctx, tx, audit.Event{ActorID: user.ID, ActorName: user.Name, Type: "user.mailboxes_changed",
+			ResourceType: "user", ResourceID: id, Summary: summary})
 	})
 }
 

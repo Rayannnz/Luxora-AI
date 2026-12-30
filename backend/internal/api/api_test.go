@@ -25,6 +25,7 @@ import (
 	"luxora/backend/internal/gmail/gmailfake"
 	"luxora/backend/internal/queue"
 	"luxora/backend/internal/review"
+	"luxora/backend/internal/rules"
 	"luxora/backend/internal/store"
 	"luxora/backend/internal/testkit"
 )
@@ -55,6 +56,8 @@ type site struct {
 
 	change, check, match, manual string // review items, once filled
 	threadID, matter, task       string
+	// matterID is our id of the matter, which has two conversations: threadID and second.
+	matterID, second string
 }
 
 type lockedBuffer struct {
@@ -157,13 +160,39 @@ func (s *site) fill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A second conversation of the matter with the same person, which a delegate wrote.
+	s.second = s.Mailbox.AddThread(gmailfake.Message{From: office, To: []core.Address{dana}, Subject: "Closing date", Text: "Is January 8 possible?",
+		Labels: []string{"SENT"}, SentAt: morning.Add(-20 * time.Hour), Headers: map[string]string{"X-Google-Sender-Delegation": testkit.StaffEmail + " Trusted Delivery"}})
+	other, err := mailbox.Thread(ctx, s.second)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	report, err := contract.File("daily-report.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.InFirm(t, func(tx pgx.Tx) error {
-		if _, err := store.SaveMatter(ctx, tx, core.Matter{ProviderID: s.matter, DisplayNumber: "2026-0377", Status: "Open"}); err != nil {
+		if s.matterID, err = store.SaveMatter(ctx, tx, core.Matter{ProviderID: s.matter, DisplayNumber: "2026-0377", Status: "Open"}); err != nil {
+			return err
+		}
+		for _, conversation := range []core.Thread{thread, other} {
+			who, err := store.LoadSenders(ctx, tx, s.MailboxID, conversation)
+			if err != nil {
+				return err
+			}
+			err = store.LinkThread(ctx, tx, store.ThreadLink{IntegrationID: s.MailboxID, ThreadID: conversation.ID, MatterID: s.matterID, Method: rules.MatchFollowUp, Confidence: 1})
+			if err != nil {
+				return err
+			}
+			summary := rules.Summarise(conversation, who.Mailbox, []string{testkit.MailboxAddress}, who.Staff, who.Ours)
+			if _, err := store.SaveThreadSummary(ctx, tx, s.MailboxID, conversation.ID, summary); err != nil {
+				return err
+			}
+		}
+		// Someone has looked at the two before.
+		if _, err := tx.Exec(ctx, `insert into matter_conversations (firm_id, matter_id, status, decided_by, decided_at, conversations_at_decision)
+			values (current_firm(), $1, 'keep_separate', $2, now(), 2)`, s.matterID, s.AdminID); err != nil {
 			return err
 		}
 		taskID, err := store.SaveTask(ctx, tx, core.Task{ProviderID: s.task, MatterProviderID: s.matter, Name: "Follow up re: survey", DueDate: &due}, core.DueToday)
@@ -231,9 +260,13 @@ func TestEveryGetMatchesTheContract(t *testing.T) {
 			if !isGet {
 				continue
 			}
-			path = strings.Replace(path, "{id}", s.change, 1)
+			id := s.change
+			if rt.stub == "conversation.json" {
+				id = s.matterID
+			}
+			path = strings.Replace(path, "{id}", id, 1)
 			status, body := s.call(t, email, "GET", path, nil)
-			if email == otherAdmin && (rt.stub == "daily-report.json" || rt.stub == "review-item.json") {
+			if email == otherAdmin && (rt.stub == "daily-report.json" || rt.stub == "review-item.json" || rt.stub == "conversation.json") {
 				if status != 404 {
 					t.Errorf("%s for a new firm: %d %s", path, status, body)
 				}
@@ -288,7 +321,8 @@ func TestAReviewItemShowsItsConversation(t *testing.T) {
 		t.Fatalf("thread: %+v", item.Thread)
 	}
 	first, second := item.Thread[0], item.Thread[1]
-	if !first.FromFirm || first.To != "dana@pike-law.example, lee@pike-law.example" || first.Body != "Please send the <b>survey</b>." ||
+	if !first.FromFirm || first.To != "dana@pike-law.example" || first.Cc != "lee@pike-law.example" || first.Mailbox != testkit.MailboxAddress ||
+		first.Body != "Please send the <b>survey</b>." ||
 		second.FromFirm || second.From != dana.Email || len(item.Evidence) != 1 {
 		t.Errorf("item: %+v", item)
 	}
@@ -302,6 +336,16 @@ func TestAReviewItemShowsItsConversation(t *testing.T) {
 	// No conversation is ever shown as empty because Gmail did not answer.
 	path := "/v1/review-items/" + s.change
 	s.Mailbox.FailNext(1, gmailfake.Failure{Status: 500})
+	s.want(t, 503, "Try again in a moment", testkit.StaffEmail, "GET", path, nil)
+	// "Too many requests" passes within seconds, so the page asks again before it gives up.
+	pauses := gmailPauses
+	gmailPauses = []time.Duration{time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { gmailPauses = pauses })
+	s.Mailbox.FailNext(2, gmailfake.Failure{Method: "threads.get", Status: 429})
+	if item = read(); len(item.Thread) != 3 {
+		t.Errorf("after two refusals for too many requests: %+v", item.Thread)
+	}
+	s.Mailbox.FailNext(3, gmailfake.Failure{Method: "threads.get", Status: 429})
 	s.want(t, 503, "Try again in a moment", testkit.StaffEmail, "GET", path, nil)
 	s.Mailbox.SetRevoked(true)
 	s.want(t, 503, "not connected", testkit.StaffEmail, "GET", path, nil)
@@ -318,7 +362,10 @@ func TestAConversationDeletedInGmail(t *testing.T) {
 
 func TestWhoMayCallWhat(t *testing.T) {
 	s := newSite(t)
-	forStaff := []string{"GET /v1/me", "GET /v1/daily-report", "GET /v1/review-items", "GET /v1/review-items/{id}", "POST /v1/review-items/{id}/decision", "POST /v1/sign-out", "POST /v1/me/accept-firm"}
+	forStaff := []string{"GET /v1/me", "GET /v1/mailboxes", "GET /v1/daily-report", "GET /v1/review-items", "GET /v1/review-items/{id}", "POST /v1/review-items/{id}/decision",
+		"GET /v1/conversations", "GET /v1/conversations/{id}", "POST /v1/conversations/{id}/decision",
+		"POST /v1/conversations/{id}/context", "POST /v1/conversations/{id}/new-thread", "POST /v1/sign-out", "POST /v1/me/accept-firm",
+		"PUT /v1/me/password"}
 	for _, rt := range (&Server{}).routes() {
 		if rt.public {
 			continue // see TestSigningInThroughTheAPI
@@ -580,8 +627,8 @@ func TestOtherSettingsRules(t *testing.T) {
 		body[k] = v
 		return body
 	}
-	format := func(k, v string) map[string]any {
-		body := map[string]any{"signOffLine": " New Line ", "footer": "One.\r\nTwo.", "followUpTaskRule": "chase"}
+	format := func(k string, v any) map[string]any {
+		body := map[string]any{"signOffLine": " New Line ", "footer": "One.\r\nTwo.", "followUpTaskRule": "chase", "reminderDays": 5}
 		body[k] = v
 		return body
 	}
@@ -601,17 +648,22 @@ func TestOtherSettingsRules(t *testing.T) {
 		{"email-format", format("signOffLine", strings.Repeat("x", 101)), "signOffLine"},
 		{"email-format", format("footer", strings.Repeat("x", 2001)), "footer"},
 		{"email-format", format("followUpTaskRule", ""), "followUpTaskRule"},
+		// After how many reminder days a call task replaces the next reminder: 1 to 10.
+		{"email-format", format("reminderDays", 0), "reminderDays"},
+		{"email-format", format("reminderDays", 11), "reminderDays"},
+		{"email-format", format("reminderDays", -1), "reminderDays"},
+		{"email-format", map[string]any{"signOffLine": "New Line", "footer": "", "followUpTaskRule": "chase"}, "reminderDays"},
 	} {
 		s.want(t, 422, `"fields":{"`+c.field+`"`, testkit.AdminEmail, "PUT", "/v1/settings/"+c.path, c.body)
 	}
-	if firm := s.Firm(t); firm.Timezone != "America/New_York" || firm.SignOffLine != "Example Law Closing" {
+	if firm := s.Firm(t); firm.Timezone != "America/New_York" || firm.SignOffLine != "Example Law Closing" || firm.ReminderDays != 3 {
 		t.Errorf("a refused form was saved: %+v", firm)
 	}
 	s.want(t, 204, "", testkit.AdminEmail, "PUT", "/v1/settings/business-hours", hours("opensAt", "08:30"))
 	s.want(t, 204, "", testkit.AdminEmail, "PUT", "/v1/settings/email-format", format("followUpTaskRule", "chase"))
 	firm := s.Firm(t)
 	if firm.Timezone != "America/Chicago" || firm.OpensAt != "08:30" || firm.ClosesAt != "17:00" || !slices.Equal(firm.WorkingDays, []string{"mon", "fri"}) ||
-		firm.SignOffLine != "New Line" || firm.Footer != "One.\nTwo." || firm.FollowUpTaskRule != "chase" {
+		firm.SignOffLine != "New Line" || firm.Footer != "One.\nTwo." || firm.FollowUpTaskRule != "chase" || firm.ReminderDays != 5 {
 		t.Errorf("saved: %+v", firm)
 	}
 	if n := s.one(t, "select count(*)::text from audit_events where event_type like 'settings.%'"); n != "2" {

@@ -69,7 +69,7 @@ func newSender(t *testing.T, at time.Time) (*scene, *moments) {
 			return watched{client, m}, err
 		}
 	})
-	s.exec("update firms set send_reminders = true")
+	s.exec("update integrations set send_reminders = true")
 	return s, m
 }
 
@@ -301,7 +301,9 @@ func TestAReplyBetweenTheDraftAndTheSending(t *testing.T) {
 func TestReminderSendingIsSwitchedOffBeforeTheSending(t *testing.T) {
 	s, m := newSender(t, now)
 	s.asked("2026-12-18", "2026-12-21")
-	m.drafted = func(gmail.Client, gmail.Draft, core.Message) { s.exec("update firms set send_reminders = false") }
+	m.drafted = func(gmail.Client, gmail.Draft, core.Message) {
+		s.exec("update integrations set send_reminders = false")
+	}
 	s.run(today)
 	s.sentBySystem(0, 1)
 }
@@ -363,14 +365,14 @@ func TestADraftThatCouldNotBeSentGoesOutTheNextDay(t *testing.T) {
 // and not the day after.
 func TestADraftThatIsNotKnownAsOursIsNotSent(t *testing.T) {
 	s, _ := newSender(t, now)
-	s.exec("update firms set send_reminders = false")
+	s.exec("update integrations set send_reminders = false")
 	s.asked("2026-12-18", "2026-12-21")
 	s.run(today)
 	s.sentBySystem(0, 1)
 	// The state such a crash leaves: the ledger's entry of the draft, and nothing else.
 	s.exec("delete from reminder_events")
 	s.exec("update follow_up_groups set status = 'waiting', outcome = null, looked_at = null, draft_id = null, draft_hash = null, draft_to_send = false")
-	s.exec("update firms set send_reminders = true")
+	s.exec("update integrations set send_reminders = true")
 	r := s.later(today)
 	s.sentBySystem(0, 1)
 	if len(r.Reminders) != 1 || r.Reminders[0].Sent {
@@ -469,15 +471,15 @@ func TestTheReminderOfTheSecondDayIsSentToo(t *testing.T) {
 // for that draft asks for the same sending.
 func TestAWaitingDraftIsSentUnderTheKeyOfItsDay(t *testing.T) {
 	s, _ := newSender(t, now)
-	s.exec("update firms set send_reminders = false")
+	s.exec("update integrations set send_reminders = false")
 	thread, _ := s.asked("2026-12-18", "2026-12-21")
 	s.run(today)
-	s.exec("update firms set send_reminders = true")
+	s.exec("update integrations set send_reminders = true")
 	s.exec("update follow_up_groups set draft_to_send = true where draft_id is not null") // as if its job had died before the sending
 	s.Clock.Advance(24 * time.Hour)
 	s.run(today.AddDays(1))
 	s.sentBySystem(1, 0)
-	draftKey, err := rules.ReminderDraftKey(s.FirmID, thread, today)
+	draftKey, err := rules.ReminderDraftKey(s.FirmID, s.MailboxID, thread, today)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -514,11 +516,11 @@ func TestASharedConversationGetsOneReminder(t *testing.T) {
 // A draft of an earlier day is not sent when the answer has come meanwhile.
 func TestAWaitingDraftIsNotSentAfterTheReply(t *testing.T) {
 	s, _ := newSender(t, now)
-	s.exec("update firms set send_reminders = false")
+	s.exec("update integrations set send_reminders = false")
 	thread, _ := s.asked("2026-12-18", "2026-12-21")
 	s.run(today)
 	s.received(thread, "2026-12-23", "Attached is the contract.", dana, true)
-	s.exec("update firms set send_reminders = true")
+	s.exec("update integrations set send_reminders = true")
 	s.exec("update follow_up_groups set draft_to_send = true where draft_id is not null") // as if its job had died before the sending
 	s.Clock.Advance(24 * time.Hour)
 	r := s.run(today.AddDays(1))
@@ -538,7 +540,7 @@ func TestNoPrivateTextAboutASentReminder(t *testing.T) {
 	workers := river.NewWorkers()
 	followup.Register(workers, deps)
 	s := &scene{World: w, t: t, ctx: w.StartWorkers(t, workers), deps: deps}
-	s.exec("update firms set send_reminders = true")
+	s.exec("update integrations set send_reminders = true")
 	thread, _ := s.asked("2026-12-21")
 	s.script(answer("no_reply", s.firstOf(thread), "", "PRIVATE-WORDS: please send the signed contract."))
 	s.Mailbox.FailNext(1, gmailfake.Failure{Method: "drafts.send", Status: 500})

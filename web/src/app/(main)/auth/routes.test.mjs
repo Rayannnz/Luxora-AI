@@ -16,6 +16,7 @@ const SIGN_IN = "__Host-luxora_sign_in";
 const CONNECT = "__Host-luxora_connect";
 const REVIEW = "/dashboard/review?kind=manual";
 const HOME = "/dashboard/daily-report";
+const SECRET = "an invented password";
 const GOOGLE = "https://accounts.google.com/o/oauth2/v2/auth?client_id=example&state=s";
 const to = (path) => encodeURIComponent(path);
 
@@ -53,6 +54,7 @@ before(async () => {
   routes = {
     "/auth/start": (await import("./start/route.ts")).POST,
     "/auth/callback": (await import("./callback/route.ts")).GET,
+    "/auth/password": (await import("./password/route.ts")).POST,
     "/auth/accept": (await import("./accept/route.ts")).POST,
     "/auth/sign-out": (await import("./sign-out/route.ts")).POST,
     "/connect/start": (await import("../connect/start/route.ts")).POST,
@@ -110,9 +112,10 @@ function assertCleared(cookie) {
 }
 
 test("a form that another site sent changes nothing", async () => {
-  for (const path of ["/auth/start", "/auth/accept", "/auth/sign-out", "/connect/start"]) {
+  for (const path of ["/auth/start", "/auth/password", "/auth/accept", "/auth/sign-out", "/connect/start"]) {
     for (const site of ["cross-site", "same-site"]) {
-      const answer = await send(path, { form: { to: REVIEW, id: "gmail-1" }, cookies: { [SESSION]: "token" }, site });
+      const form = { to: REVIEW, id: "gmail-1", email: "dana@example.com", password: SECRET };
+      const answer = await send(path, { form, cookies: { [SESSION]: "token" }, site });
       assert.deepEqual(answer, { status: 403, location: null, cookies: {} }, `${path} ${site}`);
       assert.deepEqual(asked, []);
     }
@@ -152,6 +155,39 @@ test("a sign-in that cannot start returns to the sign-in page, with the page to 
 });
 
 const signedIn = { token: "new-token", to: REVIEW, maxAgeSeconds: 604800 };
+
+test("an email address and its password become a session", async () => {
+  const form = { to: REVIEW, email: " dana@example.com ", password: ` ${SECRET} ` };
+  const { status, location, cookies } = await send("/auth/password", {
+    form,
+    apiAnswers: { "/v1/sign-in/password": [200, signedIn] },
+  });
+
+  // The address is trimmed. The password goes on as it was typed: a space can be part of it.
+  const body = { email: "dana@example.com", password: ` ${SECRET} `, to: REVIEW };
+  assert.deepEqual(asked, [{ request: "POST /v1/sign-in/password", body, session: undefined }]);
+  assert.deepEqual([status, location], [303, `/auth/confirm?to=${to(REVIEW)}`]);
+  assert.deepEqual(Object.keys(cookies), [SESSION]);
+  assertCookie(cookies[SESSION], "new-token");
+  assert.equal(cookies[SESSION].maxAge, 604800);
+
+  await send("/auth/password", { form: { ...form, to: "//evil.example" } });
+  assert.equal(asked[0].body.to, HOME);
+});
+
+test("a refused password gives no session, and the address of the page tells nothing of what was typed", async () => {
+  const form = { to: REVIEW, email: "dana@example.com", password: SECRET };
+  const refused = [refusal(403, "wrong_password"), refusal(409, "not_configured"), [200, { ...signedIn, token: "" }]];
+  for (const answer of refused) {
+    const got = await send("/auth/password", { form, apiAnswers: { "/v1/sign-in/password": answer } });
+    const problem = answer[1].error?.code ?? "unexpected_answer";
+    assert.deepEqual(got, { status: 303, location: `/auth/sign-in?to=${to(REVIEW)}&problem=${problem}`, cookies: {} });
+    assert.ok(!got.location.includes("dana") && !got.location.includes(SECRET));
+  }
+  // A form without its fields is a wrong password like any other, and is the API's to refuse.
+  await send("/auth/password", { form: { to: REVIEW }, apiAnswers: { "/v1/sign-in/password": refused[0] } });
+  assert.deepEqual(asked[0].body, { email: "", password: "", to: REVIEW });
+});
 
 test("Google's answer becomes a session, and the flow is used once", async () => {
   const { status, location, cookies } = await send("/auth/callback?code=c%2F1&state=s-1&scope=email", {

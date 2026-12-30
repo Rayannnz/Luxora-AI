@@ -52,11 +52,8 @@
   "emailFormat": {
     "signOffLine": "Baksh Law Closing",
     "footer": "This email and any attachments are confidential and intended only for the named recipient. If you received it in error, please notify the sender and delete it.",
-    "followUpTaskRule": "follow up"
-  },
-  "sending": {
-    "reminders": false,
-    "answers": false
+    "followUpTaskRule": "follow up",
+    "reminderDays": 3
   },
   "clio": {
     "lawFirmName": "LAW FIRM NAME",

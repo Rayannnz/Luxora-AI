@@ -4,7 +4,7 @@ Lexora AI is an assistant for law firms that use Gmail and Clio. It watches the 
 
 **What it never does:**
 
-- It never sends email unless a firm's administrator switched that on. By default it only creates drafts in Gmail, and staff read each draft and send it themselves. With sending switched on in Settings, it sends the reminders it wrote and the answers that passed every check; an answer with a doubt still waits for a person.
+- It never sends email unless a firm's administrator switched that on. By default it only creates drafts in Gmail, and staff read each draft and send it themselves. With sending switched on for a mailbox, on the Connections screen, it sends the reminders it wrote and the answers that passed every check; an answer with a doubt still waits for a person.
 - It never changes anything in Clio without a person's approval. Today the only change it can make is to create a task.
 
 ## State of the build
@@ -16,7 +16,7 @@ The product is built. It has not been used with a real account yet.
 - The follow-up monitor: reminder drafts, replies, call tasks for approval, and the daily report.
 - Answers to incoming email, with a review queue for unclear cases.
 - The web app: daily report, review, connections, settings, users, audit log and failed jobs.
-- Sign-in with Google, and connecting Gmail and Clio.
+- Sign-in with Google or with a password, and connecting Gmail and Clio.
 - Alerts. Many firms in one installation, each kept apart.
 
 **These parts wait for real accounts:**
@@ -57,6 +57,14 @@ docker compose --profile demo exec standins wget -qO- --post-data='' http://127.
 ```
 
 Within a few minutes, the reminder draft is taken back. The daily report shows the answer under **Responses received**. The product also drafts a reply to it.
+
+**Conversations** lists the Ibarra sale, which has three conversations with the same attorney. Open it, have the AI write the context, and start one new conversation: the product creates a draft in the stand-in Gmail and sends nothing. This command is a person pressing Send on that draft in Gmail:
+
+```bash
+docker compose --profile demo exec standins wget -qO- --post-data='' http://127.0.0.1:8080/demo/send-new-conversation
+```
+
+Within two minutes the matter says **Consolidation completed**.
 
 The Connections page cannot connect anything in the demo, because its Gmail and Clio are stand-ins. A real mailbox is connected in the trial that [`deploy/README.md`](deploy/README.md) describes.
 

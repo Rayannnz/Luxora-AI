@@ -32,7 +32,9 @@ func hashToken(token string) []byte {
 }
 
 // startSession adds a session for a user of the transaction's firm and returns its token.
-func (s *Service) startSession(ctx context.Context, tx pgx.Tx, userID string) (string, error) {
+// withPassword marks a session that began with a password: it proves nobody's address, so it
+// cannot accept a firm for someone who has signed in with Google (api.acceptFirm).
+func (s *Service) startSession(ctx context.Context, tx pgx.Tx, userID string, withPassword bool) (string, error) {
 	raw := make([]byte, tokenBytes)
 	if _, err := rand.Read(raw); err != nil {
 		return "", fmt.Errorf("auth: %w", err)
@@ -42,8 +44,8 @@ func (s *Service) startSession(ctx context.Context, tx pgx.Tx, userID string) (s
 		userID, now, now.Add(-IdleLimit)); err != nil {
 		return "", fmt.Errorf("auth: %w", err)
 	}
-	_, err := tx.Exec(ctx, `insert into sessions (firm_id, user_id, token_hash, created_at, last_seen_at, expires_at)
-		values (current_firm(), $1, $2, $3, $3, $4)`, userID, hashToken(token), now, now.Add(AbsoluteLimit))
+	_, err := tx.Exec(ctx, `insert into sessions (firm_id, user_id, token_hash, created_at, last_seen_at, expires_at, with_password)
+		values (current_firm(), $1, $2, $3, $3, $4, $5)`, userID, hashToken(token), now, now.Add(AbsoluteLimit), withPassword)
 	if err != nil {
 		return "", fmt.Errorf("auth: %w", err)
 	}

@@ -37,6 +37,7 @@
 package gmailfake
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -93,6 +94,7 @@ type Failure struct {
 	Method     string
 	Status     int
 	Reason     string // for example "userRateLimitExceeded"
+	Message    string // Google's sentence; empty means "failure requested by the test"
 	RetryAfter time.Duration
 	// After makes the call happen and then loses its answer: the caller gets the error
 	// although Gmail did what was asked. Without it the call is refused before anything is
@@ -302,6 +304,34 @@ func (s *Server) Sent() []Draft {
 		}
 	}
 	return out
+}
+
+// PersonSends is a person pressing Send on a draft in Gmail. The email is in the mailbox's sent
+// mail afterwards, but not in Sent(), which lists only what was sent through the API. It
+// returns the id of the sent message, or "" when there is no such draft.
+func (s *Server) PersonSends(draftID string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old, found := s.drafts[draftID]
+	if !found {
+		return ""
+	}
+	draft := s.message(old)
+	sent := &message{id: s.newID(), threadID: draft.threadID, date: s.clock.Now(), labels: []string{"SENT"},
+		payload: draft.payload, text: draft.text}
+	s.remove(old)
+	delete(s.drafts, draftID)
+	return s.add(sent).id
+}
+
+// PersonDiscards is a person discarding a draft in Gmail.
+func (s *Server) PersonDiscards(draftID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if old, found := s.drafts[draftID]; found {
+		s.remove(old)
+		delete(s.drafts, draftID)
+	}
 }
 
 // ChangeDraft is a person editing a draft in Gmail without touching its words: each header is
@@ -578,7 +608,7 @@ func (s *Server) refuse(r *http.Request, method string) error {
 	for _, f := range s.failures {
 		if f.left > 0 && (f.Method == "" || f.Method == method) {
 			f.left--
-			failure := &apiError{status: f.Status, reason: f.Reason, message: "failure requested by the test", retryAfter: f.RetryAfter}
+			failure := &apiError{status: f.Status, reason: f.Reason, message: cmp.Or(f.Message, "failure requested by the test"), retryAfter: f.RetryAfter}
 			if f.After {
 				return &lostAnswer{failure}
 			}

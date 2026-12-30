@@ -31,8 +31,10 @@ func Key(action string, parts map[string]string) (string, error) {
 }
 
 // ReminderDraftKey allows one reminder draft per thread per firm-timezone date (section 6A, step 8).
-func ReminderDraftKey(firmID, threadID string, date core.Date) (string, error) {
-	return Key("reminder_draft", map[string]string{"firm": firmID, "thread": threadID, "date": keyDate(date)})
+// mailboxID is our id of the mailbox the thread is in: Gmail's thread ids are unique within one
+// mailbox only, and a firm can have several.
+func ReminderDraftKey(firmID, mailboxID, threadID string, date core.Date) (string, error) {
+	return Key("reminder_draft", map[string]string{"firm": firmID, "mailbox": mailboxID, "thread": threadID, "date": keyDate(date)})
 }
 
 // keyDate leaves a zero date empty, so that Key refuses it.

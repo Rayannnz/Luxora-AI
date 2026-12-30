@@ -68,6 +68,8 @@ type connectionsFile struct {
 		Note          *string    `json:"note"`
 		Permissions   []string   `json:"permissions"`
 		LastCheckedAt *time.Time `json:"lastCheckedAt"`
+		IsDefault     bool       `json:"isDefault"`
+		HandlesFields []string   `json:"handlesFields"`
 	} `json:"connections"`
 	Labels []struct {
 		Label   string `json:"label"`
@@ -152,13 +154,12 @@ func Dev(ctx context.Context, owner *pgxpool.Pool) (string, error) {
 			if c.Note != nil && c.Status == "needs_reconnecting" {
 				note = *c.Note
 			}
-			sendsReminders := c.Note != nil && strings.Contains(*c.Note, "Reminders are sent")
 			var id string
 			err := tx.QueryRow(ctx, `insert into integrations
-				(firm_id, provider, name, account_reference, status, status_note, scopes, sends_reminders, last_successful_sync_at)
-				values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id::text`,
+				(firm_id, provider, name, account_reference, status, status_note, scopes, is_default, handles_fields, last_successful_sync_at)
+				values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id::text`,
 				firmID, strings.ToLower(c.Provider), c.Name, c.Account, c.Status, note, c.Permissions,
-				sendsReminders, c.LastCheckedAt).Scan(&id)
+				c.IsDefault, append([]string{}, c.HandlesFields...), c.LastCheckedAt).Scan(&id)
 			if err != nil {
 				return err
 			}

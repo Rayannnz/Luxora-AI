@@ -32,19 +32,25 @@ Everything in the PRD's first release is built. It runs end to end against stand
 | Part | State |
 |---|---|
 | Web app, every screen of FR-15 | Done. Reads and acts through the API. |
-| Automatic sending (PRD 1.4, FR-09) | Built, off by default. Seen only against a stand-in. |
+| Automatic sending (PRD 1.4, FR-09) | Built, off by default. Switched on for each mailbox by itself since 29 December 2026 (PRD 1.5). |
+| Who sent an email (PRD 1.6, FR-16) | Built on 29 December 2026 and seen with the real mailbox the same day: own mailbox, a send-as alias, approved and sent, sent by the system, and incoming mail ([TESTING.md](TESTING.md), section 7). The delegate mark is read as people report it (`X-Google-Sender-Delegation`, `Sender`): **not yet seen in a real delegated email.** |
+| The conversations of a matter (PRD 1.6, FR-17): the list, the matter's page, the decisions | Built on 29 December 2026 and seen with the real mailbox and Clio the same day ([TESTING.md](TESTING.md), section 7). |
+| The context written by AI, and one new conversation as a draft in Gmail (FR-17) | Built on 29 December 2026. Seen the same day with the real mailbox and the hosted model: two contexts read against their emails, and three drafts of a new conversation, one sent from Gmail and two deleted there. |
+| Several mailboxes (PRD 1.5): a matter's mailbox by a Clio field, the mailbox switcher, sending per mailbox, staff limited to mailboxes | Built on 29 December 2026. Only against stand-ins: this installation has one connected mailbox. The switcher and a staff member's limit were seen on it with a second card that was not connected. |
 | Go backend: database, firm separation, job queue | Done. |
 | Gmail, Clio and AI connectors | Done. Each was used once with a real service (section 3). Bedrock and OpenAI were not. |
 | Follow-up monitor (PRD section 6A) | Done. Changed on 24 December from a run at 9:00 AM to a monitor that works all day. |
 | Email replies (Workflows A and B) | Done. |
 | Review and approval (Workflow E) | Done. |
 | Sign-in with Google, users, roles | Done. Sign-in worked with a real Google account. |
+| Sign-in with an email address and a password | Done on 30 December 2026 (PRD 1.9, `DECISIONS.md` 11.7). An administrator gives a person the password on the Users screen, the person changes their own in the user menu, and five wrong passwords lock an address for 15 minutes. Nobody signs up. Seen on this PC with a throwaway user. |
+| The look of the web app | Since 30 December 2026 the colours, font, logo and sign-in page of the Figma design the owner chose (`DECISIONS.md` 10.1). |
 | Connecting Gmail and Clio | Done. Both were connected for real. |
-| Settings: AI provider, hours, email format, instructions, Clio fields, mailboxes | Done. |
+| Settings: AI provider, hours, email format, instructions, Clio fields, mailboxes | Done. Since 29 December 2026 also the number of reminder days before a call task, 1 to 10 (PRD 1.8, `DECISIONS.md` 2.16). |
 | AI evaluation from the Settings screen | Done. The cases are invented by us. |
 | Alerts | Done. The webhook was only run in tests. |
 | Deployment: images, Compose, demo, backup and restore | Done on one machine. |
-| Tests | 795 backend test functions (52 of them end to end through the real wiring), 96 unit tests of the web app and 60 browser tests of its screens, all passing. See [TESTING.md](TESTING.md). |
+| Tests | 995 backend test functions (52 of them end to end through the real wiring), which run 97.5% of the backend's statements, and the web app's unit and browser tests, all passing. See [TESTING.md](TESTING.md). |
 | The eight documents | Done. |
 | A trial with a real Gmail mailbox and a stand-in Clio | Its setup was run once with invented addresses. The owner went straight to the next row instead. |
 | An installation on one PC with the real Gmail and Clio (`deploy/make-env local`) | Running since 23 December at `http://127.0.0.1:3100`, on the code with automatic sending since 25 December. Since then the API, the worker and the web app run as Windows programs (`scripts/dev`) and only the database is a container, so that a change shows without a build ([CLAUDE.md](CLAUDE.md), rule 13). As containers it came back by itself after the PC was switched off overnight. As programs it does not: run `scripts/dev up` after a restart. |
@@ -65,6 +71,8 @@ Everything in the PRD's first release is built. It runs end to end against stand
 | 4 | **Clio's review of the trial account.** | The Clio account is a 7-day trial from 23 December with one Clio application in it. To keep it, apply at Clio's developer intake ([deploy/README.md](deploy/README.md), "With the real Clio too"). |
 | 5 | **Whether a missing or failed AI evaluation must block a provider.** | Today it only warns ([DECISIONS.md](DECISIONS.md) 7.6). |
 | 6 | **An address for security reports.** | [SECURITY.md](SECURITY.md) has a line waiting for it. |
+| 7 | **A logo of the firm's own before a public launch.** | The mark is the sample brand of a public Figma community file ([DECISIONS.md](DECISIONS.md) 10.1), so anyone can use the same one. The picture on the sign-in page is an Unsplash photograph. |
+| 8 | **Whether a PC without Google sign-in needs a command for a first password.** | An administrator gets their own first password by signing in with Google once. Where no Google client is set, nobody can ([DECISIONS.md](DECISIONS.md) 11.7). |
 
 ---
 
@@ -79,12 +87,18 @@ Everything about Google, Gmail, Clio and the AI was built from the providers' do
 - [x] The mailbox check: every minute for a day, and again after the PC was off for 16 hours.
 - [x] A draft created through the API appears inside the conversation with the right recipient: a reminder to the recipient of the firm's message, an answer to the sender.
 - [x] A label on the message a draft answers: the conversation shows under "Task Draft (Clio)" and under "Email Replies" in Gmail.
+- [ ] **Two connected mailboxes of one firm.** A matter that is followed up from the second mailbox (bank closings, DECISIONS.md 2.14) was only tried with two stand-in mailboxes. To try with real Gmail: the conversation is found and the reminder is drafted in the second mailbox, and a reply there brings the follow-up back. Also untried with real accounts: the mailbox switcher with two mailboxes, sending switched on for one mailbox and off for the other, and a staff member who is limited to one mailbox (DECISIONS.md 10.6, 14.1, 11.6).
+- [ ] **A real delegated email.** Give one test mailbox delegated access to the other (Gmail, Settings, Accounts, "Grant access to your account"), send one email as the delegate, and open its conversation in Lexora. It must say "Sent by <the delegate> (Gmail delegation)". If it says "individual sender unknown", Gmail writes the delegate somewhere else than `X-Google-Sender-Delegation` and `Sender`: read the message's headers (Gmail, "Show original") and correct `delegate` in `backend/internal/gmail/read.go`. On 29 December 2026 the access could not be granted for the owner: before it adds a delegate, Gmail asks the mailbox's owner to verify their identity ("We need to verify it's you to continue"). The owner grants it; the rest is as written here.
+- [x] **A new conversation in a real mailbox.** Seen on 29 December 2026: the draft was found in Gmail with its recipients, subject, text, sign-off and footer; two words were added and it was sent from Gmail, and 20 seconds later the matter said "Consolidation completed" and the sent email carried the label Email Replies. So a draft that a person changes in Gmail keeps its conversation. Two more drafts were deleted in Gmail, and each matter then said "Reviewed". A button pressed twice made one draft.
+- [x] **A context from the real model.** Seen on 29 December 2026 with `openai/gpt-6.1-terra`: one context of three conversations and one of six, each in about 20 seconds. Every statement was in the emails and the open points were right.
+- [ ] **The follow-up monitor uses more of Gmail's allowance than a mailbox has.** Seen on 29 December 2026 with the first real mailbox: Gmail refused follow-ups and review screens with `403 rateLimitExceeded`. Since 1 May 2026 Google allows 6,000 quota units a minute for a mailbox, and reading one conversation in full costs 120: that is 50 conversations a minute, and one follow-up reads up to 25. An outage of the AI no longer multiplies this by five, and a screen now waits three seconds for room (`DECISIONS.md` 2.15, 5.6), but nine follow-ups at one look still use the minute up. To build: the monitor reads less for one follow-up (search by the matter's number and client first, or keep to the conversation it chose earlier in the day), or the worker paces its requests to a mailbox under the allowance and leaves a share for the screens. Then measure a day of a real firm's follow-ups: the log line "follow-up waits for Gmail" counts the refusals.
+- [ ] **The firm's bank closings have no mailbox yet.** Reminders for them are built, but they stay skipped until an administrator names the mailbox: Connections, the mailbox's card, Matters, the firm's bank-closing field. If it is a second mailbox, it is added and connected there first, with its two labels.
 - [ ] **How much genuine mail is held back as "sender not verified".** One genuine reply from another Gmail account passed the check. That is one message. Measure it on a week of real mail. On 28 December 2026 one of seven genuine replies from the second mailbox was held back: Gmail had put the start of its DKIM signature in quotes (`header.b="..."`), which it does when that start holds a `/`, a `+` or an `=`, and the check refused every quoted string. Fixed with tests (`gmailVouchesFor`). The week of real mail is still to be measured.
 - [ ] **How often real mail is marked as holding hidden text.** Newsletters and some Gmail features are expected to be marked. The 19 unrelated messages that arrived in the test mailbox were skipped; why each was skipped was not looked at.
 - [x] The label stays where it is after the draft is sent: on 28 December 2026 the conversation still showed under "Email Replies" after two answers were sent from it.
 - [x] **Sending a draft through the API** (PRD 1.4). Seen on 28 December 2026 between the two test mailboxes: `gmail.modify` covers Gmail's "send this draft" call, the sent message stays in the conversation, and the label was put on it. One answer was sent by the system itself and one after "Approve and send"; each has one ledger entry and one audit record. A second answer in the same conversation on the same day was held, as designed.
 - [x] An answer held for a payment word, and one held because three answers had gone to the same address in 24 hours: both seen on 28 December 2026, each approved on its screen and sent once.
-- [ ] **A reminder being sent with the real Gmail.** The product never reminds on a day the firm wrote in the conversation, so none could be due on the test day. A request on the Lindqvist test matter was sent from the firm's mailbox on 28 December; reminder day 1 is due at the first check of 29 December, with "Send reminders" left on.
+- [ ] **A reminder being sent with the real Gmail.** The product never reminds on a day the firm wrote in the conversation, so none could be due on the test day. A request on the Lindqvist test matter was sent from the firm's mailbox on 28 December; reminder day 1 is due at the first check of 29 December, with "Send reminders" left on. Not seen on 29 December either: the data was reset that evening, which switches sending off, so the day's reminders were written as drafts, and a switch that goes on later sends only the reminders written from then on. To see it: leave "Send reminders" on overnight for the test mailbox with a follow-up whose last email is a day old.
 - [ ] **Reading one draft by its id.** The check before a sending relies on Gmail returning a draft's blind copies and attachments the way the stand-in does. If Gmail left the Bcc header out, a blind copy that a person added to the system's draft would be sent. Try it with the test mailbox before a firm switches sending on. On 28 December 2026 a blind copy was added by hand in Gmail to a waiting answer draft, and the item was approved: nothing was sent, and the item closed with "The draft was changed in Gmail after this item was raised". The item does not say which difference stopped it. So the check holds on a real draft; that Gmail returns the Bcc header is likely, not proven.
 - [ ] The full resynchronisation after Google refuses a saved position.
 - [ ] Whether the narrower Gmail permissions for drafts can be used instead of `gmail.modify`.
@@ -99,7 +113,7 @@ Everything about Google, Gmail, Clio and the AI was built from the providers' do
 - [x] Custom fields, read from the real Clio on 28 December 2026. Eight matter fields with the names in Settings were created in the trial account: five one-line texts, a multi-line text, a checkbox and a picklist. The next look read them all. A ticked DEAD checkbox left its matter out ("Skipped: the matter's DEAD field is Yes"), the picklist came with its label, and TITLE COMPANY and LENDER ATTORNEY named the person of two new tasks that had been "unclear" while the fields were empty.
 - [ ] A real firm's own field names. They must match the names in Settings; a wrong name for the "dead" field means dead matters are not left out.
 - [ ] Picklist fields. A value without a label stops the refresh of our copy today. On 28 December 2026 a picklist value came from Clio with its label, so the fallback was not needed.
-- [ ] **Creating a task in Clio after an approval.** A call task is proposed only after three reminder days, so the test never reached it.
+- [x] **Creating a task in Clio after an approval.** Seen on 29 December 2026, once the number of reminder days could be chosen: with the number at one, the follow-up with one reminder day got a proposal at the next check. It was approved, and the task stood in Clio once: High priority, due the next business day, assigned to the original task's assignee, with the reminder date and the telephone number in its description. One ledger entry and one audit record.
 - [ ] Token renewal, and Clio's answer for a withdrawn token. The code expects `invalid_grant`. A Clio token lasts 30 days.
 - [ ] The rate limit under a real firm's number of tasks.
 - [ ] One Clio application for every region. Only the United States was used.
@@ -135,7 +149,7 @@ The build chose a careful default for each. The numbers are the PRD's questions 
 | Question | Default in the build |
 |---|---|
 | 10: is a label on the answered message acceptable? | Yes, because Gmail cannot label a draft. |
-| 23: reminders for bank-closing matters? | No reminders. Their emails are still answered. |
+| 23: reminders for bank-closing matters? | Answered on 29 December 2026: yes, from the mailbox that the firm sets to handle the bank-closing field (Connections, "Matters"). Skipped until a mailbox handles it. |
 | 25: remind every working day, or every three to four days? | Every working day the task is due or overdue. |
 | 16, 17, 18: days, holidays, 7:00 PM | Monday to Friday, adjustable. Holidays are not excluded. 7:00 PM is closed. |
 | 14: thresholds | Match 0.8. An answer the AI is less than 0.7 sure of goes to a person. |
@@ -231,7 +245,8 @@ Found on 24 December 2026 in the test with real accounts and a real model:
 - [ ] The sender check and the hidden-text check have met one genuine reply and 19 unrelated messages, no more (section 3 above). How much genuine mail they hold back is not measured.
 - [ ] No outside security review and no penetration test. The reviews so far were done by reading the code.
 - [ ] Dependencies were not checked for known vulnerabilities.
-- [ ] No limit on sign-in attempts or on requests. No security headers are set by the web app.
+- [ ] No limit on requests, and none per caller on sign-in. Five wrong passwords lock one address for 15 minutes ([DECISIONS.md](DECISIONS.md) 11.7); tries against many addresses are not held back. No security headers are set by the web app.
+- [ ] A password has no second factor, and an administrator who sets one knows it until the person changes it.
 - [ ] On an installation with several firms: another firm's unaccepted entry for an address stops the right firm from adding it.
 - [ ] On an installation with several firms: several misbehaving firms together can still fill the AI workers.
 - [ ] The failed jobs screen shows a job's raw error text to the firm's administrator.
@@ -254,9 +269,17 @@ Found on 24 December 2026 in the test with real accounts and a real model:
 - [ ] An answer draft that was not used stays in the conversation beside a newer one. After the test of 28 December three drafts sat in one conversation.
 - [ ] A skipped email leaves no record of why: 36 of the 37 messages skipped on 28 December 2026 have no audit record.
 - [ ] Two `scripts/dev up` at the same moment both start a web app. The second fails on the port, and its process number is the one saved, so `scripts/dev status` says "not running" while the web app answers.
-- [ ] Only a mailbox that was never connected can be removed.
+- [x] A mailbox that is not connected can be deleted, with its data (29 December 2026, `DECISIONS.md` 5.7). Before, only one that was never connected could go.
+- [ ] The record of what was done (`action_executions`) has no column for the mailbox. Deleting a mailbox finds its rows by its conversations, labels and review items, and a row that matches none of them stays until a reset. Add the column if that turns out to leave rows behind.
+- [x] A job whose row is gone ends without an error (29 December 2026, `DECISIONS.md` 8.6). Seen that day: two follow-up jobs that a restart had left marked as running came back twenty minutes after a reset, failed five times each and raised an alert.
+- [ ] **A reset leaves the system's unsent drafts in Gmail, and the next look writes new ones beside them.** Seen on 29 December 2026: after the reset two conversations each held two reminder drafts. When the attorney then replied, the system could not tell its own draft from the old one, took neither back and raised an item, which is the careful path. For the owner to decide: the reset removes the system's own unsent drafts in Gmail first (it still knows them at that moment), or the monitor writes no reminder while an unsent draft that follows up on the firm's last message waits in the conversation, whoever wrote it.
+- [ ] A matter that says "Consolidation completed" stays so when more conversations join it. Only "Reviewed" and "Keep separate" open again (`DECISIONS.md` 15.4). Seen on 29 December 2026 with two conversations that joined after the new one was sent.
+- [ ] The AI's context is kept when one of the conversations it was written from is taken off the matter. The page goes on showing it until someone asks for it again.
+- [ ] On a mailbox's card the badge "Sends reminders" can stand beside "Reminders off". The badge says that this mailbox is the one reminders come from; the line says whether the system sends them. Two words for it would be clearer.
+- [ ] The model asked for a person on three plain questions on 29 December 2026: the client's name and the matter's number, the time and place of a closing, and "the name of your law firm". That is careful, and it is work for staff. It belongs to the open question of the instructions (one text for reminders and answers) and of the evaluation set.
+- [ ] The send-as alias that the test of 29 December added to the firm's test mailbox is still there, and so are the test matter (closed) and its contacts in the Clio trial account. Delete the alias in Gmail, Settings, Accounts, "Send mail as".
 - [ ] A firm added with `add-firm` has no instructions for the AI. Until an administrator saves a version in Settings and makes it active, the AI is not used and the daily report says so. Found on 24 December while setting up the trial.
-- [ ] The browser tests (`web/e2e`) run on the demo, which has one connected mailbox, no sign-in and one administrator. So no browser test covers: choosing the mailbox that sends reminders, creating a missing label, checking a draft, choosing a matter for an unclear email, a real sign-in, and what staff see. The API under each of them is tested.
+- [ ] The browser tests (`web/e2e`) run on the demo, which has one connected mailbox, no sign-in and one administrator. So no browser test covers: choosing the default mailbox, a reminder from a second mailbox, creating a missing label, checking a draft, choosing a matter for an unclear email, a real sign-in, and what staff see. The API under each of them is tested.
 - [ ] The browser tests need a fresh copy for every run (`web/e2e/stack reset`), and a run that crosses midnight in New York fails. Rejecting a call task and the Failed jobs screen are in a second part that takes about eight minutes more (`second-copy.spec.ts`).
 - [ ] The end-to-end tests stop the program in the normal way, never with a hard kill, and their Clio outage is a short one.
 - [ ] Two helpers of the end-to-end tests belong in `internal/testkit`: holding a stand-in's answer back (`hold`, `loseAnswer`) and a second firm (`secondOffice`), both in `backend/e2e/setup_test.go`.
@@ -319,6 +342,7 @@ Tokens used by the AI agents that built and reviewed the product. The integratin
 | 10: whole-product, web and browser tests, and a checker that broke the code on purpose | 4 | 1,637,489 |
 | 11: the knowledge graph (graphify) brought up to date: two readers of the changed documents | 2 | 418,144 |
 | 12: automatic sending: a safety review (352,014), the screens with their tests (290,291), and tests with deliberate breaks, written against the first version (438,472) and brought in line with the fixed one (570,118) | 3 | 1,650,895 |
-| **Total** | **39** | **11,700,393** |
+| 13: tests for what no test ran, package by package: the follow-up monitor (300,996), the API (255,464), conversations, review, answers and drafts (335,228), every other package (389,117); and one reader of Google's page on Gmail's allowance (27,455) | 5 | 1,308,260 |
+| **Total** | **44** | **13,008,653** |
 
 A first attempt at the end-to-end tests was stopped on 24 December, when the daily run was replaced by the monitor. Its use was not reported and is not in the table.

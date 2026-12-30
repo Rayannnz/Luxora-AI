@@ -211,9 +211,9 @@ func TestFirmAddresses(t *testing.T) {
 
 // ---- Which matter an email belongs to ----
 
-func (o *office) mailbox(sendsReminders bool) string {
+func (o *office) mailbox(isDefault bool) string {
 	o.Helper()
-	return o.insert("insert into integrations (firm_id, provider, name, sends_reminders) values ($1, 'gmail', 'm', $2) returning id::text", o.firm, sendsReminders)
+	return o.insert("insert into integrations (firm_id, provider, name, is_default) values ($1, 'gmail', 'm', $2) returning id::text", o.firm, isDefault)
 }
 
 func (o *office) insert(statement string, args ...any) (id string) {
@@ -311,14 +311,14 @@ func TestTheFollowUpOfAConversation(t *testing.T) {
 			reminders, other := o.mailbox(true), o.mailbox(false)
 			for i, g := range c.groups {
 				o.exec(`insert into daily_runs (firm_id, run_date) values ($1, '2026-12-23') on conflict do nothing`, o.firm)
-				o.exec(`insert into follow_up_groups (firm_id, daily_run_id, position, provider_matter_id, person, person_key, provider_task_ids, provider_thread_id, thread_tied)
-					select $1, id, $2::int, $3, '{}', $2::text, '{}', $4, $5 from daily_runs`, o.firm, i, g.matter, g.thread, g.tied)
+				o.exec(`insert into follow_up_groups (firm_id, daily_run_id, position, provider_matter_id, person, person_key, provider_task_ids, provider_thread_id, thread_tied, integration_id)
+					select $1, id, $2::int, $3, '{}', $2::text, '{}', $4, $5, $6 from daily_runs`, o.firm, i, g.matter, g.thread, g.tied, reminders)
 			}
-			for mailbox, want := range map[string]string{reminders: c.want, other: ""} { // reminders go out from one mailbox only
+			for mailbox, want := range map[string]string{reminders: c.want, other: ""} { // a follow-up has its conversation in its own mailbox
 				o.in(func(ctx context.Context, tx pgx.Tx) error {
 					got, err := store.FollowUpMatter(ctx, tx, mailbox, "t1")
 					if got != want {
-						t.Errorf("got %q, want %q (the mailbox that sends reminders: %t)", got, want, mailbox == reminders)
+						t.Errorf("got %q, want %q (the mailbox of the follow-up: %t)", got, want, mailbox == reminders)
 					}
 					return err
 				})

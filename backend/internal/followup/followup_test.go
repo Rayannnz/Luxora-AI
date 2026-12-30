@@ -99,11 +99,17 @@ func (s *scene) arrives(thread, messageID string) core.DailyReport {
 // monitor.
 func (s *scene) record(thread, messageID string) {
 	s.t.Helper()
+	s.recordIn(s.MailboxID, thread, messageID)
+}
+
+// recordIn is record for a message that arrived in the mailbox with this id of ours.
+func (s *scene) recordIn(mailboxID, thread, messageID string) {
+	s.t.Helper()
 	s.InFirm(s.t, func(tx pgx.Tx) error {
 		var id string
 		if err := tx.QueryRow(s.ctx, `
 			insert into email_messages (firm_id, integration_id, provider_message_id, provider_thread_id, received_at)
-			values (current_firm(), $1, $2, $3, now()) returning id::text`, s.MailboxID, messageID, thread).Scan(&id); err != nil {
+			values (current_firm(), $1, $2, $3, now()) returning id::text`, mailboxID, messageID, thread).Scan(&id); err != nil {
 			return err
 		}
 		return s.deps.OnNewMessage(s.ctx, tx, s.FirmID, id)
@@ -665,6 +671,104 @@ func TestDraftIsNotAReminderDay(t *testing.T) {
 	}
 }
 
+// The number of reminder days before the call is the firm's own (Settings, firms.reminder_days).
+func TestTheFirmsNumberOfReminderDays(t *testing.T) {
+	t.Run("two", func(t *testing.T) {
+		s := newScene(t, now)
+		s.exec("update firms set reminder_days = 2")
+		s.asked("2026-12-18", "2026-12-21", "2026-12-22")
+		r := s.run(today)
+		s.noDrafts()
+		if len(r.CallTasks) != 1 || r.CallTasks[0].State != "proposed" || len(r.Reminders) != 0 {
+			t.Fatalf("after two reminder days: %+v", r)
+		}
+		var reason string
+		if err := s.DB.Owner.QueryRow(s.ctx, "select reason from review_items where kind = 'clio_change'").Scan(&reason); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(reason, "2 reminder days with no reply") {
+			t.Errorf("the proposal says: %s", reason)
+		}
+	})
+	t.Run("five", func(t *testing.T) {
+		s := newScene(t, now)
+		s.exec("update firms set reminder_days = 5")
+		s.asked("2026-12-16", "2026-12-18", "2026-12-21", "2026-12-22")
+		r := s.run(today)
+		if len(r.CallTasks) != 0 || len(r.Reminders) != 1 || r.Reminders[0].ReminderDay != 4 || r.Reminders[0].Of != 5 || len(s.Mailbox.Drafts()) != 1 {
+			t.Fatalf("after three reminder days of five: %+v, %d drafts", r, len(s.Mailbox.Drafts()))
+		}
+		if n := s.count("select count(*) from review_items where kind = 'clio_change'"); n != 0 {
+			t.Errorf("%d call tasks proposed", n)
+		}
+	})
+	// A changed number counts the same day: the next check looks at the follow-up again.
+	t.Run("lowered during the day", func(t *testing.T) {
+		s := newScene(t, now)
+		s.asked("2026-12-18", "2026-12-21", "2026-12-22")
+		if r := s.run(today); len(r.Reminders) != 1 || r.Reminders[0].ReminderDay != 3 || r.Reminders[0].Of != 3 || len(r.CallTasks) != 0 {
+			t.Fatalf("with three: %+v", r)
+		}
+		jobs := func() int { return s.count("select count(*) from river.river_job where kind = 'followup_group'") }
+		if r := s.later(today); len(r.CallTasks) != 0 || jobs() != 1 {
+			t.Fatalf("a check with nothing new looked again: %+v, %d looks", r, jobs())
+		}
+		s.exec("update firms set reminder_days = 2")
+		r := s.later(today)
+		if jobs() != 2 {
+			t.Fatalf("%d looks at the follow-up, want a second one after the number changed", jobs())
+		}
+		if len(r.CallTasks) != 1 || r.CallTasks[0].State != "proposed" {
+			t.Fatalf("the check after the number was lowered to two: %+v", r)
+		}
+		if n := s.count("select count(*) from review_items where kind = 'clio_change' and status = 'pending'"); n != 1 {
+			t.Errorf("%d call tasks proposed", n)
+		}
+	})
+	// A proposal that waits when the firm raises its number is taken back, and reminders go on.
+	t.Run("raised while a call task is proposed", func(t *testing.T) {
+		s := newScene(t, now)
+		s.asked("2026-12-16", "2026-12-18", "2026-12-21", "2026-12-22")
+		if r := s.run(today); len(r.CallTasks) != 1 {
+			t.Fatalf("report: %+v", r)
+		}
+		s.exec("update firms set reminder_days = 5")
+		s.Clock.Advance(24 * time.Hour)
+		r := s.run(core.On(s.Clock.Now(), time.UTC))
+		if len(r.CallTasks) != 0 || len(r.Reminders) != 1 || r.Reminders[0].ReminderDay != 4 || r.Reminders[0].Of != 5 {
+			t.Fatalf("the day after: %+v", r)
+		}
+		if n := s.count("select count(*) from review_items where kind = 'clio_change' and status = 'pending'"); n != 0 {
+			t.Errorf("%d proposals still wait", n)
+		}
+		if n := s.count("select count(*) from audit_events where event_type = 'review.superseded' and summary like '%more days before a call%'"); n != 1 {
+			t.Errorf("%d audit records of the withdrawn proposal", n)
+		}
+		if len(s.Clio.CreatedTasks()) != 0 {
+			t.Error("a Clio task was created")
+		}
+	})
+	// A call task that was approved and created stays in the day's report when the number is
+	// raised afterwards: the task is in Clio, whatever the firm decides for the days to come.
+	t.Run("raised after the call task was created", func(t *testing.T) {
+		s := newScene(t, now)
+		s.asked("2026-12-16", "2026-12-18", "2026-12-21", "2026-12-22")
+		s.run(today)
+		s.exec("update review_items set status = 'approved', decided_at = $1", s.Clock.Now())
+		s.exec(`insert into action_executions (firm_id, action_type, target_provider, target_record_id, idempotency_key, execution_status, provider_response_reference)
+			select firm_id, 'clio.create_task', 'clio', 'x', payload #>> '{proposedChange,createTask,idempotencyKey}', 'succeeded', '900' from review_items`)
+		s.exec("update firms set reminder_days = 2") // any change has the follow-up looked at again
+		if r := s.later(today); len(r.CallTasks) != 1 || r.CallTasks[0].State != "created" {
+			t.Fatalf("after the approval: %+v", r)
+		}
+		s.exec("update firms set reminder_days = 5")
+		r := s.later(today)
+		if len(r.CallTasks) != 1 || r.CallTasks[0].State != "created" || len(r.Reminders) != 1 || r.Reminders[0].Of != 5 {
+			t.Fatalf("after the number was raised: %+v", r)
+		}
+	})
+}
+
 func TestThreeReminderDaysGiveOneCallTaskProposal(t *testing.T) {
 	s := newScene(t, now)
 	_, matterID := s.asked("2026-12-16", "2026-12-18", "2026-12-21", "2026-12-22")
@@ -812,6 +916,17 @@ func TestAIDownIsReportedAndQueued(t *testing.T) {
 	s.noDrafts()
 	if len(r.Errors) != 1 || r.Errors[0].Source != "AI" || r.Counts.FollowUpsNotProcessed != 1 || r.Exceptions[0].ReviewID == "" {
 		t.Errorf("report: %+v", r)
+	}
+	if !strings.Contains(r.Errors[0].Message, "could not be reached. The next check tries again.") {
+		t.Errorf("the report says: %s", r.Errors[0].Message)
+	}
+	// It is asked once a check, not five times: every attempt reads the person's conversations
+	// from Gmail first, and an outage of hours used up the mailbox's allowance that way.
+	if n := s.count("select count(*) from ai_calls"); n != 1 {
+		t.Errorf("the AI was asked %d times in one check", n)
+	}
+	if s.later(today); s.count("select count(*) from ai_calls") != 2 {
+		t.Errorf("the next check asked the AI %d times in all", s.count("select count(*) from ai_calls"))
 	}
 }
 

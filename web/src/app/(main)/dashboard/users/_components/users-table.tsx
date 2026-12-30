@@ -1,6 +1,6 @@
 "use client";
 
-import { useOptimistic } from "react";
+import { useMemo, useOptimistic } from "react";
 
 import type { ColumnDef } from "@tanstack/react-table";
 
@@ -15,6 +15,8 @@ import { ConfirmButton } from "../../_components/confirm-button";
 import { useAction } from "../../_components/use-action";
 import { changeRole, removeUser } from "./actions";
 import type { AppUser, UserRole } from "./data";
+import { type MailboxChoice, MailboxesDialog } from "./mailboxes-dialog";
+import { PasswordDialog } from "./password-dialog";
 import { ROLE_LABELS } from "./roles";
 
 type UserRow = AppUser & { isCurrentUser: boolean };
@@ -105,18 +107,55 @@ const columns: ColumnDef<DataTableFeatures, UserRow>[] = [
     enableSorting: false,
     // Nobody removes themselves.
     cell: ({ row }) => (
-      <div className="text-right">{!row.original.isCurrentUser && <RemoveButton user={row.original} />}</div>
+      <div className="flex justify-end gap-2">
+        <PasswordDialog user={row.original} />
+        {!row.original.isCurrentUser && <RemoveButton user={row.original} />}
+      </div>
     ),
   },
 ];
 
+/** What the Mailboxes column says of a person. An administrator always sees every mailbox. */
+const seen = (user: UserRow, mailboxes: MailboxChoice[]) => {
+  if (user.allMailboxes || user.role === "administrator") return "All mailboxes";
+  const names = mailboxes.filter(({ id }) => user.mailboxes.includes(id)).map(({ name }) => name);
+  return names.length > 0 ? names.join(", ") : "No mailbox";
+};
+
+/** Whose work each person sees, and for staff the dialog that changes it. */
+const mailboxesColumn = (mailboxes: MailboxChoice[]): ColumnDef<DataTableFeatures, UserRow> => ({
+  id: "mailboxes",
+  accessorFn: (user) => seen(user, mailboxes),
+  header: "Mailboxes",
+  enableSorting: false,
+  cell: ({ row, getValue }) => (
+    <div className="flex items-center gap-3">
+      <span>{getValue<string>()}</span>
+      {row.original.role === "staff" && <MailboxesDialog user={row.original} mailboxes={mailboxes} />}
+    </div>
+  ),
+});
+
 const getRowId = (user: UserRow) => user.id;
 const searchText = (user: UserRow) => [user.name, user.email, ROLE_LABELS[user.role]].join(" ");
 
-export function UsersTable({ users }: { users: UserRow[] }) {
+export function UsersTable({
+  users,
+  mailboxes,
+}: {
+  users: UserRow[];
+  /** Given when there are mailboxes to choose between: the table then says whose work each person sees. */
+  mailboxes?: MailboxChoice[];
+}) {
+  // After the role, before the last sign-in.
+  const shown = useMemo(
+    () => (mailboxes ? [...columns.slice(0, 2), mailboxesColumn(mailboxes), ...columns.slice(2)] : columns),
+    [mailboxes],
+  );
+
   return (
     <DataTable
-      columns={columns}
+      columns={shown}
       data={users}
       getRowId={getRowId}
       searchText={searchText}

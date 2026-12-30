@@ -1,5 +1,7 @@
 "use client";
 
+import { useMemo } from "react";
+
 import Link from "next/link";
 
 import type { ColumnDef } from "@tanstack/react-table";
@@ -65,10 +67,27 @@ const getRowId = (item: ReviewItem) => item.id;
 const searchText = (item: ReviewItem) =>
   [item.id, item.title, item.matter, item.person, item.reason, REVIEW_KINDS[item.kind].label].join(" ");
 
-export function ReviewTable({ items }: { items: ReviewItem[] }) {
+/** Whose an item is, for the queue of every mailbox. An item that names no mailbox is the default mailbox's. */
+const mailboxColumn = (names: Record<string, string>): ColumnDef<DataTableFeatures, ReviewItem> => ({
+  id: "mailbox",
+  accessorFn: (item) => (item.mailboxId ? (names[item.mailboxId] ?? "") : ""),
+  header: "Mailbox",
+  cell: ({ getValue }) => getValue<string>() || NONE,
+});
+
+export function ReviewTable({
+  items,
+  mailboxNames,
+}: {
+  items: ReviewItem[];
+  /** Given when the queue is of every mailbox: each item then says whose it is. */
+  mailboxNames?: Record<string, string>;
+}) {
+  const shown = useMemo(() => (mailboxNames ? [...columns, mailboxColumn(mailboxNames)] : columns), [mailboxNames]);
+
   return (
     <DataTable
-      columns={columns}
+      columns={shown}
       data={items}
       getRowId={getRowId}
       searchText={searchText}

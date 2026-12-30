@@ -20,23 +20,32 @@ const absent = "00000000-0000-4000-8000-000000000000"
 // forms is a request that is accepted, or refused only for the state of the record, for every
 // action with a body. An action that is added to routes.go with a body belongs here.
 var forms = map[string]string{
-	"POST /v1/sign-in/start":              `{"to":"/dashboard"}`,
-	"POST /v1/sign-in/finish":             `{"code":"c","state":"s","flow":"f"}`,
-	"POST /v1/review-items/{id}/decision": `{"action":"approve"}`,
-	"POST /v1/connections/finish":         `{"code":"c","state":"s","flow":"f"}`,
-	"POST /v1/connections":                `{"name":"Bank"}`,
-	"PUT /v1/connections/{id}/name":       `{"name":"Bank"}`,
-	"POST /v1/gmail-labels":               `{"mailbox":"closings@firm.example","label":"Email Replies"}`,
-	"PUT /v1/settings/ai":                 `{"provider":"local","endpoint":"http://ollama:11434/v1","model":"qwen","apiKey":"","timeoutSeconds":120,"contextTokens":16384,"concurrentJobs":1}`,
-	"POST /v1/settings/ai/models":         `{"provider":"local","endpoint":"http://ollama:11434/v1","apiKey":""}`,
-	"POST /v1/settings/ai/check":          `{"provider":"local","endpoint":"http://ollama:11434/v1","model":"qwen","apiKey":"","timeoutSeconds":120,"contextTokens":16384,"concurrentJobs":1}`,
-	"PUT /v1/settings/clio":               `{"dead":"DEAD","attorneyRoles":["Seller Attorney"],"gmailPollSeconds":60}`,
-	"PUT /v1/settings/business-hours":     `{"timezone":"America/Chicago","opensAt":"08:00","closesAt":"18:00","days":["mon"]}`,
-	"PUT /v1/settings/email-format":       `{"signOffLine":"Example Law","footer":"","followUpTaskRule":"follow up"}`,
-	"PUT /v1/settings/sending":            `{"reminders":false,"answers":false}`,
-	"POST /v1/instructions":               `{"text":"Be brief."}`,
-	"POST /v1/users":                      `{"name":"Jo","email":"jo@firm.example","role":"staff"}`,
-	"PUT /v1/users/{id}/role":             `{"role":"administrator"}`,
+	"POST /v1/sign-in/start":               `{"to":"/dashboard"}`,
+	"POST /v1/sign-in/finish":              `{"code":"c","state":"s","flow":"f"}`,
+	"POST /v1/review-items/{id}/decision":  `{"action":"approve"}`,
+	"POST /v1/conversations/{id}/decision": `{"action":"reviewed"}`,
+	"POST /v1/conversations/{id}/context":  `{"conversations":["00000000-0000-4000-8000-000000000000"]}`,
+	"POST /v1/conversations/{id}/new-thread": `{"conversations":["00000000-0000-4000-8000-000000000000"],"to":["dana@pike-law.example"],"cc":[],
+		"subject":"One conversation","text":"Dear Counsel,","mailboxId":"00000000-0000-4000-8000-000000000000"}`,
+	"POST /v1/connections/finish":      `{"code":"c","state":"s","flow":"f"}`,
+	"POST /v1/connections":             `{"name":"Bank"}`,
+	"PUT /v1/connections/{id}/name":    `{"name":"Bank"}`,
+	"PUT /v1/connections/{id}/matters": `{"fields":["BANK CLOSING"]}`,
+	"PUT /v1/connections/{id}/sending": `{"reminders":false,"answers":false}`,
+	"POST /v1/gmail-labels":            `{"mailbox":"closings@firm.example","label":"Email Replies"}`,
+	"PUT /v1/settings/ai":              `{"provider":"local","endpoint":"http://ollama:11434/v1","model":"qwen","apiKey":"","timeoutSeconds":120,"contextTokens":16384,"concurrentJobs":1}`,
+	"POST /v1/settings/ai/models":      `{"provider":"local","endpoint":"http://ollama:11434/v1","apiKey":""}`,
+	"POST /v1/settings/ai/check":       `{"provider":"local","endpoint":"http://ollama:11434/v1","model":"qwen","apiKey":"","timeoutSeconds":120,"contextTokens":16384,"concurrentJobs":1}`,
+	"PUT /v1/settings/clio":            `{"dead":"DEAD","attorneyRoles":["Seller Attorney"],"gmailPollSeconds":60}`,
+	"PUT /v1/settings/business-hours":  `{"timezone":"America/Chicago","opensAt":"08:00","closesAt":"18:00","days":["mon"]}`,
+	"PUT /v1/settings/email-format":    `{"signOffLine":"Example Law","footer":"","followUpTaskRule":"follow up","reminderDays":3}`,
+	"POST /v1/instructions":            `{"text":"Be brief."}`,
+	"POST /v1/users":                   `{"name":"Jo","email":"jo@firm.example","role":"staff"}`,
+	"PUT /v1/users/{id}/role":          `{"role":"administrator"}`,
+	"PUT /v1/users/{id}/password":      `{"password":"a-long-password"}`,
+	"PUT /v1/me/password":              `{"current":"a-long-password","password":"another-long-one"}`,
+	"POST /v1/sign-in/password":        `{"email":"jo@firm.example","password":"a-long-password","to":"/dashboard"}`,
+	"PUT /v1/users/{id}/mailboxes":     `{"all":true,"mailboxes":[]}`,
 }
 
 // An id of another firm gets the same answer, to the letter, as an id that nobody has. Anything
@@ -66,6 +75,8 @@ func TestAnotherFirmsIdLooksLikeNoId(t *testing.T) {
 		switch {
 		case strings.HasPrefix(path, "/v1/review-items/"):
 			theirs, nobodys = o.change, "R-999999"
+		case strings.HasPrefix(path, "/v1/conversations/"):
+			theirs, nobodys = o.matterID, absent
 		case strings.HasPrefix(path, "/v1/connections/"):
 			theirs, nobodys = bank, absent
 		case strings.HasPrefix(path, "/v1/users/"):
@@ -128,6 +139,8 @@ func TestEveryActionRefusesABodyItCannotRead(t *testing.T) {
 		id := o.StaffID
 		if strings.HasPrefix(path, "/v1/review-items") {
 			id = o.change
+		} else if strings.HasPrefix(path, "/v1/conversations") {
+			id = o.matterID
 		} else if strings.HasPrefix(path, "/v1/connections") {
 			id = o.MailboxID
 		}
@@ -156,18 +169,23 @@ func TestAnEmptyFormNamesEveryMissingField(t *testing.T) {
 	for _, c := range []struct{ method, path, fields string }{
 		{"POST", "/v1/users", "email name role"},
 		{"PUT", "/v1/users/" + s.StaffID + "/role", "role"},
+		{"PUT", "/v1/users/" + s.StaffID + "/mailboxes", "all mailboxes"},
 		{"PUT", "/v1/settings/ai", "concurrentJobs contextTokens model provider timeoutSeconds"},
 		{"POST", "/v1/settings/ai/check", "concurrentJobs contextTokens model provider timeoutSeconds"},
 		{"POST", "/v1/settings/ai/models", "provider"},
 		{"PUT", "/v1/settings/business-hours", "closesAt days opensAt timezone"},
-		{"PUT", "/v1/settings/email-format", "followUpTaskRule signOffLine"},
-		{"PUT", "/v1/settings/sending", "answers reminders"},
+		{"PUT", "/v1/settings/email-format", "followUpTaskRule reminderDays signOffLine"},
 		{"PUT", "/v1/settings/clio", "attorneyRoles gmailPollSeconds"},
 		{"POST", "/v1/instructions", "text"},
 		{"POST", "/v1/connections", "name"},
 		{"PUT", "/v1/connections/" + s.MailboxID + "/name", "name"},
+		{"PUT", "/v1/connections/" + s.MailboxID + "/matters", "fields"},
+		{"PUT", "/v1/connections/" + s.MailboxID + "/sending", "answers reminders"},
 		{"POST", "/v1/gmail-labels", "label"},
 		{"POST", "/v1/review-items/" + s.change + "/decision", "action"},
+		{"POST", "/v1/conversations/" + s.matterID + "/decision", "action"},
+		{"POST", "/v1/conversations/" + s.matterID + "/context", "conversations"},
+		{"POST", "/v1/conversations/" + s.matterID + "/new-thread", "conversations mailboxId subject text to"},
 	} {
 		t.Run(c.method+" "+c.path, func(t *testing.T) {
 			status, answer := s.call(t, testkit.AdminEmail, c.method, c.path, "{}")

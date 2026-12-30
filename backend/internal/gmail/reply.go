@@ -47,13 +47,42 @@ func buildReply(replyTo core.Message, to, cc []core.Address, body string) (*gmai
 	}
 	references = append(references, parentID)
 
-	toLine, err := writeAddresses(to)
+	raw, err := rawMessage(to, cc, subject, [][2]string{{"In-Reply-To", parentID}, {"References", strings.Join(references, "\r\n ")}}, body)
 	if err != nil {
 		return nil, err
 	}
-	ccLine, err := writeAddresses(cc)
+	return &gmailapi.Message{ThreadId: replyTo.ThreadID, Raw: raw}, nil
+}
+
+// buildNew writes the message of a draft that begins a new conversation: it has no thread and
+// no reply headers, so Gmail starts a conversation of its own for it.
+func buildNew(to, cc []core.Address, subject, body string) (*gmailapi.Message, error) {
+	subject = strings.TrimSpace(subject)
+	switch {
+	case subject == "":
+		return nil, errors.New("a new conversation needs a subject")
+	case strings.ContainsAny(subject, "\r\n\x00"):
+		return nil, errors.New("the subject contains a line break")
+	case len(to) == 0:
+		return nil, errors.New("a new conversation needs at least one recipient")
+	}
+	raw, err := rawMessage(to, cc, subject, nil, body)
 	if err != nil {
 		return nil, err
+	}
+	return &gmailapi.Message{Raw: raw}, nil
+}
+
+// rawMessage writes a plain-text email as Gmail takes it. From, Date and Message-ID are left
+// to Gmail. headers come after the subject, each as a name and a value.
+func rawMessage(to, cc []core.Address, subject string, headers [][2]string, body string) (string, error) {
+	toLine, err := writeAddresses(to)
+	if err != nil {
+		return "", err
+	}
+	ccLine, err := writeAddresses(cc)
+	if err != nil {
+		return "", err
 	}
 
 	var raw bytes.Buffer
@@ -63,8 +92,9 @@ func buildReply(replyTo core.Message, to, cc []core.Address, body string) (*gmai
 		write("Cc", ccLine)
 	}
 	write("Subject", encodeWords(subject))
-	write("In-Reply-To", parentID)
-	write("References", strings.Join(references, "\r\n "))
+	for _, h := range headers {
+		write(h[0], h[1])
+	}
 	write("MIME-Version", "1.0")
 	write("Content-Type", `text/plain; charset="UTF-8"`)
 	write("Content-Transfer-Encoding", "quoted-printable")
@@ -72,12 +102,12 @@ func buildReply(replyTo core.Message, to, cc []core.Address, body string) (*gmai
 	// Quoted-printable keeps lines short and turns every line ending into CRLF.
 	encoder := quotedprintable.NewWriter(&raw)
 	if _, err := encoder.Write([]byte(strings.ToValidUTF8(body, "\uFFFD"))); err != nil {
-		return nil, err
+		return "", err
 	}
 	if err := encoder.Close(); err != nil {
-		return nil, err
+		return "", err
 	}
-	return &gmailapi.Message{ThreadId: replyTo.ThreadID, Raw: base64.URLEncoding.EncodeToString(raw.Bytes())}, nil
+	return base64.URLEncoding.EncodeToString(raw.Bytes()), nil
 }
 
 func writeAddresses(list []core.Address) (string, error) {
