@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, use } from "react";
+import { type MouseEvent, Suspense, use } from "react";
 
 import Link from "next/link";
 
@@ -15,6 +15,7 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  useSidebar,
 } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { APP_CONFIG } from "@/config/app-config";
@@ -50,12 +51,18 @@ export function AppSidebar({
     })),
   );
 
+  // On a phone the menu lies over the page: it closes when one of its links is followed.
+  const { setOpenMobile } = useSidebar();
+  const closeOnLink = ({ target }: MouseEvent) => {
+    if (target instanceof Element && target.closest("a")) setOpenMobile(false);
+  };
+
   const variant = isSynced ? sidebarVariant : props.variant;
   const collapsible = isSynced ? sidebarCollapsible : props.collapsible;
 
   return (
     <Sidebar {...props} variant={variant} collapsible={collapsible}>
-      <SidebarHeader>
+      <SidebarHeader onClick={closeOnLink}>
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton asChild>
@@ -70,7 +77,7 @@ export function AppSidebar({
           <MailboxSwitcher mailboxes={mailboxes} active={mailbox} me={me} />
         </Suspense>
       </SidebarHeader>
-      <SidebarContent>
+      <SidebarContent onClick={closeOnLink}>
         <Suspense fallback={<NavMain items={visibleItems(undefined)} />}>
           <RoleNav me={me} />
         </Suspense>

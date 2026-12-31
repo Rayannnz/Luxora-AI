@@ -178,6 +178,7 @@ func (w *collectWorker) collect(ctx context.Context, firm core.Firm, r run) (col
 	// taken from what an earlier check of the day read. That is one request for each such matter.
 	noConversation := map[string]bool{}
 	var mailboxes []rules.Mailbox
+	var custom map[string]store.TaskReminder
 	err = w.inFirm(ctx, firm.ID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, "select provider_matter_id from follow_up_groups where daily_run_id = $1 and provider_thread_id is null", r.id)
 		if err != nil {
@@ -190,7 +191,10 @@ func (w *collectWorker) collect(ctx context.Context, firm core.Firm, r run) (col
 		if err != nil {
 			return err
 		}
-		mailboxes, err = firmMailboxes(ctx, tx)
+		if mailboxes, err = firmMailboxes(ctx, tx); err != nil {
+			return err
+		}
+		custom, err = store.TaskReminders(ctx, tx, taskIDs(followUps))
 		return err
 	})
 	if err != nil {
@@ -216,6 +220,15 @@ func (w *collectWorker) collect(ctx context.Context, firm core.Firm, r run) (col
 		var unclear *rules.ReviewError
 		if errors.As(routeErr, &unclear) {
 			c.manual(t, matter, mailbox, "missing_clio_data", unclearMailbox, unclear.Reason)
+			continue
+		}
+		// Left out until its day, as a task that is not due yet is.
+		if r := custom[t.ProviderID]; r.Waits(today) {
+			c.report.Counts.FollowUpsSkipped++
+			share(&c.report, mailbox).Counts.FollowUpsSkipped++
+			c.problems = append(c.problems, problem{taskID: t.ProviderID, exception: core.ReportException{
+				Kind: customReminder, Matter: matterLabel(matter), Task: oneLine(t.Name), MailboxID: mailbox,
+				Detail: "Waits for the custom reminder of " + shortDate(r.On) + ", set by " + oneLine(r.SetBy) + "."}})
 			continue
 		}
 		// With no default mailbox (rules.ErrNoDefaultMailbox) the follow-up is kept without one,
@@ -287,6 +300,17 @@ func (w *collectWorker) contacts(ctx context.Context, client clio.Client, firmID
 		}
 		return store.SaveContacts(ctx, tx, id, contacts)
 	})
+}
+
+// customReminder is the report's kind of line for a task that waits for the day staff chose.
+const customReminder = "custom_reminder"
+
+func taskIDs(tasks []core.Task) []string {
+	ids := make([]string, len(tasks))
+	for i, t := range tasks {
+		ids[i] = t.ProviderID
+	}
+	return ids
 }
 
 const unclearMailbox = "It is unclear which mailbox handles a follow-up task"
@@ -411,6 +435,13 @@ func (w *collectWorker) save(ctx context.Context, firmID, runID string, c collec
 				}
 			}
 			c.report.Exceptions = append(c.report.Exceptions, p.exception)
+			if p.exception.Kind == customReminder {
+				// What asks for a person's work, such as an email nobody has looked at, still stands.
+				if err := withdrawCall(ctx, tx, runID, p.taskID, w.Clock.Now()); err != nil {
+					return err
+				}
+				continue
+			}
 			// This task does not reach a look of its own, so what earlier looks asked about
 			// it no longer stands: for example "no conversation" for a matter now marked dead.
 			keep := []string{}
@@ -457,10 +488,7 @@ func (w *collectWorker) save(ctx context.Context, firmID, runID string, c collec
 // its last look failed. It returns our id of the group. mailboxID is our id of the mailbox the
 // matter is followed up from, or "".
 func queueGroup(ctx context.Context, tx pgx.Tx, firmID, runID string, g rules.FollowUpGroup, matter core.Matter, mailboxID string, callAfter int) (string, error) {
-	taskIDs := make([]string, len(g.Tasks))
-	for i, t := range g.Tasks {
-		taskIDs[i] = t.ProviderID
-	}
+	taskIDs := taskIDs(g.Tasks)
 	person, err := json.Marshal(g.Person)
 	if err != nil {
 		return "", err

@@ -64,6 +64,7 @@ func forgetMailbox(ctx context.Context, tx pgx.Tx, id string) (n forgotten, err 
 		`update matter_conversations set context_state = 'none', context_text = '', context_open = '[]', context_model = '',
 			context_problem = '', context_threads = '{}', updated_at = now()
 		where context_threads && array(select id::text from matter_threads where integration_id = $1)`,
+		// The files that wait for a draft go with the request (migration 0870).
 		`update matter_conversations set new_mailbox_id = null, new_subject = '', new_text = '', new_to = '[]', new_cc = '[]',
 			new_threads = '{}', new_draft_id = null, new_thread_id = null, new_problem = '', new_requested_by = null,
 			new_requested_at = null, updated_at = now(),
@@ -127,8 +128,8 @@ func forgetInReports(ctx context.Context, tx pgx.Tx, mailboxID string) error {
 // program's role may not delete from it.
 var resetClears = []string{
 	"action_executions", "ai_calls", "approvals", "review_items", "email_task_matches", "email_messages",
-	"reminder_events", "off_topic_replies", "follow_up_groups", "daily_runs", "matter_conversations", "matter_threads",
-	"clio_tasks", "matter_contacts", "matter_custom_fields", "matters", "audit_events",
+	"reminder_events", "off_topic_replies", "follow_up_groups", "daily_runs", "new_thread_files", "matter_conversations", "matter_threads", "email_threads",
+	"task_reminders", "clio_tasks", "matter_contacts", "matter_custom_fields", "matters", "audit_events",
 }
 
 // resetKeeps lists the tables that a reset leaves alone: who may sign in, what the firm set, and
@@ -137,6 +138,8 @@ var resetClears = []string{
 // for a new table until someone has decided.
 var resetKeeps = []string{
 	"users", "sessions", "user_mailboxes", "integrations", "gmail_labels", "instruction_versions", "ai_evaluations", "ai_leases",
+	"bank_files",       // staff typed them in, and nothing could bring them back
+	"watched_contacts", // the priority, VIP and lead lists are the firm's own settings
 }
 
 // resetJobs are the kinds of job that name a row a reset deletes. The others (the checks of
@@ -147,7 +150,8 @@ var resetJobs = []string{
 }
 
 // resetData deletes the firm's work: what the system read, worked out and did, and the audit
-// log. Users, settings and connections stay. Sending is switched off for every mailbox, because
+// log. Users, settings, connections, the contact lists and the bank closing files stay. Sending is
+// switched off for every mailbox, because
 // the system no longer knows which reminders it already wrote and will write them again: as
 // drafts they cannot reach anyone a second time.
 func (s *Server) resetData(r *http.Request) error {
@@ -188,7 +192,7 @@ func (s *Server) resetData(r *http.Request) error {
 			user.FirmID, resetJobs); err != nil {
 			return err
 		}
-		summary := fmt.Sprintf("The firm's data was reset: %s, %s, %s, %s and %s were deleted, with the reports, follow-ups and conversations. Users, settings and connections were kept.",
+		summary := fmt.Sprintf("The firm's data was reset: %s, %s, %s, %s and %s were deleted, with the reports, follow-ups and conversations. Users, settings, connections, the contact lists and the bank closing files were kept.",
 			plural(int(items), "review item"), plural(int(emails), "email"), plural(int(tasks), "Clio task"),
 			plural(int(matters), "matter"), plural(int(records), "audit record"))
 		if off.RowsAffected() > 0 {

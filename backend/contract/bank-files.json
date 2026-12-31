@@ -1,0 +1,38 @@
+[
+  {
+    "id": "5b0f6c1e-2d0a-4c57-9a35-0f6f3c1f7a01",
+    "status": "Active",
+    "clioNumber": "C - 10421",
+    "receivedOn": "2026-12-07",
+    "propertyAddress": "14 Example Street, Springfield, NY 10001",
+    "client": "Dana Delgado",
+    "lender": "First Example Bank",
+    "referredBy": "Pat Quill",
+    "fileCategory": "Refinance",
+    "issues": "Payoff letter is missing.",
+    "titleCtc": "2026-12-18",
+    "lenderCtc": "Waiting for the appraisal",
+    "closedOn": null,
+    "remarks": "",
+    "version": 1,
+    "monthYear": null
+  },
+  {
+    "id": "5b0f6c1e-2d0a-4c57-9a35-0f6f3c1f7a02",
+    "status": "Closed",
+    "clioNumber": "",
+    "receivedOn": null,
+    "propertyAddress": "9 Sample Avenue, Springfield, NY 10002",
+    "client": "",
+    "lender": "",
+    "referredBy": "",
+    "fileCategory": "",
+    "issues": "",
+    "titleCtc": "",
+    "lenderCtc": "",
+    "closedOn": "2026-12-15",
+    "remarks": "An old file.",
+    "version": 3,
+    "monthYear": "2026-12"
+  }
+]

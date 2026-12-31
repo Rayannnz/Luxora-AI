@@ -114,6 +114,7 @@ All paths are under [`backend/internal/`](backend/internal/) unless they say oth
 | `evaluation` | The AI evaluation that an administrator starts in Settings. |
 | `alerts` | Alerts for administrators. |
 | `conversations` | Which email conversations belong to each matter, and who is in them (PRD FR-17). |
+| `inbox` | What the email dashboard and the email replies show (PRD FR-18, FR-19): for each conversation of a mailbox, who wrote last, whether it is unread, and what the firm did after it. Fed by the Gmail check. It only reads. |
 | `drafts` | Creates one labelled reply draft. `followup` and `replies` both use it. |
 
 **API and wiring**
@@ -147,6 +148,8 @@ All paths are under [`backend/internal/`](backend/internal/) unless they say oth
 | A feature | Core, rules, connectors, `connect`, `store`, `ledger`, `drafts`. Not another feature. |
 | `api` | Core, rules, connectors, `auth`, and the features `review` and `evaluation`. |
 | `app` | Every feature. |
+
+Two features have no package of their own, because they are screens over one table or over Clio and run no job: the bank closing files (`api/bankfiles.go`, PRD FR-20) and the Matters and Tasks screens (`api/clioviews.go` with `clio/lists.go`, PRD FR-21). `api` also imports `inbox` for its two numbers, the response time and the window.
 
 There is one exception today: `replies` imports `review` for the type `review.Match`. When a feature must start another feature's job, it takes a function in its `Deps`. `app.go` fills that function in. `OnNewMessage` in [`sync/sync.go`](backend/internal/sync/sync.go) is an example.
 
@@ -187,6 +190,8 @@ The schema is in [`backend/migrations/`](backend/migrations/). The files run in 
 | `email_messages` | One row for each incoming message: ids, sender, subject, state. No body. |
 | `email_task_matches` | Which matter and task an email belongs to, and why. |
 | `matter_threads` | One row for each conversation in a mailbox that belongs to a matter: how we know, who is in it and when. No email text. |
+| `email_threads` | One row for each conversation that the check of a mailbox has read: the last email the firm did not send, whether it is unread, the firm's last email and who sent it, whether a draft waits. No email text. The email dashboard and the email replies read it. |
+| `watched_contacts` | The firm's three lists of contacts: priority contacts, VIP clients, and the addresses new client leads come from. A priority contact and a VIP client are contacts of Clio's address book, with a row for each email address Clio has for one; every client of Clio with an address is a priority contact by itself (`automatic`). A lead source is typed ([DECISIONS.md](DECISIONS.md) 16.6). |
 | `matter_conversations` | What a person decided about a matter's conversations: reviewed, kept separate, and since when. Also the context the AI wrote about them (the one summary of email text in the database), and the one new conversation a person asked for: mailbox, subject, recipients, and Gmail's ids of its draft. |
 
 **Follow-ups**
@@ -197,6 +202,14 @@ The schema is in [`backend/migrations/`](backend/migrations/). The files run in 
 | `follow_up_groups` | One person on one matter on one day: state, conversation, draft, part of the report. |
 | `reminder_events` | The history of requests, reminders, replies and call tasks. |
 | `off_topic_replies` | Replies that were judged not to be about the request. |
+
+**Kept by hand**
+
+| Table | Holds |
+|---|---|
+| `bank_files` | The firm's bank closing files, which staff type in and change: status, addresses, names, dates, notes, and a version that counts the saves. Nothing ties a row to Clio or Gmail. A reset of the firm's data keeps them. |
+| `task_reminders` | The custom reminder of one follow-up task: Clio's id of the task, the day staff chose, who set it, and the day its reminder was written. Until that day the follow-up monitor leaves the task alone ([DECISIONS.md](DECISIONS.md) 2.17). A reset of the firm's data clears it. |
+| `new_thread_files` | The files a person attached to the one new conversation of a matter, encrypted, from the request until its draft exists in Gmail or the request ends. A trigger on `matter_conversations` deletes them ([DECISIONS.md](DECISIONS.md) 15.8). The only content of an email that is kept, and never for long. |
 
 **People's decisions and actions**
 
@@ -249,6 +262,7 @@ The queue is River. It lives in the same PostgreSQL. A job is added in the same 
 | `gmail_check` | default | The tick, at any hour, when the mailbox's interval has passed | Records new messages of one mailbox. Checks the two labels once an hour. |
 | `clio_refresh` | default | The tick, in business hours, every 15 minutes | Updates our copy of open tasks and their matters. |
 | `clio_contacts` | default | `clio_refresh` | Updates the contacts of matters with open tasks, ten matters at a time, once a day for each matter. |
+| `clio_clients` | default | `clio_refresh` | Reads Clio's address book: makes the priority contacts equal to Clio's clients with an email address, and has a contact that staff took from Clio say what Clio says now ([DECISIONS.md](DECISIONS.md) 16.6). All or nothing. |
 | `followup_collect` | default | The tick through `followup.Check`, in business hours, every 15 minutes | Compares the due follow-up tasks with Clio. Queues each follow-up that needs a look. |
 | `followup_group` | ai | `followup_collect`, a new email in the conversation, an approved call task that was created, or the tick for a follow-up that waits without a job | Looks at one follow-up: drafts, proposes, reports or asks a person. A look that arriving mail asks for keeps two minutes from the last one. |
 | `email_reply` | ai | A new email, or a person's choice of its matter | Answers one incoming email with a draft, or asks a person. |
@@ -486,6 +500,12 @@ The web app is Next.js with React. **The browser never calls the API.** Every re
 | `_components/data.ts` | The schemas, the types and the function that reads. Server only. |
 | `_components/actions.ts` | The Server Actions. |
 | `_components/failed-jobs-table.tsx` | The table, a Client Component. |
+
+**The screens** are in four groups of the menu. Workspace: Dashboard (`overview/`, the first screen), Matters, Email Replies, Tasks, Bank Closing Status. Email operations: Staff Responders, Priority Contacts, VIP Clients, New Client Leads, which are one page with another list (`_components/email/email-category-page.tsx`). Automation: Daily report, Review, Conversations. Administration: Connections, Settings, Users, Audit log, Failed jobs.
+
+- The email screens read `GET /v1/email-alerts` again every 15 seconds. The worker asks Gmail about once a minute.
+- Matters and Tasks are rendered on the server from what Clio answers for the address's search, filter, sorting and page.
+- Bank Closing Status gets every file in one answer and filters, sorts and pages in the browser.
 
 The navigation is in [`web/src/navigation/sidebar/sidebar-items.ts`](web/src/navigation/sidebar/sidebar-items.ts). Hiding a screen there is only for convenience. The API decides what a person may see.
 

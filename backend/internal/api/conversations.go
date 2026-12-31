@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -660,7 +661,7 @@ func (s *Server) askForContext(r *http.Request) error {
 	})
 }
 
-// Limits of the one email a person writes for a new conversation.
+// Limits of the one email a person writes for a new conversation. Characters count, not bytes.
 const (
 	maxSubjectLength = 200
 	maxOpeningLength = 4000
@@ -682,21 +683,25 @@ func (s *Server) startNewThread(r *http.Request) error {
 		Text          string   `json:"text"`
 		MailboxID     string   `json:"mailboxId"`
 	}
-	if err := readBody(r, &body); err != nil {
+	files, refused, err := readWithFiles(r, &body)
+	if err != nil {
 		return err
 	}
 	subject, text := strings.TrimSpace(body.Subject), strings.TrimSpace(body.Text)
 	fields := map[string]string{}
+	if refused != "" {
+		fields["files"] = refused
+	}
 	switch {
 	case subject == "":
 		fields["subject"] = "Enter a subject."
-	case len(subject) > maxSubjectLength || strings.ContainsAny(subject, "\r\n\x00"):
+	case utf8.RuneCountInString(subject) > maxSubjectLength || strings.ContainsAny(subject, "\r\n\x00"):
 		fields["subject"] = fmt.Sprintf("Use one line of at most %d characters.", maxSubjectLength)
 	}
 	switch {
 	case text == "":
 		fields["text"] = "Enter the text of the email."
-	case len(text) > maxOpeningLength || strings.ContainsRune(text, 0):
+	case utf8.RuneCountInString(text) > maxOpeningLength || strings.ContainsRune(text, 0):
 		fields["text"] = fmt.Sprintf("Use at most %d characters.", maxOpeningLength)
 	}
 	if len(body.To) == 0 {
@@ -801,13 +806,16 @@ func (s *Server) startNewThread(r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		if err := conversations.SaveFiles(ctx, tx, s.Box, user.FirmID, matterID, files); err != nil {
+			return err
+		}
 		if _, err := queue.Insert(ctx, tx, conversations.NewThreadArgs{FirmID: user.FirmID, MatterID: matterID}, nil); err != nil {
 			return err
 		}
 		return audit.Record(ctx, tx, audit.Event{ActorID: user.ID, ActorName: user.Name, Type: "conversation.new_requested",
 			ResourceType: "matter", ResourceID: matterID,
-			Summary: fmt.Sprintf("One new conversation was asked for matter %s, in place of %s, to %s, as a draft in the mailbox %s.",
+			Summary: fmt.Sprintf("One new conversation was asked for matter %s, in place of %s, to %s, as a draft in the mailbox %s%s.",
 				cmp.Or(oneLine(view.matter.Matter.DisplayNumber), "without a number"), plural(len(threads), "conversation"),
-				plural(len(to)+len(cc), "recipient"), mailbox)})
+				plural(len(to)+len(cc), "recipient"), mailbox, named(files))})
 	})
 }

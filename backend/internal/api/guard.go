@@ -31,7 +31,9 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		// A page can send a form or plain text to another site without asking it first, but not JSON.
 		// The length is -1 when it is not known.
 		if r.ContentLength != 0 {
-			if kind, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || kind != "application/json" {
+			// Nor can it set a header of its own, and that is what lets a form with files through.
+			kind, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if withFiles := kind == formWithFiles && r.Header.Get(filesHeader) != ""; err != nil || kind != "application/json" && !withFiles {
 				writeError(w, http.StatusUnsupportedMediaType, "not_json", "The request could not be read. Reload the page and try again.")
 				return
 			}
@@ -39,6 +41,13 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+// A request with files is a form (multipart/form-data), which any page could send. The web app's
+// server adds this header to it, and a browser asks the API's leave before it lets a page do so.
+const (
+	formWithFiles = "multipart/form-data"
+	filesHeader   = "X-Lexora-Files"
+)
 
 func hostName(host string) string {
 	if name, _, err := net.SplitHostPort(host); err == nil {

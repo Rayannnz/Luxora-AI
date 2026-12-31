@@ -41,7 +41,7 @@
 //
 // # Where it guesses
 //
-// due_at_to includes the date itself; related contacts of an unknown matter are an empty
+// due_at_to includes the date itself; a record without a value comes last in every order; related contacts of an unknown matter are an empty
 // list. An unsupported path, parameter, order or field is refused, so a request that this
 // package does not understand fails a test instead of passing by accident.
 package cliofake
@@ -110,10 +110,13 @@ type Server struct {
 	lastID        int64
 	version       int
 	tasks         map[int64]core.Task
-	assigneeTypes map[int64]string // by task, when not "User"
+	assigneeTypes map[int64]string    // by task, when not "User"
+	created       map[int64]time.Time // when a task was first added, by task
 	matters       map[int64]matter
 	contacts      map[int64][]core.Contact // by matter
 	clients       map[int64]core.Contact   // the client of a matter, by matter
+	directory     map[int64]core.Contact   // contacts of the address book that no matter names, by contact
+	addresses     map[int64][]string       // the email addresses of a contact beside its main one, by contact
 	notes         map[int64]note
 	fieldIDs      map[string]int64            // custom field name to id
 	options       map[string]map[string]int64 // picklist field name to its options, label to id
@@ -135,6 +138,16 @@ type Server struct {
 type matter struct {
 	core.Matter
 	picklists []string
+	details   MatterDetails
+}
+
+// MatterDetails is what core.Matter does not hold: the lists on the screens show it.
+type MatterDetails struct {
+	ResponsibleAttorney string
+	PracticeArea        string
+	Opened              *core.Date
+	Pending             *core.Date
+	Closed              *core.Date
 }
 
 type note struct {
@@ -145,8 +158,9 @@ type note struct {
 func New(clock core.Clock) *Server {
 	return &Server{
 		clock: clock, lastID: 1000,
-		tasks: map[int64]core.Task{}, assigneeTypes: map[int64]string{}, matters: map[int64]matter{},
+		tasks: map[int64]core.Task{}, assigneeTypes: map[int64]string{}, created: map[int64]time.Time{}, matters: map[int64]matter{},
 		contacts: map[int64][]core.Contact{}, notes: map[int64]note{}, clients: map[int64]core.Contact{},
+		directory: map[int64]core.Contact{}, addresses: map[int64][]string{},
 		fieldIDs: map[string]int64{}, options: map[string]map[string]int64{},
 	}
 }
@@ -169,6 +183,9 @@ func (s *Server) putTask(t core.Task) string {
 	t.Priority = cmp.Or(t.Priority, "Normal")
 	s.stamp(&t.ETag, &t.UpdatedAt)
 	s.tasks[id] = t
+	if _, known := s.created[id]; !known {
+		s.created[id] = s.clock.Now().UTC()
+	}
 	return t.ProviderID
 }
 
@@ -206,8 +223,22 @@ func (s *Server) AddMatter(m core.Matter, picklistFields ...string) string {
 			}
 		}
 	}
-	s.matters[id] = matter{m, slices.Clone(picklistFields)}
+	details := s.matters[id].details // a matter that is replaced keeps them
+	if _, known := s.matters[id]; !known {
+		today := core.On(s.clock.Now(), time.UTC)
+		details.Opened = &today // Clio notes the day a matter is opened
+	}
+	s.matters[id] = matter{m, slices.Clone(picklistFields), details}
 	return m.ProviderID
+}
+
+// SetMatterDetails sets the attorney, the practice area and the dates of a matter that was added.
+func (s *Server) SetMatterDetails(matterID string, d MatterDetails) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.matters[number(matterID)]
+	m.details = d
+	s.matters[number(matterID)] = m
 }
 
 // SetClient makes a contact the client of a matter. As in Clio, the client is part of the
@@ -228,6 +259,30 @@ func (s *Server) AddRelatedContact(matterID string, c core.Contact) string {
 	m := number(matterID)
 	s.contacts[m] = append(s.contacts[m], c)
 	return c.ProviderID
+}
+
+// AddContact adds a contact to the address book without relating it to a matter, or replaces
+// the one with the same id. IsClient says whether Clio counts it as a client.
+func (s *Server) AddContact(c core.Contact) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.id(&c.ProviderID)
+	s.directory[number(c.ProviderID)] = c
+	return c.ProviderID
+}
+
+// RemoveContact takes a contact out of the address book.
+func (s *Server) RemoveContact(contactID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.directory, number(contactID))
+}
+
+// SetMoreEmails gives a contact email addresses beside its main one.
+func (s *Server) SetMoreEmails(contactID string, addresses ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.addresses[number(contactID)] = addresses
 }
 
 // AddNote adds or replaces a note on a matter.
@@ -461,23 +516,18 @@ func (s *Server) route(h http.Header, r *http.Request) (any, *problem) {
 	case path == "notes":
 		return s.listNotes(r, q)
 	case path == "contacts":
-		// Only asked to learn whether contacts may be read. The product reads them by matter.
-		if p := allow(q); p != nil {
-			return nil, p
-		}
-		var out []record
-		for _, id := range sortedKeys(s.contacts) {
-			for _, c := range s.contacts[id] {
-				out = append(out, record{"id": number(c.ProviderID), "name": c.Name})
-			}
-		}
-		return page(r, q, out, "id(asc)")
+		return s.listContacts(r, q)
 	case path == "custom_fields":
 		return s.listPicklists(r, q)
 	case len(parts) == 2 && parts[0] == "tasks":
 		id, err := strconv.ParseInt(parts[1], 10, 64)
 		if t, found := s.tasks[id]; err == nil && found {
 			return one(h, s.taskRecord(id, t), q)
+		}
+	case len(parts) == 2 && parts[0] == "matters":
+		id, err := strconv.ParseInt(parts[1], 10, 64)
+		if m, found := s.matters[id]; err == nil && found {
+			return one(h, s.matterRecord(id, m), q)
 		}
 	case len(parts) == 3 && parts[0] == "matters" && parts[2] == "related_contacts":
 		id, err := strconv.ParseInt(parts[1], 10, 64)
@@ -497,9 +547,62 @@ func (s *Server) route(h http.Header, r *http.Request) (any, *problem) {
 	return nil, notFound
 }
 
-func (s *Server) listTasks(r *http.Request, q url.Values) (any, *problem) {
-	if p := allow(q, "complete", "due_at_to", "due_at_present", "matter_id"); p != nil {
+// listContacts is the address book: every contact once, whether a matter names it as its client,
+// relates it, or neither. A contact is a client when a matter has it as its client, or when it
+// was added as one.
+func (s *Server) listContacts(r *http.Request, q url.Values) (any, *problem) {
+	if p := allow(q, "client_only", "email_only", "query", "ids[]"); p != nil {
 		return nil, p
+	}
+	book := map[int64]core.Contact{}
+	for _, id := range sortedKeys(s.contacts) {
+		for _, c := range s.contacts[id] {
+			c.IsClient = false // of that matter, which is not what the address book says
+			book[number(c.ProviderID)] = c
+		}
+	}
+	for id, c := range s.directory {
+		book[id] = c
+	}
+	for _, c := range s.clients {
+		c.IsClient = true
+		book[number(c.ProviderID)] = c
+	}
+	var out []record
+	for _, id := range sortedKeys(book) {
+		c := book[id]
+		emails := []record{}
+		if c.Email != "" {
+			emails = append(emails, record{"id": id*10 + 1, "address": c.Email, "name": "Work", "primary": true})
+		}
+		for i, address := range s.addresses[id] {
+			emails = append(emails, record{"id": id*10 + 2 + int64(i), "address": address, "name": "Other", "primary": false})
+		}
+		switch {
+		case q.Has("ids[]") && !slices.Contains(q["ids[]"], text(id)):
+		case q.Get("client_only") == "true" && !c.IsClient:
+		case q.Get("email_only") == "true" && len(emails) == 0:
+		case !matches(q.Get("query"), append([]string{c.Name, c.Email}, s.addresses[id]...)...):
+		default:
+			out = append(out, record{
+				"id": id, "name": c.Name, "type": "Person", "is_client": c.IsClient,
+				"primary_email_address": c.Email, "primary_phone_number": c.Phone, "email_addresses": emails,
+			})
+		}
+	}
+	order, p := sorted(q, out, map[string]func(record) string{"name": func(rec record) string { return rec["name"].(string) }})
+	if p != nil {
+		return nil, p
+	}
+	return page(r, q, out, order)
+}
+
+func (s *Server) listTasks(r *http.Request, q url.Values) (any, *problem) {
+	if p := allow(q, "complete", "due_at_to", "due_at_present", "matter_id", "status", "query", "offset"); p != nil {
+		return nil, p
+	}
+	if v := q.Get("status"); v != "" && !slices.Contains([]string{"pending", "in_progress", "in_review", "complete", "draft"}, v) {
+		return nil, bad("unknown status")
 	}
 	var dueTo core.Date
 	if v := q.Get("due_at_to"); v != "" {
@@ -515,17 +618,75 @@ func (s *Server) listTasks(r *http.Request, q url.Values) (any, *problem) {
 		case q.Has("due_at_present") && q.Get("due_at_present") != strconv.FormatBool(t.DueDate != nil):
 		case !dueTo.IsZero() && (t.DueDate == nil || t.DueDate.After(dueTo)):
 		case q.Has("matter_id") && q.Get("matter_id") != t.MatterProviderID:
+		case q.Get("status") != "" && q.Get("status") != t.ProviderStatus:
+		case !matches(q.Get("query"), t.Name, t.Description):
 		default:
 			out = append(out, s.taskRecord(id, t))
 		}
 	}
-	return page(r, q, out, "id(asc)")
+	order, p := sorted(q, out, map[string]func(record) string{
+		"due_at": func(rec record) string { return dateText(rec["due_at"]) },
+		// This server keeps no time of completion: the last change stands in for it.
+		"completed_at": func(rec record) string {
+			if rec["status"] != "complete" {
+				return ""
+			}
+			return rec["updated_at"].(time.Time).UTC().Format(time.RFC3339)
+		},
+	})
+	if p != nil {
+		return nil, p
+	}
+	return page(r, q, out, order)
+}
+
+// matches is Clio's "query": a search without regard to case. An empty one finds everything.
+func matches(query string, texts ...string) bool {
+	return slices.ContainsFunc(texts, func(t string) bool { return strings.Contains(strings.ToLower(t), strings.ToLower(query)) })
+}
+
+func dateText(v any) string {
+	if d, _ := v.(*core.Date); d != nil {
+		return d.String()
+	}
+	return ""
+}
+
+// sorted puts records, which are in the order of their ids, in the order the request names, by
+// one of keys. A record without a value comes last. It returns the order, for page.
+func sorted(q url.Values, records []record, keys map[string]func(record) string) (string, *problem) {
+	order := cmp.Or(q.Get("order"), "id(asc)")
+	name, direction, _ := strings.Cut(strings.TrimSuffix(order, ")"), "(")
+	if direction != "asc" && direction != "desc" {
+		return "", bad("unsupported order")
+	}
+	if name == "id" {
+		if direction == "desc" {
+			slices.Reverse(records)
+		}
+		return order, nil
+	}
+	key := keys[name]
+	if key == nil {
+		return "", bad("unsupported order")
+	}
+	slices.SortStableFunc(records, func(a, b record) int {
+		x, y := key(a), key(b)
+		switch {
+		case x == "" || y == "":
+			return strings.Compare(y, x)
+		case direction == "desc":
+			return strings.Compare(y, x)
+		}
+		return strings.Compare(x, y)
+	})
+	return order, nil
 }
 
 func (s *Server) taskRecord(id int64, t core.Task) record {
 	rec := record{
 		"id": id, "etag": t.ETag, "name": t.Name, "description": t.Description, "status": t.ProviderStatus,
-		"priority": t.Priority, "due_at": t.DueDate, "updated_at": t.UpdatedAt, "assignee": nil, "matter": nil,
+		"priority": t.Priority, "due_at": t.DueDate, "updated_at": t.UpdatedAt, "created_at": s.created[id], "assignee": nil, "matter": nil,
 	}
 	if t.AssigneeID != "" {
 		rec["assignee"] = record{
@@ -535,53 +696,93 @@ func (s *Server) taskRecord(id int64, t core.Task) record {
 	if t.MatterProviderID != "" {
 		m := s.matters[number(t.MatterProviderID)]
 		rec["matter"] = record{
-			"id": number(t.MatterProviderID), "etag": m.ETag, "display_number": m.DisplayNumber, "status": m.Status,
+			"id": number(t.MatterProviderID), "etag": m.ETag, "display_number": m.DisplayNumber, "description": m.Description, "status": m.Status,
 		}
 	}
 	return rec
 }
 
 func (s *Server) listMatters(r *http.Request, q url.Values) (any, *problem) {
-	if p := allow(q, "ids[]"); p != nil {
+	if p := allow(q, "ids[]", "status", "query", "offset"); p != nil {
 		return nil, p
+	}
+	statuses := strings.Split(q.Get("status"), ",")
+	for _, status := range statuses {
+		if !slices.Contains([]string{"", "open", "pending", "closed"}, status) {
+			return nil, bad("unknown status")
+		}
 	}
 	var out []record
 	for _, id := range sortedKeys(s.matters) {
-		if q.Has("ids[]") && !slices.Contains(q["ids[]"], text(id)) {
-			continue
-		}
 		m := s.matters[id]
-		values := []record{}
-		for _, f := range m.CustomFields {
-			value := record{
-				"id": "text_line-" + text(id) + f.FieldID, "field_name": f.Name, "field_type": "text_line",
-				"value": f.Value, "custom_field": record{"id": number(f.FieldID)}, "picklist_option": nil,
-			}
-			if slices.Contains(m.picklists, f.Name) {
-				value["id"], value["field_type"] = "picklist-"+text(id)+f.FieldID, "picklist"
-				if option := s.options[f.Name][f.Value]; option != 0 {
-					value["value"] = text(option)
-					value["picklist_option"] = whole{"id": option, "option": f.Value}
-					if s.hideLabels {
-						value["picklist_option"] = record{"id": option, "option": f.Value}
-					}
+		switch {
+		case q.Has("ids[]") && !slices.Contains(q["ids[]"], text(id)):
+		case q.Get("status") != "" && !slices.Contains(statuses, strings.ToLower(m.Status)):
+		case !matches(q.Get("query"), m.DisplayNumber, m.Description, s.clients[id].Name):
+		default:
+			out = append(out, s.matterRecord(id, m))
+		}
+	}
+	name := func(association string) func(record) string {
+		return func(rec record) string {
+			other, _ := rec[association].(record)
+			name, _ := other["name"].(string)
+			return name
+		}
+	}
+	order, p := sorted(q, out, map[string]func(record) string{
+		"display_number":            func(rec record) string { return rec["display_number"].(string) },
+		"client.name":               name("client"),
+		"responsible_attorney.name": name("responsible_attorney"),
+		"practice_area.name":        name("practice_area"),
+		"open_date":                 func(rec record) string { return dateText(rec["open_date"]) },
+	})
+	if p != nil {
+		return nil, p
+	}
+	return page(r, q, out, order)
+}
+
+func (s *Server) matterRecord(id int64, m matter) record {
+	values := []record{}
+	for _, f := range m.CustomFields {
+		value := record{
+			"id": "text_line-" + text(id) + f.FieldID, "field_name": f.Name, "field_type": "text_line",
+			"value": f.Value, "custom_field": record{"id": number(f.FieldID)}, "picklist_option": nil,
+		}
+		if slices.Contains(m.picklists, f.Name) {
+			value["id"], value["field_type"] = "picklist-"+text(id)+f.FieldID, "picklist"
+			if option := s.options[f.Name][f.Value]; option != 0 {
+				value["value"] = text(option)
+				value["picklist_option"] = whole{"id": option, "option": f.Value}
+				if s.hideLabels {
+					value["picklist_option"] = record{"id": option, "option": f.Value}
 				}
 			}
-			if f.Value == "" { // Clio lists a field that has no value yet, without an id
-				value["id"], value["value"] = nil, nil
-			}
-			values = append(values, value)
 		}
-		var client any // Clio answers null for a matter without a client
-		if c, has := s.clients[id]; has {
-			client = record{"id": number(c.ProviderID), "name": c.Name, "primary_email_address": c.Email, "primary_phone_number": c.Phone}
+		if f.Value == "" { // Clio lists a field that has no value yet, without an id
+			value["id"], value["value"] = nil, nil
 		}
-		out = append(out, record{
-			"id": id, "etag": m.ETag, "display_number": m.DisplayNumber, "description": m.Description,
-			"status": m.Status, "updated_at": m.UpdatedAt, "custom_field_values": values, "client": client,
-		})
+		values = append(values, value)
 	}
-	return page(r, q, out, "id(asc)")
+	var client any // Clio answers null for a matter without a client
+	if c, has := s.clients[id]; has {
+		client = record{"id": number(c.ProviderID), "name": c.Name, "primary_email_address": c.Email, "primary_phone_number": c.Phone}
+	}
+	rec := record{
+		"id": id, "etag": m.ETag, "display_number": m.DisplayNumber, "description": m.Description,
+		"status": m.Status, "updated_at": m.UpdatedAt, "custom_field_values": values, "client": client,
+		"open_date": m.details.Opened, "pending_date": m.details.Pending, "close_date": m.details.Closed,
+		"responsible_attorney": nil, "practice_area": nil,
+	}
+	// This server gives a person or a practice area no id of its own.
+	if name := m.details.ResponsibleAttorney; name != "" {
+		rec["responsible_attorney"] = record{"id": 1, "name": name}
+	}
+	if name := m.details.PracticeArea; name != "" {
+		rec["practice_area"] = record{"id": 1, "name": name}
+	}
+	return rec
 }
 
 func (s *Server) listNotes(r *http.Request, q url.Values) (any, *problem) {
@@ -767,9 +968,12 @@ func page(r *http.Request, q url.Values, records []record, order string) (any, *
 	if err != nil || limit < 1 || limit > 200 {
 		return nil, bad("limit must be 1 to 200")
 	}
-	start, err := strconv.Atoi(cmp.Or(q.Get("page_token"), "0"))
+	start, err := strconv.Atoi(cmp.Or(q.Get("page_token"), q.Get("offset"), "0"))
 	if err != nil || start < 0 {
-		return nil, bad("unknown page_token")
+		return nil, bad("unknown page_token or offset")
+	}
+	if q.Has("offset") && start+limit > 10_000 {
+		return nil, &problem{http.StatusUnprocessableEntity, "offset reaches 10,000 records only"}
 	}
 	fields, p := parseFields(q.Get("fields"))
 	if p != nil {
@@ -791,7 +995,11 @@ func page(r *http.Request, q url.Values, records []record, order string) (any, *
 		if r.TLS != nil {
 			next.Scheme = "https"
 		}
-		q.Set("page_token", strconv.Itoa(end))
+		if q.Has("offset") {
+			q.Set("offset", strconv.Itoa(end))
+		} else {
+			q.Set("page_token", strconv.Itoa(end))
+		}
 		next.RawQuery = q.Encode()
 		paging["next"] = next.String()
 	}

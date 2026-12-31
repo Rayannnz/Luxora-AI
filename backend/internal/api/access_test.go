@@ -331,6 +331,8 @@ func TestOnlyTheWebAppsServerMayCall(t *testing.T) {
 		{"a form", stub, "POST", local, "a=b", []string{kind, "application/x-www-form-urlencoded"}, 415, "not_json"},
 		{"plain text", dev, "POST", local, "{}", []string{kind, "text/plain"}, 415, "not_json"},
 		{"no type", stub, "POST", local, "{}", nil, 415, "not_json"},
+		{"a form with files, as a page can send it", stub, "POST", local, "--x--", []string{kind, "multipart/form-data; boundary=x"}, 415, "not_json"},
+		{"a form with files from the web app", stub, "POST", "api:8080", "--x--", []string{kind, "multipart/form-data; boundary=x", filesHeader, "1"}, 204, ""},
 
 		{"the development login at localhost", dev, "GET", local, "", nil, 401, "not_signed_in"},
 		{"without a port", dev, "GET", "LOCALHOST", "", nil, 401, "not_signed_in"},

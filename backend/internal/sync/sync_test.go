@@ -656,11 +656,12 @@ func TestClioCopy(t *testing.T) {
 	w.want(t, "tasks", "a overdue=completed b today=inactive c tomorrow=upcoming d last day=upcoming", state)
 	w.want(t, "the moved task", "2027-06-01 00013-Osei", "select t.due_date || ' ' || m.display_reference from clio_tasks t join matters m on m.id = t.matter_id where t.name = 'c tomorrow'")
 
-	// Nothing is left to read one by one: the list and the matters are two requests.
+	// Nothing is left to read one by one: the list and the matters are two requests, and the
+	// clients of the address book, which the refresh has read after it, a third.
 	before := w.Clio.Requests()
 	w.run(t, ctx, ClioArgs{FirmID: w.FirmID})
-	if n := w.Clio.Requests() - before; n != 2 {
-		t.Errorf("a refresh with nothing new made %d requests, want 2", n)
+	if n := w.Clio.Requests() - before; n != 3 {
+		t.Errorf("a refresh with nothing new made %d requests, want 3", n)
 	}
 }
 

@@ -1,0 +1,101 @@
+{
+  "id": "363101",
+  "number": "2026-0341",
+  "name": "Harlow purchase",
+  "client": "Morgan Harlow",
+  "responsibleAttorney": "Alex Morgan",
+  "status": "Open",
+  "practiceArea": "Real Estate",
+  "openedOn": "2026-11-04",
+  "pendingOn": null,
+  "closedOn": null,
+  "clioUrl": "https://app.clio.com/nc/#/matters/363101",
+  "customFields": [
+    {
+      "name": "TITLE COMPANY",
+      "value": "Example Abstract"
+    },
+    {
+      "name": "DEAD",
+      "value": "No"
+    },
+    {
+      "name": "SPECIAL INSTRUCTIONS",
+      "value": ""
+    }
+  ],
+  "contacts": [
+    {
+      "name": "Dana Reyes",
+      "role": "Seller Attorney",
+      "isClient": false,
+      "email": "dana.reyes@reyes-law.example",
+      "phone": "(555) 010-0140"
+    },
+    {
+      "name": "Morgan Harlow",
+      "role": "",
+      "isClient": true,
+      "email": "morgan@harlow.example",
+      "phone": ""
+    }
+  ],
+  "tasks": [
+    {
+      "id": "883001",
+      "name": "Follow up with seller attorney re: signed contract",
+      "matterId": "363101",
+      "matterNumber": "2026-0341",
+      "matterName": "Harlow purchase",
+      "assignee": "Jordan Lee",
+      "dueOn": "2026-12-22",
+      "createdAt": "2026-12-10T15:04:00Z",
+      "status": "pending",
+      "overdue": true,
+      "lexora": {
+        "on": "2026-12-23",
+        "text": "Reminder 2 of 3 drafted in Gmail."
+      },
+      "reminder": {
+        "on": "2026-12-28",
+        "setBy": "Jordan Lee"
+      },
+      "canSetReminder": true,
+      "clioUrl": "https://app.clio.com/nc/#/matters/363101"
+    },
+    {
+      "id": "883002",
+      "name": "Order the title report",
+      "matterId": "363101",
+      "matterNumber": "2026-0341",
+      "matterName": "Harlow purchase",
+      "assignee": "Jordan Lee",
+      "dueOn": "2026-12-29",
+      "createdAt": "2026-12-11T09:30:00Z",
+      "status": "in_progress",
+      "overdue": false,
+      "lexora": null,
+      "reminder": null,
+      "canSetReminder": false,
+      "clioUrl": "https://app.clio.com/nc/#/matters/363101"
+    },
+    {
+      "id": "883005",
+      "name": "Collect the deposit",
+      "matterId": "363101",
+      "matterNumber": "2026-0341",
+      "matterName": "Harlow purchase",
+      "assignee": "",
+      "dueOn": null,
+      "createdAt": null,
+      "status": "complete",
+      "overdue": false,
+      "lexora": null,
+      "reminder": null,
+      "canSetReminder": false,
+      "clioUrl": "https://app.clio.com/nc/#/matters/363101"
+    }
+  ],
+  "moreTasks": false,
+  "today": "2026-12-23"
+}

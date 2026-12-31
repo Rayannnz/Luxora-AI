@@ -10,6 +10,7 @@ const CLEARED = [
   "The daily reports, the follow-ups and their reminder history",
   "The review items and their approvals",
   "The emails that were noted, and the conversations of matters with the AI's context",
+  "What the email dashboard and the email replies keep about each conversation",
   "Lexora's copy of Clio's tasks, matters, contacts and fields",
   "The record of what Lexora drafted, sent or labelled, and its AI call records",
   "The audit log. One new line says who reset the data, and when",
@@ -19,6 +20,8 @@ const KEPT = [
   "Users, and who is signed in",
   "Settings, instructions and the AI evaluation",
   "Connections and their labels",
+  "The priority contacts, VIP clients and lead sources",
+  "The bank closing files",
 ];
 
 /** Empties the firm's work. What goes and what stays is the API's (`POST /v1/settings/reset-data`); this card only says it. */
@@ -61,7 +64,7 @@ export function ResetData() {
           variant="destructive"
           disabled={pending}
           title="Reset this firm's data?"
-          description="Every report, review item, follow-up, noted email and conversation is deleted, with Lexora's copy of Clio and the audit log. Users, settings and connections stay, and automatic sending is switched off. Nothing is changed in Gmail or Clio. This cannot be undone."
+          description="Every report, review item, follow-up, noted email and conversation is deleted, with Lexora's copy of Clio and the audit log. Users, settings, connections, the contact lists and the bank closing files stay, and automatic sending is switched off. Nothing is changed in Gmail or Clio. This cannot be undone."
           confirmLabel="Reset data"
           onConfirm={() => run(resetData, "The data was reset")}
         >

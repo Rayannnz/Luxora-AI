@@ -1,7 +1,11 @@
 // The Server Actions: the request each one sends, what the person sees of the answer, and that a browser, which can
 // call every one of them with any arguments, reaches nothing else through them.
 
+import { runAction } from "../../../../lib/api.ts";
+import { addBankFile, saveBankFile } from "../bank-closing/_components/actions.ts";
+import { valuesOf } from "../bank-closing/_components/bank-files.ts";
 import * as connections from "../connections/_components/actions.ts";
+import { disconnectAndRemove } from "../connections/_components/disconnect-and-remove.ts";
 import {
   askForContext,
   decideConversations,
@@ -11,7 +15,9 @@ import {
 import { replayJob } from "../failed-jobs/_components/actions.ts";
 import { decide } from "../review/_components/actions.ts";
 import * as settings from "../settings/_components/actions.ts";
+import { removeReminder, setReminder } from "../tasks/_components/actions.ts";
 import { addUser, changeRole, removeUser, setMailboxes, setPassword } from "../users/_components/actions.ts";
+import { addFromClio, addLeadSource, removeContact, saveContact } from "./email/actions.ts";
 import { changePassword } from "./sidebar/password-actions.ts";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -23,13 +29,16 @@ const src = new URL("../../../../", import.meta.url);
 
 /** What the API answers, as [status, body], or "none" when it never does. */
 let answer;
+/** Answers for the next requests, in order, before `answer` counts again: for an action that sends more than one. */
+let queue = [];
 let requests;
 const api = createServer(async (request, response) => {
   let body = "";
   for await (const chunk of request) body += chunk;
   requests.push([request.method, request.url, body && JSON.parse(body)]);
-  if (answer === "none") return;
-  response.writeHead(answer[0]).end(answer[1] && JSON.stringify(answer[1]));
+  const next = queue.length > 0 ? queue.shift() : answer;
+  if (next === "none") return;
+  response.writeHead(next[0]).end(next[1] && JSON.stringify(next[1]));
 });
 before(async () => {
   await new Promise((resolve) => api.listen(0, "127.0.0.1", resolve));
@@ -41,10 +50,12 @@ after(() => {
 });
 beforeEach(() => {
   answer = [204];
+  queue = [];
   requests = [];
 });
 
-test("each action sends the request that the API documents", async () => {
+/** Every action whose answer is only yes or no, with the request it sends. */
+function everyAction() {
   const ai = {
     provider: "openai",
     endpoint: " https://ai.example.com/v1 ",
@@ -63,7 +74,7 @@ test("each action sends the request that the API documents", async () => {
   const user = { name: " Riley Chen ", email: " riley.chen@example.com ", role: "staff" };
 
   // The bodies are those of the comments in backend/internal/api/routes.go. The API refuses a body with any other key.
-  const cases = [
+  return [
     [
       () => decide("R-1", { action: "approve", draft: "Hi" }),
       "POST",
@@ -196,13 +207,216 @@ test("each action sends the request that the API documents", async () => {
         text: "Dear all,\n\nPlease write here.",
       },
     ],
+    [
+      () => setReminder("883001", { on: "2027-01-05", setBy: "somebody else" }),
+      "PUT",
+      "/v1/tasks/883001/reminder",
+      { on: "2027-01-05" },
+    ],
+    [() => removeReminder("8/2"), "DELETE", "/v1/tasks/8%2F2/reminder", ""],
     [() => replayJob("J-7"), "POST", "/v1/failed-jobs/J-7/replay", ""],
   ];
-  for (const [act, method, path, body] of cases) {
+}
+
+test("each action sends the request that the API documents", async () => {
+  for (const [act, method, path, body] of everyAction()) {
     requests = [];
     assert.deepEqual(await act(), { ok: true }, path);
     assert.deepEqual(requests, [[method, path, body]]);
   }
+});
+
+/** The actions of the two screens whose requests their own test files hold: only their refusals are looked at here. */
+function theOtherActions() {
+  const [file] = JSON.parse(readFileSync(new URL("../../backend/contract/bank-files.json", src), "utf8"));
+  const contact = { name: "Avery Stone", email: "avery@stone-title.example" };
+  return [
+    () => addBankFile(valuesOf(file)),
+    () => saveBankFile("f-1", 3, valuesOf(file)),
+    () => addLeadSource(contact),
+    () => addFromClio("vip", "7001"),
+    () => saveContact("c-1", contact),
+    () => removeContact("c-1"),
+  ];
+}
+
+test("whatever the API refuses, every action tells the person in the API's own words", async () => {
+  const refusals = [
+    [401, "not_signed_in"],
+    [403, "administrators_only"],
+    [404, "not_found"],
+    [409, "already_decided"],
+    [422, "invalid", { name: "The API's sentence about the name." }],
+    [503, "gmail_unavailable"],
+    [503, "clio_unavailable"],
+    [503, "ai_unavailable"],
+  ];
+  const reached = new Set();
+  for (const act of [...everyAction().map(([one]) => one), ...theOtherActions()]) {
+    for (const [status, code, fields = {}] of refusals) {
+      requests = [];
+      const message = `The API's sentence for ${code}.`;
+      answer = [status, { error: { code, message, fields } }];
+      assert.deepEqual(await act(), { ok: false, code, message, fields }, `${act} ${code}`);
+      // Nothing is asked a second time: an approval that was refused must not be sent again.
+      assert.equal(requests.length, 1);
+      reached.add(`${requests[0][0]} ${requests[0][1]}`);
+    }
+    // An answer that is no refusal of the API's, such as a proxy's page, is no success and shows nothing of itself.
+    answer = [502, "<html>Bad gateway at 10.0.0.7</html>"];
+    const { ok, code, message } = await act();
+    assert.deepEqual([ok, code], [false, "unexpected_answer"]);
+    assert.doesNotMatch(message, /html|10\.0\.0\.7/);
+  }
+
+  // No request of the API that changes something is left out. Signing in and connecting are route handlers
+  // (auth/routes.test.mjs), and the list of models has an answer of its own (below).
+  const elsewhere = /sign-in|sign-out|accept-firm|\/authorize$|connections\/finish$|ai\/models$/;
+  const routes = readFileSync(new URL("../../backend/internal/api/routes.go", src), "utf8");
+  for (const [, method, path] of routes.matchAll(/\{pattern: "(POST|PUT|DELETE) (\S+)"/g)) {
+    if (elsewhere.test(path)) continue;
+    const route = new RegExp(`^${method} ${path.replaceAll(/\{\w+\}/g, "[^/]+")}$`);
+    assert.ok(
+      [...reached].some((request) => route.test(request)),
+      `${method} ${path} has no action in this test`,
+    );
+  }
+});
+
+test("what the forms would not have sent is refused before anything reaches the API", async () => {
+  const invalid = { ok: false, code: "invalid", message: "Some fields need to be corrected.", fields: {} };
+  const user = { name: "Riley Chen", email: "riley.chen@example.com", role: "staff" };
+  const thread = { to: ["dana@pike-law.example"], mailboxId: "box-1", subject: "One", text: "Dear all," };
+  const attempts = {
+    "a user without a name": () => addUser({ ...user, name: " " }),
+    "a user with a role there is not": () => addUser({ ...user, role: "owner" }),
+    "no user at all": () => addUser(undefined),
+    "a password that is too short": () => setPassword("u-1", { password: "too short" }),
+    "a password that is no text": () => setPassword("u-1", { password: ["an invented one"] }),
+    "one's own password without the current one": () => changePassword({ current: "", password: "an invented one" }),
+    "one's own password, too long": () => changePassword({ current: "the old one", password: "x".repeat(73) }),
+    // Nothing may count as "every mailbox" by accident.
+    "every mailbox, said with a word": () => setMailboxes("u-1", "true", []),
+    "mailboxes that are no list": () => setMailboxes("u-1", false, "m-1"),
+    "a mailbox that is no id": () => setMailboxes("u-1", false, ["m-1", { id: "m-2" }]),
+    "a decision that is no button": () => decideConversations("m-1", "not_related"),
+    "a decision that is missing": () => decideConversations("m-1"),
+    "conversations that are no list": () => takeOffMatter("m-1", "t-1"),
+    "a conversation that is no id": () => takeOffMatter("m-1", [7]),
+    "a context of no list": () => askForContext("m-1", undefined),
+    "a context of what is no id": () => askForContext("m-1", ["t-1", null]),
+    "a new conversation with nobody": () => startNewThread("m-1", ["t-1"], { ...thread, to: [] }),
+    "a subject with a line break": () =>
+      startNewThread("m-1", ["t-1"], { ...thread, subject: "One\r\nBcc: x@elsewhere.example" }),
+    "a new conversation in place of no list": () => startNewThread("m-1", "t-1", thread),
+    "a new conversation in place of what is no id": () => startNewThread("m-1", [{}], thread),
+    "a reminder without a day": () => setReminder("883001", { on: "" }),
+    "a reminder on a day there is not": () => setReminder("883001", { on: "2027-02-30" }),
+    "a reminder that is nothing": () => setReminder("883001", undefined),
+  };
+  for (const [name, attempt] of Object.entries(attempts)) assert.deepEqual(await attempt(), invalid, name);
+  assert.deepEqual(requests, []);
+
+  // Settings that are no form at all are refused too, with a sentence and no field to put it on.
+  const { ok, code, fields } = await settings.saveBusinessHours("always");
+  assert.deepEqual([ok, code, Object.keys(fields)], [false, "invalid", [""]]);
+  assert.deepEqual(requests, []);
+});
+
+test("files for a new conversation go as a form: the same JSON first, then each file, and nothing else a browser adds", async () => {
+  const seen = [];
+  const files = createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const { method, url, headers } = request;
+    const form = await new Response(Buffer.concat(chunks), { headers: { "content-type": headers["content-type"] } })
+      .formData()
+      .catch(() => null);
+    seen.push({ method, url, header: headers["x-lexora-files"], form });
+    response.writeHead(answer[0]).end(answer[1] && JSON.stringify(answer[1]));
+  });
+  await new Promise((resolve) => files.listen(0, "127.0.0.1", resolve));
+  const address = process.env.LUXORA_API_URL;
+  process.env.LUXORA_API_URL = `http://127.0.0.1:${files.address().port}`;
+  try {
+    const values = { to: ["dana@pike-law.example"], mailboxId: "box-1", subject: "One", text: "Dear all," };
+    const attached = new FormData();
+    attached.append("files", new File(["the survey"], "Prüfung 1.pdf", { type: "application/pdf" }));
+    attached.append("files", "not a file");
+    attached.append("files", new File([], "empty.txt"));
+    attached.append("request", "{}");
+    assert.deepEqual(await startNewThread("m/1", ["t-1"], values, attached), { ok: true });
+    const [{ method, url, header, form }] = seen;
+    assert.deepEqual([method, url, header], ["POST", "/v1/conversations/m%2F1/new-thread", "1"]);
+    const parts = [...form];
+    assert.deepEqual(
+      parts.map(([name]) => name),
+      ["request", "files", "files"],
+    );
+    assert.deepEqual(JSON.parse(parts[0][1]), { conversations: ["t-1"], cc: [], ...values });
+    assert.deepEqual([parts[1][1].name, parts[1][1].type], ["Prüfung 1.pdf", "application/pdf"]);
+    assert.equal(await parts[1][1].text(), "the survey");
+    assert.deepEqual([parts[2][1].name, parts[2][1].size], ["empty.txt", 0]);
+
+    // The API checks the limits again, and its sentence reaches the field.
+    const invalid = { code: "invalid", message: "Some fields need to be corrected.", fields: { files: "Too large." } };
+    answer = [422, { error: invalid }];
+    assert.deepEqual(await startNewThread("m-1", ["t-1"], values, attached), { ok: false, ...invalid });
+  } finally {
+    process.env.LUXORA_API_URL = address;
+    files.close();
+  }
+});
+
+test("the web app lets 20 MB of files through to a Server Action", async () => {
+  const { default: config } = await import("../../../../../next.config.mjs");
+  assert.equal(config.experimental.serverActions.bodySizeLimit, "25mb");
+  // src/proxy.ts sees every action first, and Next.js cuts a body there at 10 MB unless it is told otherwise.
+  assert.equal(config.experimental.proxyClientMaxBodySize, "25mb");
+  // And from this site alone: another one is let in only by name (src/next-config.test.mjs).
+  assert.deepEqual(config.experimental.serverActions.allowedOrigins, []);
+});
+
+test("disconnecting and deleting a mailbox is the two requests in a row, and stops at the first that is refused", async () => {
+  const sent = [
+    ["POST", "/v1/connections/c-1/disconnect", ""],
+    ["DELETE", "/v1/connections/c-1", ""],
+  ];
+  assert.deepEqual(await disconnectAndRemove("c-1"), { ok: true });
+  assert.deepEqual(requests, sent);
+
+  // The disconnect is refused: nothing is deleted, and the person reads why.
+  requests = [];
+  const standIn = { code: "stand_in", message: "This installation uses a stand-in for this service." };
+  queue = [[409, { error: standIn }]];
+  assert.deepEqual(await disconnectAndRemove("c-1"), { ok: false, ...standIn, fields: {} });
+  assert.deepEqual(requests, [sent[0]]);
+
+  // The delete is refused after the disconnect worked: the person is told both, and where the Delete button is.
+  requests = [];
+  queue = [
+    [204],
+    [
+      409,
+      {
+        error: { code: "is_default", message: "This is the default mailbox. Make another mailbox the default first." },
+      },
+    ],
+  ];
+  const result = await disconnectAndRemove("c-1");
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "disconnected_not_deleted");
+  assert.equal(
+    result.message,
+    "The mailbox was disconnected, but it was not deleted and its data is kept. This is the default mailbox. Make another mailbox the default first. You can delete it with the Delete button on its card.",
+  );
+  assert.deepEqual(requests, sent);
+
+  // The same when the API cannot be reached for the second request.
+  requests = [];
+  queue = [[204], [500, { error: { code: "internal", message: "Something went wrong. Try again in a moment." } }]];
+  assert.match((await disconnectAndRemove("c-1")).message, /^The mailbox was disconnected, but it was not deleted/);
+  assert.deepEqual(requests, sent);
 });
 
 test("switching automatic sending sends the one switch and nothing else that a browser adds", async () => {
@@ -273,20 +487,9 @@ test("the models of a provider are asked with the three values the API reads, an
 
 test("a refused action says what the API said, and refreshes the screen only when it is out of date", async () => {
   let refreshed = 0;
-  // `runAction` of a second copy of the module, whose refresh can be counted.
-  const hook = registerHooks({
-    resolve(specifier, context, nextResolve) {
-      if (specifier !== "next/cache" || !context.parentURL?.includes("?counted")) {
-        return nextResolve(specifier, context);
-      }
-      return { url: "data:text/javascript,export const refresh = () => globalThis.onRefresh();", shortCircuit: true };
-    },
-  });
   globalThis.onRefresh = () => {
     refreshed += 1;
   };
-  const { runAction } = await import("../../../../lib/api.ts?counted");
-  hook.deregister();
 
   const refused = [
     [409, "already_decided", 1], // someone else was first
@@ -306,6 +509,7 @@ test("a refused action says what the API said, and refreshes the screen only whe
   refreshed = 0;
   assert.deepEqual(await runAction("POST", "/v1/anything"), { ok: true });
   assert.equal(refreshed, 1);
+  globalThis.onRefresh = undefined;
 });
 
 test("an action that got no answer tells the person to check before trying again", async (t) => {
@@ -451,6 +655,22 @@ test("the message of each field a form got wrong is put on that field", async ()
     saved: true,
     toasts: [["success", "Saved"]],
   });
+
+  // An action without anything to do around it, and one whose row shows the new value while it runs.
+  const { useAction } = await import("./use-action.ts");
+  const order = [];
+  globalThis.toasts = [];
+  useAction().run(() => settings.resetData(), "The data was reset");
+  await globalThis.transition;
+  assert.deepEqual(globalThis.toasts, [["success", "The data was reset"]]);
+  const steps = { onStart: () => order.push("start"), onResult: ({ ok }) => order.push(ok) };
+  const act = () => {
+    order.push("act");
+    return settings.resetData();
+  };
+  useAction().run(act, "Done", steps);
+  await globalThis.transition;
+  assert.deepEqual(order, ["start", "act", true]);
 
   // The web app itself cannot be reached, so the action never ran. It must not look saved.
   const lost = await save(() => Promise.reject(new TypeError("Failed to fetch")));

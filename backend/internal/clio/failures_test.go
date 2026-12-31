@@ -29,16 +29,30 @@ func TestContactsWithoutTheClientAreNotGiven(t *testing.T) {
 	}
 }
 
+// stoppedBody is an answer whose first part has arrived when the program stops.
+type stoppedBody struct {
+	first io.Reader
+	stop  context.CancelFunc
+}
+
+func (b stoppedBody) Read(p []byte) (int, error) {
+	if n, _ := b.first.Read(p); n > 0 {
+		return n, nil
+	}
+	b.stop()
+	return 0, errors.New("the connection was closed")
+}
+
+func (stoppedBody) Close() error { return nil }
+
 // The program stops while an answer is still arriving. That is not Clio's fault, and not an
 // answer.
 func TestAnAnswerThatIsCutOffByStopping(t *testing.T) {
 	ctx, stop := context.WithCancel(context.Background())
-	client := answering(t, core.SystemClock{}, func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{"data":{"id":9101,`)
-		w.(http.Flusher).Flush()
-		stop()
-		<-r.Context().Done()
-	})
+	defer stop()
+	client := must[*clio.API](t)(clio.New(&http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: stoppedBody{strings.NewReader(`{"data":{"id":9101,`), stop}, Request: r}, nil
+	})}, "https://clio.example.com", core.SystemClock{}))
 	if _, err := client.Task(ctx, "9201"); !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), "clio: ") {
 		t.Errorf("got %v, want the end of the program", err)
 	}

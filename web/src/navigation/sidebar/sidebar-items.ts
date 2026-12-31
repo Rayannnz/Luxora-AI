@@ -1,12 +1,21 @@
 import {
+  Briefcase,
   ClipboardList,
+  Gem,
   Inbox,
+  Landmark,
+  LayoutDashboard,
+  ListTodo,
   type LucideIcon,
+  MailCheck,
   MessagesSquare,
   Plug,
+  Reply,
   RotateCcw,
   ScrollText,
   Settings,
+  Star,
+  UserPlus,
   Users,
 } from "lucide-react";
 
@@ -53,7 +62,29 @@ export interface NavGroup {
 export const sidebarItems: NavGroup[] = [
   {
     id: 1,
-    label: "Work",
+    label: "Workspace",
+    items: [
+      { id: "overview", title: "Dashboard", url: "/dashboard/overview", icon: LayoutDashboard },
+      { id: "matters", title: "Matters", url: "/dashboard/matters", icon: Briefcase },
+      { id: "email-replies", title: "Email Replies", url: "/dashboard/email-replies", icon: MailCheck },
+      { id: "tasks", title: "Tasks", url: "/dashboard/tasks", icon: ListTodo },
+      { id: "bank-closing", title: "Bank Closing Status", url: "/dashboard/bank-closing", icon: Landmark },
+    ],
+  },
+  {
+    id: 3,
+    label: "Email operations",
+    items: [
+      { id: "staff-responders", title: "Staff Responders", url: "/dashboard/staff-responders", icon: Reply },
+      { id: "priority-contacts", title: "Priority Contacts", url: "/dashboard/priority-contacts", icon: Star },
+      { id: "vip-clients", title: "VIP Clients", url: "/dashboard/vip-clients", icon: Gem },
+      { id: "new-client-leads", title: "New Client Leads", url: "/dashboard/new-client-leads", icon: UserPlus },
+    ],
+  },
+  {
+    // What the system itself does with the follow-up tasks and the email it answers.
+    id: 4,
+    label: "Automation",
     items: [
       {
         id: "daily-report",

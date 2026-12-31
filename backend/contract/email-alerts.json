@@ -1,0 +1,80 @@
+{
+  "responseMinutes": 60,
+  "windowHours": 24,
+  "counts": { "staff": 3, "priority": 1, "vip": 1, "lead": 0 },
+  "totals": { "mailboxes": 2, "received": 9, "unread": 5 },
+  "mailboxes": [
+    {
+      "id": "gmail-closings",
+      "name": "Closings mailbox",
+      "address": "closings@example.com",
+      "connected": true,
+      "lastCheckedAt": "2026-12-23T15:03:10Z",
+      "count": 2
+    },
+    {
+      "id": "gmail-bank-closings",
+      "name": "Bank Closings mailbox",
+      "address": "bankclosings@example.com",
+      "connected": true,
+      "lastCheckedAt": "2026-12-23T15:02:55Z",
+      "count": 1
+    },
+    {
+      "id": "gmail-post-closing",
+      "name": "Post Closing mailbox",
+      "address": "postclosing@example.com",
+      "connected": false,
+      "lastCheckedAt": null,
+      "count": 0
+    }
+  ],
+  "alerts": [
+    {
+      "id": "0c1f6a2e-7b1d-4e59-9d5e-2a61c0d4b101",
+      "mailboxId": "gmail-closings",
+      "receivedAt": "2026-12-22T18:07:00Z",
+      "ageMinutes": 1256,
+      "fromName": "Northgate Title Agency",
+      "fromEmail": "orders@northgate-title.example.com",
+      "subject": "Re: Harlow purchase: title report and payoff",
+      "matter": {
+        "clioId": "9101",
+        "reference": "2026-12274",
+        "description": "Harlow purchase"
+      },
+      "kinds": ["priority"],
+      "followUp": true,
+      "gmailUrl": "https://accounts.google.com/AccountChooser?Email=closings%40example.com&continue=https%3A%2F%2Fmail.google.com%2Fmail%2F%3Fauthuser%3Dclosings%2540example.com%23all%2F18c2f0a1b2c3d4e5",
+      "gmailSearchUrl": "https://accounts.google.com/AccountChooser?Email=closings%40example.com&continue=https%3A%2F%2Fmail.google.com%2Fmail%2F%3Fauthuser%3Dclosings%2540example.com%23search%2Frfc822msgid%3ACAF0001%40mail.northgate-title.example.com"
+    },
+    {
+      "id": "0c1f6a2e-7b1d-4e59-9d5e-2a61c0d4b102",
+      "mailboxId": "gmail-bank-closings",
+      "receivedAt": "2026-12-23T07:07:00Z",
+      "ageMinutes": 476,
+      "fromName": "Riya Hassan",
+      "fromEmail": "riya.hassan@example.com",
+      "subject": "Receipts for the two repairs",
+      "matter": null,
+      "kinds": ["vip"],
+      "followUp": false,
+      "gmailUrl": "https://accounts.google.com/AccountChooser?Email=bankclosings%40example.com&continue=https%3A%2F%2Fmail.google.com%2Fmail%2F%3Fauthuser%3Dbankclosings%2540example.com%23all%2F18c2f0a1b2c3d4e6",
+      "gmailSearchUrl": ""
+    },
+    {
+      "id": "0c1f6a2e-7b1d-4e59-9d5e-2a61c0d4b103",
+      "mailboxId": "gmail-closings",
+      "receivedAt": "2026-12-23T13:48:00Z",
+      "ageMinutes": 75,
+      "fromName": "",
+      "fromEmail": "newsletter@practice-news.example.com",
+      "subject": "Ninety minutes on your area of law",
+      "matter": null,
+      "kinds": [],
+      "followUp": false,
+      "gmailUrl": "https://accounts.google.com/AccountChooser?Email=closings%40example.com&continue=https%3A%2F%2Fmail.google.com%2Fmail%2F%3Fauthuser%3Dclosings%2540example.com%23all%2F18c2f0a1b2c3d4e7",
+      "gmailSearchUrl": "https://accounts.google.com/AccountChooser?Email=closings%40example.com&continue=https%3A%2F%2Fmail.google.com%2Fmail%2F%3Fauthuser%3Dclosings%2540example.com%23search%2Frfc822msgid%3Anews-7781%40practice-news.example.com"
+    }
+  ]
+}

@@ -473,14 +473,14 @@ func TestEveryClockworkJobComesBackSoon(t *testing.T) {
 	}
 	w.exec(t, "update integrations set last_successful_sync_at = $1", monday) // so the tick itself queues nothing
 	// Each has failed nine times already.
-	for kind, args := range map[string]any{"sync_tick": TickArgs{}, "clio_refresh": ClioArgs{w.FirmID}, "clio_contacts": ContactsArgs{w.FirmID}, "gmail_check": MailboxArgs{w.FirmID, w.MailboxID}} {
+	for kind, args := range map[string]any{"sync_tick": TickArgs{}, "clio_refresh": ClioArgs{w.FirmID}, "clio_contacts": ContactsArgs{w.FirmID}, "clio_clients": ClientsArgs{w.FirmID}, "gmail_check": MailboxArgs{w.FirmID, w.MailboxID}} {
 		w.exec(t, "insert into river.river_job (kind, args, state, attempt, max_attempts) values ($1, $2, 'available', 9, 25)", kind, args)
 	}
 	w.start(t)
 	w.WaitForJobs(t)
 	got := w.value(t, `select string_agg(kind || ' ' || state || ' ' || (scheduled_at between now() + interval '30 seconds' and now() + $1::interval), ', ' order by kind)
 		from river.river_job where kind <> 'sync_tick'`, "5 minutes")
-	if want := "clio_contacts retryable true, clio_refresh retryable true, gmail_check retryable true"; got != want {
+	if want := "clio_clients retryable true, clio_contacts retryable true, clio_refresh retryable true, gmail_check retryable true"; got != want {
 		t.Errorf("got %s, want %s", got, want)
 	}
 	w.want(t, "the tick", "retryable true", "select state || ' ' || (scheduled_at between now() + interval '30 seconds' and now() + interval '1 minute') from river.river_job where kind = 'sync_tick'")

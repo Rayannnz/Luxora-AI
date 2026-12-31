@@ -9,9 +9,9 @@ const src = new URL("../", import.meta.url);
 /** Next.js modules that only work inside a request. */
 const stubs = {
   "server-only": "",
-  "next/cache": "export const refresh = () => {};",
+  "next/cache": "export const refresh = () => globalThis.onRefresh?.();",
   "next/headers":
-    "export const cookies = async () => new Map(globalThis.testCookies ?? []); export const headers = async () => new Headers(globalThis.testHeaders);",
+    "export const cookies = async () => globalThis.testCookieStore ?? new Map(globalThis.testCookies ?? []); export const headers = async () => new Headers(globalThis.testHeaders);",
   "next/navigation": "export const redirect = (to) => { throw new Error('redirect ' + to); };",
   "next/server": "export const connection = async () => {};",
 };

@@ -111,6 +111,7 @@ func TestMailboxes(t *testing.T) {
 	s.want(t, 204, "", testkit.AdminEmail, "PUT", path+"/"+bank+"/name", name("BANK"))
 	s.want(t, 404, "", testkit.AdminEmail, "PUT", path+"/"+s.ClioID+"/name", name("Not Clio"))
 	s.want(t, 404, "", testkit.AdminEmail, "DELETE", path+"/"+s.ClioID, nil)
+	s.want(t, 404, "", testkit.AdminEmail, "POST", path+"/"+s.ClioID+"/make-default", nil)
 
 	// Exactly one mailbox sends reminders, also when two are chosen at the same moment.
 	s.want(t, 409, `"not_connected"`, testkit.AdminEmail, "POST", path+"/"+bank+"/make-default", nil)

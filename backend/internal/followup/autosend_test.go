@@ -29,6 +29,9 @@ type moments struct {
 	drafted func(mailbox gmail.Client, draft gmail.Draft, replyTo core.Message)
 	// sending runs in place of the sending.
 	sending func(mailbox gmail.Client, draftID string) (string, error)
+	// looking runs when the label is looked for. For a draft that waits from an earlier day, that is
+	// after the monitor's last look at the clock and before drafts.Send looks at it.
+	looking func()
 }
 
 type watched struct {
@@ -48,6 +51,17 @@ func (w watched) CreateReplyDraft(ctx context.Context, replyTo core.Message, to,
 	return draft, err
 }
 
+func (w watched) FindLabel(ctx context.Context, label core.GmailLabel) (string, bool, error) {
+	w.m.mu.Lock()
+	run := w.m.looking
+	w.m.looking = nil
+	w.m.mu.Unlock()
+	if run != nil {
+		run()
+	}
+	return w.Client.FindLabel(ctx, label)
+}
+
 func (w watched) SendDraft(ctx context.Context, draftID string) (string, error) {
 	w.m.mu.Lock()
 	run := w.m.sending
@@ -60,15 +74,15 @@ func (w watched) SendDraft(ctx context.Context, draftID string) (string, error) 
 }
 
 // newSender is a scene of a firm that sends its reminders.
-func newSender(t *testing.T, at time.Time) (*scene, *moments) {
+func newSender(t *testing.T, at time.Time, change ...func(*testkit.World)) (*scene, *moments) {
 	m := &moments{}
-	s := newScene(t, at, func(w *testkit.World) {
+	s := newScene(t, at, append(change, func(w *testkit.World) {
 		open := w.Connectors.Gmail
 		w.Connectors.Gmail = func(ctx context.Context, firmID, id string) (gmail.Client, error) {
 			client, err := open(ctx, firmID, id)
 			return watched{client, m}, err
 		}
-	})
+	})...)
 	s.exec("update integrations set send_reminders = true")
 	return s, m
 }

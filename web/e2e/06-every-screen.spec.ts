@@ -7,6 +7,42 @@ import { auditRow, card, expect, SCREENS, test } from "./support";
 /** The page itself, without the bar above it. */
 const content = (page: Page) => page.locator("main > header ~ div");
 
+/** The screens that are one list. Their list reaches the bottom of the window, however few rows it has. */
+const FILLS: string[] = [
+  "Dashboard",
+  "Matters",
+  "Email Replies",
+  "Tasks",
+  "Bank Closing Status",
+  "Staff Responders",
+  "Priority Contacts",
+  "VIP Clients",
+  "New Client Leads",
+  "Review",
+  "Conversations",
+  "Users",
+  "Audit log",
+  "Failed jobs",
+];
+
+/**
+ * How far the last box of a screen ends from the bottom of the page, in pixels. Where the screen ends in boxes
+ * that stand side by side, as Bank Closing Status does, it is the one that is furthest off.
+ */
+const spare = (page: Page) =>
+  content(page).evaluate((area) => {
+    const heading = area.querySelector("h1");
+    const screen = [...area.children].find((child) => child.contains(heading));
+    const shown = (element: Element) => element.getBoundingClientRect().height > 0;
+    const last = [...(screen?.children ?? [])].filter(shown).at(-1);
+    if (!last) return Number.POSITIVE_INFINITY;
+    const bottom = area.getBoundingClientRect().bottom - Number.parseFloat(getComputedStyle(area).paddingBottom);
+    const row = getComputedStyle(last).display === "grid" ? [...last.children].filter(shown) : [last];
+    const lowest = Math.max(...row.map((box) => box.getBoundingClientRect().top));
+    const boxes = row.filter((box) => box.getBoundingClientRect().top === lowest);
+    return Math.max(...boxes.map((box) => Math.abs(bottom - box.getBoundingClientRect().bottom)));
+  });
+
 for (const [name, path] of SCREENS) {
   test(`${name}: the navigation leads there, and every control has a name`, async ({ page }) => {
     await page.goto(path === "/dashboard/review" ? "/dashboard/users" : "/dashboard/review");
@@ -31,6 +67,19 @@ for (const [name, path] of SCREENS) {
         "switch",
       ] as const) {
         await expect(content(page).getByRole(role, { name: /^$/ }), `${role} without a name`).toHaveCount(0);
+      }
+    }
+
+    if (FILLS.includes(name)) {
+      // In a window far taller than the rows need, the list still ends where the page does. Then in an
+      // ordinary window and in a narrow one: it never ends short of it.
+      for (const [width, height] of [
+        [1440, 1800],
+        [1280, 720],
+        [390, 1400],
+      ]) {
+        await page.setViewportSize({ width, height });
+        await expect.poll(() => spare(page), `${name} at ${width} by ${height}`).toBeLessThanOrEqual(1);
       }
     }
   });
@@ -123,7 +172,7 @@ for (const path of [
     expect(answer?.status()).toBe(404);
     await expect(page.getByRole("heading", { level: 1, name: "Page not found." })).toBeVisible();
     await page.getByRole("link", { name: "Go back home" }).click();
-    await expect(page.getByRole("heading", { level: 1, name: "Daily report" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
     // The browser itself reports the 404 of the page, and nothing else went wrong.
     expect(consoleErrors.splice(0)).toEqual([expect.stringContaining("404")]);
   });
@@ -169,11 +218,11 @@ test("the sign-in page explains a refusal, and never shows text from a link", as
   await expect(problem).toHaveText("Something went wrong. Try again in a moment.");
 });
 
-test("the page for a screen that staff may not open leads back to the report", async ({ page }) => {
+test("the page for a screen that staff may not open leads back to the dashboard", async ({ page }) => {
   await page.goto("/unauthorized");
   await expect(page.getByRole("heading", { level: 1, name: "Unauthorized Access" })).toBeVisible();
   await page.getByRole("link", { name: "Go to Homepage" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Daily report" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
 });
 
 test("without sign-in the app answers only at this machine's own name", async ({ request }) => {
@@ -181,4 +230,51 @@ test("without sign-in the app answers only at this machine's own name", async ({
   const answer = await request.get("/dashboard/daily-report", { headers: { Host: "firm-files.example" } });
   expect(answer.status()).toBe(403);
   expect(await answer.text()).not.toContain("Harlow");
+});
+
+test("a list in which a search finds nothing says so", async ({ page }) => {
+  for (const [path, search, words] of [
+    ["/dashboard/users", "Search users…", "No users."],
+    ["/dashboard/audit-log", "Search the log…", "No events."],
+    ["/dashboard/email-replies", "Search these conversations…", "No conversation is awaiting staff response."],
+  ]) {
+    await page.goto(path);
+    await expect(page.getByRole("cell", { name: words })).toHaveCount(0);
+    await page.getByRole("searchbox", { name: search }).fill("nobody of this name");
+    await expect(page.getByRole("cell", { name: words })).toBeVisible();
+  }
+});
+
+test("a person with nothing to confirm goes on to the page they asked for, and never to another site", async ({
+  page,
+}) => {
+  for (const [address, screen] of [
+    ["/", "Dashboard"],
+    ["/dashboard", "Dashboard"],
+    ["/auth/confirm?to=%2Fdashboard%2Fusers", "Users"],
+    ["/auth/confirm?to=%2F%2Fevil.example", "Dashboard"],
+    ["/auth/confirm", "Dashboard"],
+  ]) {
+    await page.goto(address);
+    await expect(page.getByRole("heading", { level: 1 }), address).toHaveText(screen);
+    await expect(page).toHaveURL(/^http:\/\/127\.0\.0\.1:\d+\/dashboard\//);
+  }
+});
+
+test("a damaged session cookie shuts nobody out: the screens open, and signing in and out work", async ({
+  request,
+}) => {
+  // Next.js decodes a cookie, so this one holds a line break, which no request to the API can carry.
+  const headers = { Cookie: "__Host-luxora_session=da%0Amaged; luxora_session=da%0Amaged" };
+  const screen = await request.get("/dashboard/users", { headers });
+  expect(await screen.text()).toContain("riley.chen@example.com");
+  const form = { email: "alex.morgan@example.com", password: "an invented password", to: "/dashboard/users" };
+  const signIn = await request.post("/auth/password", { headers, form, maxRedirects: 0 });
+  expect([signIn.status(), signIn.headers().location]).toEqual([
+    303,
+    "/auth/sign-in?to=%2Fdashboard%2Fusers&problem=not_configured",
+  ]);
+  const signOut = await request.post("/auth/sign-out", { headers, maxRedirects: 0 });
+  expect([signOut.status(), signOut.headers().location]).toEqual([303, "/auth/sign-in"]);
+  expect(signOut.headers()["set-cookie"]).toContain("__Host-luxora_session=;");
 });

@@ -63,7 +63,7 @@ for (const name of ["Closings mailbox", "Clio Manage"]) {
     await connection.getByRole("button", { name: "Disconnect" }).click();
     const question = page.getByRole("alertdialog", { name: `Disconnect ${name}?` });
     await expect(question).toContainText("The system stops reading this account");
-    await question.getByRole("button", { name: "Disconnect" }).click();
+    await question.getByRole("button", { name: "Disconnect", exact: true }).click();
 
     await expect(page.getByRole("region", { name: /Notifications/ })).toContainText(/stand-in/);
     await page.reload();
@@ -71,6 +71,47 @@ for (const name of ["Closings mailbox", "Clio Manage"]) {
     await expect(connection.getByRole("button", { name: "Disconnect" })).toBeVisible();
   });
 }
+
+test("Disconnect offers to delete the mailbox with its data in the same step, and says what that means", async ({
+  page,
+}) => {
+  await page.goto(CONNECTIONS);
+  // A mailbox that is not linked has nothing to disconnect, and Clio is no mailbox.
+  await expect(card(page, "General mailbox").getByRole("button", { name: "Disconnect" })).toBeHidden();
+  await card(page, "Clio Manage").getByRole("button", { name: "Disconnect" }).click();
+  const clio = page.getByRole("alertdialog", { name: "Disconnect Clio Manage?" });
+  await expect(clio.getByRole("button", { name: "Disconnect and delete data" })).toBeHidden();
+  await clio.getByRole("button", { name: "Cancel" }).click();
+
+  const connection = card(page, "Bank Closings mailbox");
+  await connection.getByRole("button", { name: "Disconnect" }).click();
+  const question = page.getByRole("alertdialog", { name: "Disconnect Bank Closings mailbox?" });
+  await expect(question).toContainText("You can connect it again at any time.");
+  await expect(question).toContainText("Deleting the mailbox deletes its data");
+  await expect(question).toContainText("Nothing is changed in Gmail. This cannot be undone.");
+  await expect(question.getByRole("button", { name: "Disconnect", exact: true })).toBeVisible();
+  // Three answers stand in the question, and none of them or of its words hangs out of it.
+  expect(await question.evaluate((box) => box.scrollWidth <= box.clientWidth)).toBe(true);
+  const edge = (await question.boundingBox())?.x ?? 0;
+  const width = (await question.boundingBox())?.width ?? 0;
+  for (const answer of await question.getByRole("button").all()) {
+    const button = await answer.boundingBox();
+    expect((button?.x ?? 0) + (button?.width ?? 0)).toBeLessThanOrEqual(edge + width);
+  }
+
+  // Saying no changes nothing.
+  await question.getByRole("button", { name: "Cancel" }).click();
+  await expect(connection.getByText("Needs reconnecting", { exact: true })).toBeVisible();
+
+  // The demo's mailboxes are stand-ins, so the disconnect is refused. Then nothing is deleted either: the
+  // mailbox is still there with everything about it, and the person reads why.
+  await connection.getByRole("button", { name: "Disconnect" }).click();
+  await question.getByRole("button", { name: "Disconnect and delete data" }).click();
+  await expect(page.getByRole("region", { name: /Notifications/ })).toContainText(/stand-in/);
+  await page.reload();
+  await expect(connection.getByText("Needs reconnecting", { exact: true })).toBeVisible();
+  await expect(connection.getByRole("button", { name: "Disconnect" })).toBeVisible();
+});
 
 test("a mailbox is renamed, but not to nothing and not to another mailbox's name", async ({ page }) => {
   await page.goto(CONNECTIONS);

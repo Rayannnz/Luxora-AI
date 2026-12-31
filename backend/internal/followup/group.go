@@ -97,6 +97,12 @@ type group struct {
 
 	matter core.Matter
 	tasks  []core.Task
+	// custom are the custom reminders among tasks whose day is today, in the order of tasks.
+	custom []store.TaskReminder
+	// hasDraft is true when an earlier look of today wrote this follow-up's reminder draft.
+	hasDraft bool
+	// held is true when this look left a draft unsent that a later look is to send.
+	held bool
 }
 
 // result is what the job writes down: its part of the report and what goes with it.
@@ -112,6 +118,10 @@ type result struct {
 	remindsOn bool
 	// tookBack is true when this look removed the unsent reminder draft from Gmail.
 	tookBack bool
+	// reminded is true when today's reminder is written: it uses up a custom reminder of today.
+	reminded bool
+	// allWait is true when every task waits for a later custom day, so this look says nothing.
+	allWait bool
 }
 
 // event is one line of the reminder history (PRD FR-12).
@@ -256,12 +266,12 @@ func (w *groupWorker) load(ctx context.Context, args GroupArgs) (*group, error) 
 		var person, last []byte
 		if err := tx.QueryRow(ctx, `
 			select g.daily_run_id::text, r.run_date, g.status, g.wanted, g.provider_matter_id, g.person, g.provider_task_ids,
-			       g.outcome, g.looked_at, coalesce(g.integration_id::text, ''), coalesce(i.name, '')
+			       g.outcome, g.looked_at, coalesce(g.integration_id::text, ''), coalesce(i.name, ''), g.draft_id is not null
 			from follow_up_groups g join daily_runs r on r.id = g.daily_run_id
 			left join integrations i on i.id = g.integration_id
 			where g.id = $1`, g.id).
 			Scan(&g.runID, &g.runDate, &g.status, &g.wanted, &g.matterID, &person, &g.taskIDs, &last, &g.lookedAt,
-				&g.mailboxID, &g.mailboxName); err != nil {
+				&g.mailboxID, &g.mailboxName, &g.hasDraft); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errGone
 			}
@@ -433,7 +443,7 @@ func (g *group) process(ctx context.Context) (result, error) {
 
 	// The backend decides whether a reminder is due. The AI is asked only when there is a reply to
 	// judge or a text to write.
-	reminderDue := rules.Decide(found, rules.ResponseNone, engagement, len(history.Days), g.firm.ReminderDays).Action == rules.ActionRemind &&
+	reminderDue := rules.Decide(found, rules.ResponseNone, engagement, len(history.Days), g.firm.ReminderDays, len(g.custom) > 0).Action == rules.ActionRemind &&
 		drafted.IsZero() && g.reaches(found.LastSent) && !hasAnswer
 	judged := rules.ResponseNone
 	var answer *ai.FollowUpResult
@@ -483,7 +493,7 @@ func (g *group) process(ctx context.Context) (result, error) {
 	res := result{report: newReport(), events: g.history(thread.ID, history)}
 	res.report.Counts.FollowUpsKept = len(g.tasks)
 	res.report.Counts.FollowUpsSkipped = len(g.taskIDs) - len(g.tasks)
-	decision := rules.Decide(found, judged, engagement, len(history.Days), g.firm.ReminderDays)
+	decision := rules.Decide(found, judged, engagement, len(history.Days), g.firm.ReminderDays, len(g.custom) > 0)
 	switch decision.Action {
 	case rules.ActionResponded:
 		g.responded(&res, thread, later, *answer)
@@ -496,6 +506,8 @@ func (g *group) process(ctx context.Context) (result, error) {
 			Person: personLabel(g.person), Summary: decision.Reason, NeedsStaffAction: true})
 		res.review = g.item("An email in a follow-up conversation needs a check", decision.Reason, "unverified:"+last.ID, thread.ID)
 	case rules.ActionStaffEngaged:
+		// The contact of today can be the reminder itself, which the system or a person sent.
+		res.reminded = own != nil || g.hasDraft
 		if own != nil && !(g.hasLast && len(g.last.Reminders) > 0) {
 			// The contact of today is the reminder that this system sent itself. The look that
 			// sent it could not write its result down, so this one does.
@@ -523,7 +535,8 @@ func (g *group) process(ctx context.Context) (result, error) {
 			return g.callTask(ctx, clioClient, res, thread.ID, history, answer)
 		}
 		// A call task that was proposed in this round still waits in Review when the firm has
-		// raised its number of reminder days since. Reminders go on, so the proposal goes: a
+		// raised its number of reminder days since, or when staff set a custom reminder for
+		// today. Reminders go on, so the proposal goes: a
 		// person who approved it now would have staff call somebody who is still being reminded.
 		if key, err := rules.CallTaskKey(g.firm.ID, g.matterID, g.person, history.RoundStarted); err == nil {
 			res.withdrawn, res.remindsOn = append(res.withdrawn, callDedupe(key)), true
@@ -585,6 +598,24 @@ func (g *group) reread(ctx context.Context, client clio.Client) (*result, error)
 		}
 	}
 	res := result{report: newReport()}
+	custom, err := g.reminders(ctx)
+	if err != nil {
+		return nil, err
+	}
+	listed := len(g.tasks)
+	g.tasks = slices.DeleteFunc(g.tasks, func(t core.Task) bool { return custom[t.ProviderID].Waits(g.today) })
+	g.custom = nil
+	for _, t := range g.tasks {
+		if r, ok := custom[t.ProviderID]; ok && r.DueToday(g.today) {
+			g.custom = append(g.custom, r)
+		}
+	}
+	if len(g.tasks) == 0 && listed > 0 {
+		// Staff set a custom reminder since the tasks were listed. The next check says so in the
+		// report and leaves them out.
+		res.allWait = true
+		return &res, nil
+	}
 	if len(g.tasks) == 0 {
 		res.report.Counts.FollowUpsSkipped = gone
 		res.report.StaffEngaged = append(res.report.StaffEngaged, core.ReportEngagement{Matter: g.label(),
@@ -609,6 +640,15 @@ func (g *group) reread(ctx context.Context, client clio.Client) (*result, error)
 		return &res, nil
 	}
 	return nil, nil
+}
+
+// reminders reads the custom reminders of the follow-up's tasks, as they are now.
+func (g *group) reminders(ctx context.Context) (custom map[string]store.TaskReminder, err error) {
+	err = g.inFirm(ctx, g.firm.ID, func(tx pgx.Tx) error {
+		custom, err = store.TaskReminders(ctx, tx, taskIDs(g.tasks))
+		return err
+	})
+	return custom, err
 }
 
 // threadHistory reads what earlier runs know about the conversation: the replies judged
@@ -661,7 +701,7 @@ func (g *group) unfinishedDraft(ctx context.Context, thread core.Thread, lastSen
 	err = g.inFirm(ctx, g.firm.ID, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `
 			select g.draft_hash, r.run_date from follow_up_groups g join daily_runs r on r.id = g.daily_run_id
-			where g.provider_thread_id = $1 and g.draft_id is not null order by g.created_at desc limit 1`, thread.ID).Scan(&mark, &written)
+			where g.provider_thread_id = $1 and g.integration_id = $2 and g.draft_id is not null order by g.created_at desc limit 1`, thread.ID, g.mailboxID).Scan(&mark, &written)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -831,8 +871,11 @@ func (g *group) reminderEntry(day int, history rules.ReminderHistory) (core.Repo
 	if !ok {
 		return core.ReportReminder{}, errors.New("followup: a reminder has no label")
 	}
-	entry := core.ReportReminder{Person: personLabel(g.person), Matter: g.label(), ReminderDay: day, Of: g.firm.ReminderDays,
+	entry := core.ReportReminder{Person: personLabel(g.person), Matter: g.label(), ReminderDay: day, Of: max(g.firm.ReminderDays, day),
 		Reason: joined(g.tasks, rules.TaskReason), Label: label}
+	if len(g.custom) > 0 {
+		entry.Reason += ". Custom reminder of " + shortDate(g.custom[0].On) + ", set by " + oneLine(g.custom[0].SetBy)
+	}
 	if note := g.loggedDates(history); note != "" {
 		entry.Reason += ". " + note
 	}
@@ -983,7 +1026,8 @@ func (g *group) remind(ctx context.Context, mailbox gmail.Client, clioClient cli
 		default:
 			entry.Reason += ". The draft of " + shortDate(drafted) + " is still waiting in Gmail, so no second one was made"
 		}
-		res.report.Reminders = append(res.report.Reminders, entry)
+		// A draft that is held for the next look keeps a custom reminder open, as below.
+		res.report.Reminders, res.reminded = append(res.report.Reminders, entry), entry.Sent || !g.held
 		return res, nil
 	}
 
@@ -1005,6 +1049,11 @@ func (g *group) remind(ctx context.Context, mailbox gmail.Client, clioClient cli
 	}
 	if !slices.Equal(messageIDs(fresh.Messages), messageIDs(thread.Messages)) {
 		return result{}, notYet(time.Second) // something arrived or was sent: decide again
+	}
+	if custom, err := g.reminders(ctx); err != nil {
+		return result{}, err
+	} else if slices.ContainsFunc(g.tasks, func(t core.Task) bool { return custom[t.ProviderID].Waits(g.today) }) {
+		return result{}, notYet(time.Second) // staff set a custom reminder meanwhile: decide again
 	}
 
 	key, err := rules.ReminderDraftKey(g.firm.ID, g.mailboxID, thread.ID, g.today)
@@ -1061,7 +1110,9 @@ func (g *group) remind(ctx context.Context, mailbox gmail.Client, clioClient cli
 			g.fromAI(res.review, answer)
 		}
 	}
-	res.report.Reminders = append(res.report.Reminders, entry)
+	// A reminder that is to be sent and could not be yet keeps a custom reminder open: the next
+	// look sends it.
+	res.report.Reminders, res.reminded = append(res.report.Reminders, entry), entry.Sent || !toSend
 	res.events = append(res.events, event{"reminder_drafted", g.today, thread.ID, lastSent.ID})
 	return res, nil
 }
@@ -1126,6 +1177,7 @@ func (g *group) send(ctx context.Context, mailbox gmail.Client, clioClient clio.
 	if early, err := g.reread(ctx, clioClient); err != nil {
 		return false, err
 	} else if early != nil || len(g.tasks) != tasks {
+		g.held = true
 		return false, nil // the next look reports what changed
 	}
 	if _, _, today, err := g.openHours(g.firm); err != nil {
@@ -1159,6 +1211,7 @@ func (g *group) send(ctx context.Context, mailbox gmail.Client, clioClient clio.
 	})
 	switch {
 	case errors.Is(err, drafts.ErrNotOurs), errors.Is(err, drafts.ErrSwitchedOff), errors.Is(err, drafts.ErrClosed):
+		g.held = errors.Is(err, drafts.ErrClosed)
 		return false, nil // the draft stays where it is, for a person or for the next look
 	case err != nil:
 		return false, failed("Gmail", err)
@@ -1547,6 +1600,9 @@ func (g *group) save(ctx context.Context, res result, status string) error {
 			why := "Withdrew a proposed call task because the person has replied."
 			if res.remindsOn {
 				why = "Withdrew a proposed call task because the firm now reminds for more days before a call."
+				if len(g.custom) > 0 {
+					why = "Withdrew a proposed call task because a custom reminder is due today."
+				}
 			}
 			for _, n := range numbers {
 				if err := audit.Record(ctx, tx, audit.Event{
@@ -1560,7 +1616,7 @@ func (g *group) save(ctx context.Context, res result, status string) error {
 
 		// A look that reached a result says all there is to do about this follow-up now. One
 		// that failed says nothing, so it withdraws nothing.
-		if status == "done" {
+		if status == "done" && !res.allWait {
 			ids, keep := make([]string, len(tasks)), []string{}
 			for i, t := range tasks {
 				ids[i] = t.ID
@@ -1569,6 +1625,12 @@ func (g *group) save(ctx context.Context, res result, status string) error {
 				keep = append(keep, res.review.DedupeKey)
 			}
 			if err := withdraw(ctx, tx, ids, keep, res.review == nil && len(res.report.Responses) > 0, g.Clock.Now()); err != nil {
+				return err
+			}
+		}
+
+		if res.reminded && len(g.custom) > 0 {
+			if err := store.TaskReminderWritten(ctx, tx, taskIDs(g.tasks), g.today); err != nil {
 				return err
 			}
 		}

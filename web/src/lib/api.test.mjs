@@ -80,6 +80,53 @@ test("the session goes with every request, and a visitor without one is sent to 
   globalThis.testHeaders = undefined;
 });
 
+test("a cookie that is no session of ours counts as none, so that the person can sign in again", async () => {
+  // Anyone can write a cookie. Of these, fetch() takes none as a header, and would fail each screen and the sign-in.
+  for (const value of ["a\nb", "a\r\nX-Other: 1", "ключ", "\u0000", "a token", "two, tokens", ""]) {
+    globalThis.testCookies = [[SESSION_COOKIE, { value }]];
+    authorization = "nothing was asked";
+    assert.deepEqual(await apiGet("/ok", okSchema), { ok: true }, JSON.stringify(value));
+    assert.equal(authorization, undefined, JSON.stringify(value));
+    assert.deepEqual(await runAction("DELETE", "/done"), { ok: true });
+  }
+  // What the API gives out: 32 random bytes as base64url.
+  const token = Buffer.alloc(32, 0xfb).toString("base64url");
+  assert.match(token, /[-_]/);
+  globalThis.testCookies = [[SESSION_COOKIE, { value: token }]];
+  await apiGet("/ok", okSchema);
+  assert.equal(authorization, `Bearer ${token}`);
+  globalThis.testCookies = undefined;
+});
+
+test("a screen waits ten seconds for the API and an action thirty, and each says what a person can do", async (t) => {
+  const waits = [];
+  t.mock.method(AbortSignal, "timeout", (milliseconds) => {
+    waits.push(milliseconds);
+    return AbortSignal.abort(new DOMException("The operation timed out.", "TimeoutError"));
+  });
+  // A screen changes nothing, so there is nothing to check before it is read again.
+  await assert.rejects(apiGet("/ok", okSchema), {
+    status: 0,
+    code: "no_answer",
+    message: "The server could not be reached. Try again in a moment.",
+  });
+  const { message } = await runAction("POST", "/done");
+  assert.match(message, /Check whether the change was made/);
+  assert.deepEqual(waits, [10_000, 30_000]);
+});
+
+test("without an address in the settings the API is asked on this machine", async (t) => {
+  const address = process.env.LUXORA_API_URL;
+  delete process.env.LUXORA_API_URL;
+  const fetched = t.mock.method(globalThis, "fetch", async () => new Response('{"ok":true}'));
+  try {
+    assert.deepEqual(await apiGet("/ok", okSchema), { ok: true });
+  } finally {
+    process.env.LUXORA_API_URL = address;
+  }
+  assert.equal(fetched.mock.calls[0].arguments[0], "http://localhost:8080/ok");
+});
+
 test("an action reports its result instead of throwing", async () => {
   assert.deepEqual(await runAction("POST", "/done"), { ok: true });
   assert.deepEqual(await runAction("POST", "/invalid"), {

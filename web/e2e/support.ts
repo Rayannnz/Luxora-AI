@@ -53,6 +53,15 @@ export const test = base.extend<{ consoleErrors: string[] }>({
 });
 
 export const SCREENS = [
+  ["Dashboard", "/dashboard/overview"],
+  ["Matters", "/dashboard/matters"],
+  ["Email Replies", "/dashboard/email-replies"],
+  ["Tasks", "/dashboard/tasks"],
+  ["Bank Closing Status", "/dashboard/bank-closing"],
+  ["Staff Responders", "/dashboard/staff-responders"],
+  ["Priority Contacts", "/dashboard/priority-contacts"],
+  ["VIP Clients", "/dashboard/vip-clients"],
+  ["New Client Leads", "/dashboard/new-client-leads"],
   ["Daily report", "/dashboard/daily-report"],
   ["Review", "/dashboard/review"],
   ["Conversations", "/dashboard/conversations"],
@@ -64,6 +73,27 @@ export const SCREENS = [
 ] as const;
 
 const REPOSITORY = resolve(__dirname, "../..");
+
+/**
+ * Whether the page is wider than the window, and what of it is out of reach: text or a control that ends beyond the
+ * right edge and is in no box that scrolls. The page's column cuts off what is too wide, so its width alone says little.
+ */
+export const outOfReach = (page: Page): Promise<string[]> =>
+  page.evaluate(() => {
+    const scrolls = (element: Element | null): boolean =>
+      element !== null &&
+      (["auto", "scroll"].includes(getComputedStyle(element).overflowX) || scrolls(element.parentElement));
+    const root = document.documentElement;
+    const beyond = [...document.querySelectorAll("main *")].filter((element) => {
+      const { width, height, right } = element.getBoundingClientRect();
+      // Two pixels: what only a screen reader reads is one pixel big.
+      return width > 2 && height > 2 && right > innerWidth + 1 && element.checkVisibility() && !scrolls(element);
+    });
+    return [
+      ...(root.scrollWidth > root.clientWidth ? [`the page is ${root.scrollWidth} pixels wide`] : []),
+      ...beyond.map((element) => `${element.tagName}: ${element.textContent?.trim().slice(0, 60)}`),
+    ];
+  });
 
 /** Asks the stand-ins of the throwaway copy, in the way deploy/README.md shows. A body makes it a POST. */
 export function standins(path: string, body?: string): string {
@@ -80,6 +110,11 @@ export function standins(path: string, body?: string): string {
 /** Starts the worker of a copy that `e2e/stack idle` made. */
 export function startWorker() {
   execFileSync("docker", ["start", "luxora-uitest-worker-1"]);
+}
+
+/** Stops the API of the throwaway copy, and starts it again: the web app stays up, as when a server is restarted. */
+export function api(what: "stop" | "start") {
+  execFileSync("docker", [what, "luxora-uitest-api-1"]);
 }
 
 export interface ClioTask {

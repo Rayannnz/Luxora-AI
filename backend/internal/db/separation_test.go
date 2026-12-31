@@ -26,6 +26,8 @@ var oneOfEach = []struct{ table, insert string }{
 	{"matter_custom_fields", `insert into matter_custom_fields (firm_id, matter_id, field_id, field_name) select $1, id, '1', 'DEAD' from matters where firm_id = $1`},
 	{"matter_contacts", `insert into matter_contacts (firm_id, matter_id, provider_contact_id) select $1, id, '1' from matters where firm_id = $1`},
 	{"clio_tasks", `insert into clio_tasks (firm_id, provider_task_id, name, due_status) values ($1, '9201', 'Follow up', 'overdue')`},
+	// The task's id differs by firm, so that a row moved to the other firm is no duplicate there.
+	{"task_reminders", `insert into task_reminders (firm_id, provider_task_id, remind_on, set_by) select $1, '9201-' || $1::uuid::text, '2027-01-05', id from users where firm_id = $1`},
 	{"email_messages", `insert into email_messages (firm_id, integration_id, provider_message_id, provider_thread_id, received_at) select $1, id, 'm', 't', now() from integrations where firm_id = $1`},
 	{"email_task_matches", `insert into email_task_matches (firm_id, email_message_id, match_method, confidence) select $1, id, 'thread', 0.9 from email_messages where firm_id = $1`},
 	{"instruction_versions", `insert into instruction_versions (firm_id, version, body, active) values ($1, 1, 'Be brief.', true)`},
@@ -34,7 +36,9 @@ var oneOfEach = []struct{ table, insert string }{
 	{"off_topic_replies", `insert into off_topic_replies (firm_id, provider_thread_id, provider_message_id) values ($1, 't', 'm')`},
 	{"matter_threads", `insert into matter_threads (firm_id, integration_id, provider_thread_id, matter_id, link_method, link_confidence)
 		select $1, (select id from integrations where firm_id = $1 limit 1), 't', (select id from matters where firm_id = $1 limit 1), 'chosen', 1`},
-	{"matter_conversations", `insert into matter_conversations (firm_id, matter_id) select $1, (select id from matters where firm_id = $1 limit 1)`},
+	{"matter_conversations", `insert into matter_conversations (firm_id, matter_id, status) select $1, (select id from matters where firm_id = $1 limit 1), 'consolidation_requested'`},
+	{"new_thread_files", `insert into new_thread_files (firm_id, matter_id, position, name, content_type, size_bytes, content_encrypted)
+		select $1, matter_id, 1, 'survey.pdf', 'application/pdf', 1, 'x' from matter_conversations where firm_id = $1`},
 	{"user_mailboxes", `insert into user_mailboxes (firm_id, user_id, integration_id)
 		select $1, (select id from users where firm_id = $1 limit 1), (select id from integrations where firm_id = $1 limit 1)`},
 	{"review_items", `insert into review_items (firm_id, kind, title, reason) values ($1, 'manual', 'Look', 'Unclear')`},
@@ -44,6 +48,11 @@ var oneOfEach = []struct{ table, insert string }{
 	{"audit_events", `insert into audit_events (firm_id, actor_type, event_type) values ($1, 'system', 'x.y')`},
 	{"ai_calls", `insert into ai_calls (firm_id, purpose, provider, model, outcome) values ($1, 'follow_up', 'local', 'm', 'ok')`},
 	{"ai_leases", `insert into ai_leases (firm_id, slot, holder, expires_at) values ($1, 1, 'h', now())`},
+	{"bank_files", `insert into bank_files (firm_id, property_address) values ($1, '14 Example Street')`},
+	// The conversation's id differs by firm, so that pointing a row at the other firm's mailbox is
+	// refused for the mailbox and not as a duplicate.
+	{"email_threads", `insert into email_threads (firm_id, integration_id, provider_thread_id) select $1, id, 't-' || $1::uuid::text from integrations where firm_id = $1`},
+	{"watched_contacts", `insert into watched_contacts (firm_id, kind, name, email, provider_contact_id) values ($1, 'vip', 'Dana Pike', 'dana@pike-law.example', '7001')`},
 	{"ai_evaluations", `insert into ai_evaluations (firm_id, provider, endpoint, model, total, started_at) values ($1, 'local', '', 'm', 12, now())`},
 }
 
@@ -210,14 +219,15 @@ func TestNoRowCanPointAtAnotherFirmsRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows, err := d.Owner.Query(ctx, `
-		select c.conrelid::regclass::text, a.attname::text, c.confrelid::regclass::text
-		from pg_constraint c cross join unnest(c.conkey) k
-		join pg_attribute a on a.attrelid = c.conrelid and a.attnum = k and a.attname <> 'firm_id'
+		select c.conrelid::regclass::text, a.attname::text, c.confrelid::regclass::text, b.attname::text
+		from pg_constraint c cross join unnest(c.conkey, c.confkey) k (here, there)
+		join pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.here and a.attname <> 'firm_id'
+		join pg_attribute b on b.attrelid = c.confrelid and b.attnum = k.there
 		where c.contype = 'f' and c.connamespace = 'public'::regnamespace order by 1, 2`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	type reference struct{ From, Column, To string }
+	type reference struct{ From, Column, To, Key string }
 	references, err := pgx.CollectRows(rows, pgx.RowToStructByPos[reference])
 	if err != nil {
 		t.Fatal(err)
@@ -234,7 +244,7 @@ func TestNoRowCanPointAtAnotherFirmsRow(t *testing.T) {
 	for _, r := range references {
 		t.Run(r.From+"."+r.Column, func(t *testing.T) {
 			point := func(firm string) error {
-				id := text(t, d, "select id::text from "+r.To+" where firm_id = $1", firm)[0]
+				id := text(t, d, "select "+r.Key+"::text from "+r.To+" where firm_id = $1", firm)[0]
 				return db.WithFirm(ctx, d.App, own, func(tx pgx.Tx) error {
 					tag, err := tx.Exec(ctx, fmt.Sprintf("update %s set %s = $1", r.From, r.Column), id)
 					if err == nil && tag.RowsAffected() != 1 {

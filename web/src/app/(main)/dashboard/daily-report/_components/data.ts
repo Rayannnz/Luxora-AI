@@ -11,6 +11,7 @@ const exceptionKindSchema = z.enum([
   "missing_clio_data",
   "excluded_matter",
   "integration_error",
+  "custom_reminder",
 ]);
 
 export type ExceptionKind = z.infer<typeof exceptionKindSchema>;

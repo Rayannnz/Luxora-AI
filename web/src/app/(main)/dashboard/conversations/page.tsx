@@ -11,7 +11,7 @@ export default async function Page() {
   const conversations = await getConversations(await activeMailbox());
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-1 flex-col gap-4">
       <div className="space-y-1">
         <h1 className="text-3xl font-semibold tracking-tight">Conversations</h1>
         <MailboxLine />

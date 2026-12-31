@@ -63,6 +63,9 @@ func (w *mailboxWorker) Work(ctx context.Context, job *river.Job[MailboxArgs]) e
 	if err == nil {
 		err = w.checkMail(ctx, firmID, c, mailbox)
 	}
+	if err == nil && w.AfterCheck != nil {
+		err = w.AfterCheck(ctx, firmID, c.id, mailbox)
+	}
 	if err == nil {
 		err = w.checkLabels(ctx, firmID, c, mailbox)
 	}

@@ -53,6 +53,11 @@ var requests = []request{
 		_, err := c.MatterNotes(ctx, id, today)
 		return err
 	}},
+	{"one matter", func(c *clio.API, ctx context.Context, id string) error { _, err := c.Matter(ctx, id); return err }},
+	{"contacts by id", func(c *clio.API, ctx context.Context, id string) error {
+		_, err := c.Contacts(ctx, clio.ContactFilter{IDs: []string{id}})
+		return err
+	}},
 	{"tasks by name", func(c *clio.API, ctx context.Context, id string) error {
 		_, err := c.OpenTasksNamed(ctx, id, "Call Sam")
 		return err
@@ -180,6 +185,14 @@ func TestAListThatBreaksOffGivesNothing(t *testing.T) {
 			got, err := c.MatterNotes(context.Background(), "7", today)
 			return len(got), err
 		}},
+		{"clients", func(c *clio.API) (int, error) {
+			got, err := c.Contacts(context.Background(), clio.ContactFilter{ClientsOnly: true})
+			return len(got), err
+		}},
+		{"contacts by id", func(c *clio.API) (int, error) {
+			got, err := c.Contacts(context.Background(), clio.ContactFilter{IDs: []string{"9"}})
+			return len(got), err
+		}},
 	} {
 		for _, c := range []struct{ name, next string }{
 			{"the second page fails", "http://%s/api/v4/second.json"},
@@ -197,7 +210,8 @@ func TestAListThatBreaksOffGivesNothing(t *testing.T) {
 					next := strings.Replace(c.next, "%s", r.Host, 1)
 					next = strings.Replace(next, "%s", r.URL.String(), 1)
 					_ = json.NewEncoder(w).Encode(map[string]any{
-						"data": []any{map[string]any{"id": 9, "name": "Call Sam", "due_at": "2026-12-01", "date": "2026-12-23"}},
+						"data": []any{map[string]any{"id": 9, "name": "Call Sam", "due_at": "2026-12-01", "date": "2026-12-23",
+							"is_client": true, "primary_email_address": "sam@example.com"}},
 						"meta": map[string]any{"paging": map[string]string{"next": next}}})
 				})
 				if n, err := r.do(client); err == nil || n != 0 {
@@ -434,6 +448,74 @@ func TestAnAddressThatIsNone(t *testing.T) {
 	for _, base := range []string{"", "app.clio.com", "/api", "http://[bad"} {
 		if client, err := clio.New(http.DefaultClient, base, core.SystemClock{}); err == nil || client != nil {
 			t.Errorf("%q was accepted", base)
+		}
+	}
+}
+
+// The other side of it: a job that is not stopped waits until Clio's minute is over, and then asks.
+func TestTheRealClockWaitsForClio(t *testing.T) {
+	var reset, second time.Time
+	client := answering(t, core.SystemClock{}, func(w http.ResponseWriter, _ *http.Request) {
+		if reset.IsZero() {
+			reset = time.Unix(time.Now().Add(time.Second).Unix(), 0) // Clio names whole seconds
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(reset.Unix(), 10))
+		} else {
+			second = time.Now()
+		}
+		_, _ = io.WriteString(w, `{"data":{"name":"Dana"}}`)
+	})
+	must[string](t)(client.Account(t.Context()))
+	if name := must[string](t)(client.Account(t.Context())); name != "Dana" || second.Before(reset) {
+		t.Errorf("%q, asked %s before the minute was over", name, reset.Sub(second))
+	}
+}
+
+// Clio is reached over TLS, and its next pages are too.
+func TestPagesAreReadOverTLS(t *testing.T) {
+	fake := cliofake.New(core.SystemClock{})
+	server := httptest.NewTLSServer(fake)
+	t.Cleanup(server.Close)
+	client := must[*clio.API](t)(clio.New(server.Client(), server.URL, core.SystemClock{}))
+	for i := range 201 {
+		fake.AddContact(core.Contact{Name: "Client", IsClient: true, Email: fmt.Sprintf("client%d@example.com", i)})
+	}
+	if got := must[[]core.DirectoryContact](t)(client.Contacts(t.Context(), clio.ContactFilter{ClientsOnly: true})); len(got) != 201 || fake.Requests() != 2 {
+		t.Errorf("%d clients after %d requests, want 201 after 2", len(got), fake.Requests())
+	}
+}
+
+// Another program with the same access used up the minute before this one asked anything. The first
+// answer is a refusal, and it says how long to wait.
+func TestAnotherProgramUsedUpTheMinute(t *testing.T) {
+	client, fake, clock := setup(t)
+	fake.SetRateLimit(2)
+	for range 2 {
+		fake.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/v4/users/who_am_i.json", nil))
+	}
+	clock.Advance(20 * time.Second)
+	_, err := client.Account(t.Context())
+	var limited *clio.RateLimitError
+	if !errors.As(err, &limited) || limited.RetryAfter != 40*time.Second {
+		t.Fatalf("got %v, want to wait 40 seconds", err)
+	}
+	// Whoever asks again at once waits for the new minute, instead of being refused again.
+	if must[string](t)(client.Account(t.Context())); clock.Slept() != 40*time.Second {
+		t.Errorf("waited %s", clock.Slept())
+	}
+}
+
+// Without its labels Clio gives a picklist's value as a number. The options of every field are read
+// once, and each value gets the words of its own field.
+func TestEachPicklistHasItsOwnWords(t *testing.T) {
+	client, fake, _ := setup(t)
+	fake.SetPicklistLabels(false)
+	id := fake.AddMatter(core.Matter{CustomFields: []core.CustomField{{Name: "DEAD", Value: "Yes"}, {Name: "BANK CLOSING", Value: "No"}, {Name: "TITLE COMPANY", Value: "Acme Title"}}},
+		"DEAD", "BANK CLOSING", "TITLE COMPANY")
+	m := must[[]core.Matter](t)(client.Matters(t.Context(), []string{id}))[0]
+	for name, want := range map[string]string{"DEAD": "Yes", "BANK CLOSING": "No", "TITLE COMPANY": "Acme Title"} {
+		if got, _ := m.Field(name); got != want {
+			t.Errorf("%s is %q, want %q", name, got, want)
 		}
 	}
 }

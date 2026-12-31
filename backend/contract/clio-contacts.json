@@ -1,0 +1,22 @@
+{
+  "contacts": [
+    {
+      "clioId": "182",
+      "name": "Northgate Title Agency",
+      "emails": [
+        "orders@northgate-title.example"
+      ],
+      "isClient": false
+    },
+    {
+      "clioId": "175",
+      "name": "Priya Okafor",
+      "emails": [
+        "priya@okafor.example",
+        "priya.okafor@work.example"
+      ],
+      "isClient": true
+    }
+  ],
+  "more": false
+}

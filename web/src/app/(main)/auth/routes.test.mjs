@@ -15,7 +15,7 @@ const SESSION = "__Host-luxora_session";
 const SIGN_IN = "__Host-luxora_sign_in";
 const CONNECT = "__Host-luxora_connect";
 const REVIEW = "/dashboard/review?kind=manual";
-const HOME = "/dashboard/daily-report";
+const HOME = "/dashboard/overview";
 const SECRET = "an invented password";
 const GOOGLE = "https://accounts.google.com/o/oauth2/v2/auth?client_id=example&state=s";
 const to = (path) => encodeURIComponent(path);
@@ -65,7 +65,7 @@ before(async () => {
 after(() => api.close());
 
 /**
- * Sends one browser request to its handler. A form makes it a POST. Returns the status, the address the browser is
+ * Sends one browser request to its handler. A form makes it a POST, and "" one without a form in it. Returns the status, the address the browser is
  * sent to, and the cookies the answer sets, by name.
  */
 async function send(path, { form, cookies = {}, site = "same-origin", apiAnswers = {} } = {}) {
@@ -81,7 +81,7 @@ async function send(path, { form, cookies = {}, site = "same-origin", apiAnswers
   };
 
   const request = new NextRequest(`http://luxora.example${path}`, {
-    method: form ? "POST" : "GET",
+    method: form === undefined ? "GET" : "POST",
     headers: { "sec-fetch-site": site },
     body: form && new URLSearchParams(form),
   });
@@ -247,6 +247,62 @@ test("a person who declines at Google or Clio is told so, and the API is not ask
   assert.equal(connect.location, "/dashboard/connections?problem=declined");
   assertCleared(connect.cookies[CONNECT]);
   assert.deepEqual(asked, []);
+});
+
+test("a request without its form, and an answer without its parts, go to a page that can say what to do", async () => {
+  // Not from our pages: a POST with nothing in it, and Google's address opened by hand or cut off by a mail program.
+  const session = { [SESSION]: "token" };
+  const none = { form: "", cookies: session };
+  await send("/auth/start", { ...none, apiAnswers: { "/v1/sign-in/start": refusal(409, "not_configured") } });
+  assert.deepEqual(asked[0].body, { to: HOME });
+
+  const password = await send("/auth/password", {
+    ...none,
+    apiAnswers: { "/v1/sign-in/password": refusal(403, "wrong_password") },
+  });
+  assert.deepEqual(asked[0].body, { email: "", password: "", to: HOME });
+  assert.equal(password.location, `/auth/sign-in?to=${to(HOME)}&problem=wrong_password`);
+
+  const accepted = await send("/auth/accept", { ...none, apiAnswers: { "/v1/me/accept-firm": [204] } });
+  assert.equal(accepted.location, HOME);
+
+  const connect = await send("/connect/start", {
+    ...none,
+    apiAnswers: { "/v1/connections/undefined/authorize": refusal(404, "not_found") },
+  });
+  assert.equal(connect.location, "/dashboard/connections?problem=not_found");
+
+  const finished = await send("/auth/callback", { apiAnswers: { "/v1/sign-in/finish": refusal(400, "expired") } });
+  assert.deepEqual(asked[0].body, { code: "", state: "", flow: "" });
+  assert.equal(finished.location, `/auth/sign-in?to=${to(HOME)}&problem=expired`);
+  assert.equal(finished.cookies[SESSION], undefined);
+
+  const connected = await send("/connect/callback", {
+    cookies: session,
+    apiAnswers: { "/v1/connections/finish": refusal(400, "expired") },
+  });
+  assert.deepEqual(asked[0].body, { code: "", state: "", flow: "" });
+  assert.equal(connected.location, "/dashboard/connections?problem=expired");
+});
+
+test("a session cookie that is damaged does not keep a person from signing in or out", async () => {
+  const cookies = { [SESSION]: "da\nmaged" };
+  const form = { to: REVIEW, email: "dana@example.com", password: SECRET };
+  const inAgain = await send("/auth/password", {
+    form,
+    cookies,
+    apiAnswers: { "/v1/sign-in/password": [200, signedIn] },
+  });
+  assert.deepEqual([inAgain.status, inAgain.location], [303, `/auth/confirm?to=${to(REVIEW)}`]);
+  assertCookie(inAgain.cookies[SESSION], "new-token");
+
+  const out = await send("/auth/sign-out", {
+    form: {},
+    cookies,
+    apiAnswers: { "/v1/sign-out": refusal(401, "not_signed_in") },
+  });
+  assert.deepEqual([out.status, out.location], [303, "/auth/sign-in"]);
+  assertCleared(out.cookies[SESSION]);
 });
 
 test("accepting the firm goes on to the page that was asked for", async () => {

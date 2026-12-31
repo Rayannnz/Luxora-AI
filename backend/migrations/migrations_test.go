@@ -16,8 +16,8 @@ import (
 	"luxora/backend/migrations"
 )
 
-// None of these tests gives Run a password: the role luxora_app belongs to the whole test server,
-// and changing it would break every test that runs at the same time.
+// None of these tests gives Run another password than the one the tests use: the role luxora_app
+// belongs to the whole test server, and changing it would break every test that runs at the same time.
 
 // empty is a database with nothing in it.
 func empty(t *testing.T) *dbtest.DB {
@@ -163,6 +163,53 @@ func TestUpgradeOfAnInstallationWithData(t *testing.T) {
 		when removed_at > now() - interval '1 hour' then 'now' else removed_at::text end || ' ' || (joined_at is null) from users order by email`)
 	if want := []string{"alex@firm.example here true", "kim@firm.example December 1 true", "lee@firm.example now true"}; !slices.Equal(got, want) {
 		t.Errorf("users %v, want %v (%s has no audit record)", got, want, unknown)
+	}
+}
+
+// Sending was a switch of the firm and became one of each mailbox (0750). An upgrade switches nothing on
+// that was off, and nothing off that was on.
+func TestAnUpgradeKeepsWhatMayBeSent(t *testing.T) {
+	d := empty(t)
+	upTo(t, d, "0750_sending_per_mailbox.sql")
+	for name, on := range map[string]string{"Answers Law": "false, true", "Quiet Law": "false, false", "Reminders Law": "true, false"} {
+		firm := d.Firm(t, name)
+		exec(t, d, "update firms set (send_reminders, send_answers) = ("+on+") where id = $1", firm)
+		exec(t, d, "insert into integrations (firm_id, provider, name) values ($1, 'gmail', 'One'), ($1, 'gmail', 'Two'), ($1, 'clio', 'Clio')", firm)
+	}
+	if err := migrations.Run(context.Background(), d.OwnerURL, ""); err != nil {
+		t.Fatal(err)
+	}
+	got := list(t, d, `select f.name || ' ' || i.name || ' ' || i.send_reminders || ' ' || i.send_answers
+		from integrations i join firms f on f.id = i.firm_id order by f.name, i.name`)
+	want := []string{"Answers Law Clio false false", "Answers Law One false true", "Answers Law Two false true",
+		"Quiet Law Clio false false", "Quiet Law One false false", "Quiet Law Two false false",
+		"Reminders Law Clio false false", "Reminders Law One true false", "Reminders Law Two true false"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// The priority contacts and VIP clients that were typed in by hand go, as the owner decided, once
+// (0890, DECISIONS 16.6). The lead sources stay, and a second run deletes nothing.
+func TestAnUpgradeKeepsTheLeadSources(t *testing.T) {
+	d := empty(t)
+	upTo(t, d, "0890_contacts_from_clio.sql")
+	firm := d.Firm(t, "Example Law")
+	exec(t, d, `insert into watched_contacts (firm_id, kind, name, email) values ($1, 'priority', 'Rosa Ibarra', 'rosa@ibarra.example'),
+		($1, 'vip', 'Rosa Ibarra', 'rosa@ibarra.example'), ($1, 'lead', 'Website form', 'forms@example.com')`, firm)
+	const all = "select kind || ' ' || email from watched_contacts order by kind"
+	if err := migrations.Run(context.Background(), d.OwnerURL, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := list(t, d, all); !slices.Equal(got, []string{"lead forms@example.com"}) {
+		t.Errorf("after the upgrade: %v", got)
+	}
+	exec(t, d, "insert into watched_contacts (firm_id, kind, name, email, provider_contact_id) values ($1, 'vip', 'Rosa Ibarra', 'rosa@ibarra.example', '81')", firm)
+	if err := migrations.Run(context.Background(), d.OwnerURL, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := list(t, d, all); !slices.Equal(got, []string{"lead forms@example.com", "vip rosa@ibarra.example"}) {
+		t.Errorf("after a second run: %v", got)
 	}
 }
 

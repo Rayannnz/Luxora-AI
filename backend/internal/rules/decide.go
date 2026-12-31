@@ -51,7 +51,7 @@ func ReminderDays(n int) string {
 // Decision is the outcome of the follow-up workflow for one group.
 type Decision struct {
 	Action      Action
-	ReminderDay int    // 1 up to the firm's number when Action is ActionRemind, otherwise 0
+	ReminderDay int    // from 1 when Action is ActionRemind, otherwise 0; above the firm's number on a custom day only
 	Reason      string // one sentence for the daily report
 }
 
@@ -63,7 +63,11 @@ type Decision struct {
 // callAfter is the firm's number (core.Firm.ReminderDays); anything below 1 counts as
 // DefaultReminderDays, so that a firm that was not loaded is never called after no reminder at
 // all. Anything unknown goes to a person.
-func Decide(found Response, judged ResponseStatus, engagement Engagement, reminderDays, callAfter int) Decision {
+//
+// customDay says that today is the day staff chose for the reminder of one of the tasks. It changes
+// the last step only: a reminder is written also where a call task would be due. Nothing that
+// stops a reminder on another day is passed over.
+func Decide(found Response, judged ResponseStatus, engagement Engagement, reminderDays, callAfter int, customDay bool) Decision {
 	if callAfter < 1 {
 		callAfter = DefaultReminderDays
 	}
@@ -81,7 +85,7 @@ func Decide(found Response, judged ResponseStatus, engagement Engagement, remind
 		return Decision{Action: ActionReview, Reason: "Staff engagement today could not be checked."}
 	case reminderDays < 0:
 		return Decision{Action: ActionReview, Reason: "The reminder days could not be counted."}
-	case reminderDays >= callAfter:
+	case reminderDays >= callAfter && !customDay:
 		return Decision{Action: ActionCallTask, Reason: "No reply after " + ReminderDays(reminderDays) + "."}
 	}
 	return Decision{

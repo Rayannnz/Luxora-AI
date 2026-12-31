@@ -1,0 +1,45 @@
+{
+  "matters": [
+    {
+      "id": "363101",
+      "number": "2026-0341",
+      "name": "Harlow purchase",
+      "client": "Morgan Harlow",
+      "responsibleAttorney": "Alex Morgan",
+      "status": "Open",
+      "practiceArea": "Real Estate",
+      "openedOn": "2026-11-04",
+      "pendingOn": null,
+      "closedOn": null,
+      "clioUrl": "https://app.clio.com/nc/#/matters/363101"
+    },
+    {
+      "id": "363102",
+      "number": "2026-0352",
+      "name": "Okafor sale",
+      "client": "",
+      "responsibleAttorney": "",
+      "status": "Pending",
+      "practiceArea": "",
+      "openedOn": null,
+      "pendingOn": "2026-12-01",
+      "closedOn": null,
+      "clioUrl": "https://app.clio.com/nc/#/matters/363102"
+    },
+    {
+      "id": "363088",
+      "number": "2026-0118",
+      "name": "Whitcombe sale",
+      "client": "Whitcombe Holdings",
+      "responsibleAttorney": "Alex Morgan",
+      "status": "Closed",
+      "practiceArea": "Real Estate",
+      "openedOn": "2026-03-02",
+      "pendingOn": null,
+      "closedOn": "2026-08-20",
+      "clioUrl": "https://app.clio.com/nc/#/matters/363088"
+    }
+  ],
+  "page": 1,
+  "hasMore": true
+}

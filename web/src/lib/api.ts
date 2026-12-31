@@ -56,17 +56,21 @@ async function request(method: "GET" | ActionMethod, path: string, body?: unknow
   }
 
   const headers = new Headers({ Accept: "application/json" });
-  if (body !== undefined) headers.set("Content-Type", "application/json");
+  // A form carries files. `fetch` writes its type itself, and the API takes a form only with this header.
+  const form = body instanceof FormData;
+  if (form) headers.set("X-Lexora-Files", "1");
+  else if (body !== undefined) headers.set("Content-Type", "application/json");
   // SIGN-IN: the session of the current request is added here, and nowhere else.
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
-  if (token) headers.set("Authorization", `Bearer ${token}`);
+  // The API gives out base64url. A damaged cookie counts as none: as a header it could throw, on the way in too.
+  if (token && /^[\w-]+$/.test(token)) headers.set("Authorization", `Bearer ${token}`);
 
   let response: Response;
   try {
     response = await fetch(`${process.env.LUXORA_API_URL || "http://localhost:8080"}${path}`, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: form ? body : JSON.stringify(body), // of undefined it makes undefined: no body
       cache: "no-store",
       signal: AbortSignal.timeout(method === "GET" ? 10_000 : 30_000),
     });

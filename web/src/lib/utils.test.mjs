@@ -1,7 +1,7 @@
 // Dates and times as the screens print them: New York time (DECISIONS.md, 10.5), whatever timezone the server or the
 // browser runs in, and a date without a time never moves by a day (web/AGENTS.md, "Creating or extending a screen").
 
-import { formatDate, formatDateTime } from "./utils.ts";
+import { formatDate, formatDateTime, getInitials } from "./utils.ts";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 
@@ -53,4 +53,9 @@ test("the hour that daylight saving skips and the hour it repeats are printed ri
     "1:00 AM",
     "2:00 AM",
   ]);
+});
+
+test("a person without a picture is shown by the first letters of their name", () => {
+  const names = ["Alex Morgan", "  dana   maria reyes ", "Prince", "élodie Ng", "", "   ", undefined, null];
+  assert.deepEqual(names.map(getInitials), ["AM", "DMR", "P", "ÉN", "?", "?", "?", "?"]);
 });

@@ -28,7 +28,7 @@ func TestTheWorkOfOneMailbox(t *testing.T) {
 	}
 
 	// Not a mailbox of the firm: another firm's, Clio, nobody's, and no id at all.
-	for _, path := range []string{"/v1/daily-report", "/v1/review-items"} {
+	for _, path := range []string{"/v1/daily-report", "/v1/review-items", "/v1/email-alerts", "/v1/email-replies", "/v1/conversations"} {
 		for _, id := range []string{theirs, s.ClioID, absent, "x", "%27"} {
 			s.want(t, 404, `"not_found"`, testkit.StaffEmail, "GET", path+"?mailbox="+id, nil)
 		}

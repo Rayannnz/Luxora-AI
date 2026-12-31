@@ -45,6 +45,7 @@ func TestWhichDailyReportIsShown(t *testing.T) {
 		"?date=2026-12-20": {404, `"no_report"`},
 		"?date=2026-02-30": {400, `"bad_request"`},
 		"?date=12/22/2026": {400, `"bad_request"`},
+		"?date=0000-12-22": {400, `"bad_request"`}, // the database has no such year
 	} {
 		s.want(t, c.status, c.part, testkit.StaffEmail, "GET", path+query, nil)
 	}

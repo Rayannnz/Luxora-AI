@@ -45,6 +45,7 @@ func (s *site) workOfEveryKind(t *testing.T, firmID, mailboxID string) {
 		`insert into matter_custom_fields (firm_id, matter_id, field_id, field_name) select $1, id, '1', 'DEAD' from matters where firm_id = $1 limit 1`,
 		`insert into matter_contacts (firm_id, matter_id, provider_contact_id) select $1, id, '1' from matters where firm_id = $1 limit 1`,
 		`insert into clio_tasks (firm_id, provider_task_id, name, due_status) values ($1, 't-' || $2::text, 'Follow up', 'overdue') on conflict do nothing`,
+		`insert into task_reminders (firm_id, provider_task_id, remind_on, set_by) select $1, 't-' || $2::text, '2027-01-05', id from users where firm_id = $1 limit 1`,
 		`insert into email_messages (firm_id, integration_id, provider_message_id, provider_thread_id, received_at) values ($1, $2, 'gmail-message', 'gmail-thread', now())`,
 		`insert into email_task_matches (firm_id, email_message_id, match_method, confidence) select $1, id, 'thread', 0.9 from email_messages where integration_id = $2`,
 		`insert into daily_runs (firm_id, run_date) values ($1, '2026-12-22') on conflict do nothing`,
@@ -55,6 +56,8 @@ func (s *site) workOfEveryKind(t *testing.T, firmID, mailboxID string) {
 		`insert into matter_threads (firm_id, integration_id, provider_thread_id, matter_id, link_method, link_confidence)
 			select $1, $2, 'gmail-thread', id, 'chosen', 1 from matters where firm_id = $1 limit 1`,
 		`insert into matter_conversations (firm_id, matter_id) select $1, id from matters where firm_id = $1 limit 1 on conflict do nothing`,
+		`insert into new_thread_files (firm_id, matter_id, position, name, content_type, size_bytes, content_encrypted)
+			select $1, matter_id, 1, 'survey.pdf', 'application/pdf', 1, 'x' from matter_conversations where firm_id = $1 limit 1`,
 		// An item that names only an email of the mailbox, with an approval and an AI call.
 		`insert into review_items (firm_id, kind, title, reason, email_message_id) select $1, 'manual', 'An email', 'Unclear', id from email_messages where integration_id = $2`,
 		`insert into approvals (firm_id, review_item_id, reviewer_id, decision)
@@ -139,6 +142,7 @@ func TestDeletingAMailboxDeletesItsData(t *testing.T) {
 		{"approvals of its items", `select count(*) from approvals where $1::text <> ''`},
 		{"the AI's text about its conversations", `select count(*) from matter_conversations where (context_state <> 'none' or context_text <> '' or new_subject <> ''
 			or new_to <> '[]' or status <> 'open') and $1::text <> ''`},
+		{"files that waited for its new conversation", "select count(*) from new_thread_files where firm_id = '" + s.FirmID + "' and $1::text <> ''"},
 	} {
 		if n := s.one(t, "select ("+c.query+")::text", gone); n != "0" {
 			t.Errorf("%s: %s", c.what, n)
@@ -243,7 +247,7 @@ func TestAResetDeletesTheFirmsWorkAndKeepsItsSettings(t *testing.T) {
 		t.Errorf("the other firm has %s jobs", n)
 	}
 	line := s.one(t, "select event_type || ' ' || actor_name || ': ' || summary from audit_events where firm_id = $1", s.FirmID)
-	for _, part := range []string{"data.reset ", "5 review items", "1 email,", "audit record", "Users, settings and connections were kept.", "Automatic sending was switched off for every mailbox."} {
+	for _, part := range []string{"data.reset ", "5 review items", "1 email,", "audit record", "Users, settings, connections, the contact lists and the bank closing files were kept.", "Automatic sending was switched off for every mailbox."} {
 		if !strings.Contains(line, part) {
 			t.Errorf("the audit line lacks %q: %s", part, line)
 		}

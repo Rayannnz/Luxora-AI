@@ -29,7 +29,8 @@ import (
 //	conversation_context     asks the firm's AI what the picked conversations say. The answer
 //	                         is for the firm's own staff and stays in the product.
 //	conversation_new_thread  creates the draft of the one new email in Gmail, once, inside
-//	                         business hours. A person reads it there and sends it.
+//	                         business hours, with the files a person attached. A person reads
+//	                         it there and sends it.
 //
 // Nothing here sends. The draft answers no message, so drafts.Send would refuse it anyway.
 
@@ -60,6 +61,9 @@ type NewThreadArgs struct {
 func (NewThreadArgs) Kind() string { return "conversation_new_thread" }
 
 func (NewThreadArgs) InsertOpts() river.InsertOpts { return river.InsertOpts{MaxAttempts: 5} }
+
+// errNotWanted means the request ended, or was replaced by another, while its job was at work.
+var errNotWanted = errors.New("conversations: the new conversation is no longer asked for")
 
 var errNoSlot = errors.New("conversations: the firm's AI is busy")
 
@@ -149,7 +153,7 @@ func (w *contextWorker) write(ctx context.Context, args ContextArgs) error {
 
 	in := ai.ContextInput{Matter: matter}
 	leftOut := 0
-	for _, p := range places {
+	for i, p := range places {
 		mailbox, err := w.Connectors.Gmail(ctx, args.FirmID, p.MailboxID)
 		if err != nil {
 			return err
@@ -170,6 +174,9 @@ func (w *contextWorker) write(ctx context.Context, args ContextArgs) error {
 				// from whom it says (rules, "Which messages can be relied on").
 				leftOut++
 			default:
+				// Gmail's ids are unique only within one mailbox. Without the conversation's number, an
+				// outside email could share its id with one of the firm's and be shown to the model as the firm's.
+				m.ID = fmt.Sprintf("%d-%s", i+1, m.ID)
 				in.Messages = append(in.Messages, m)
 				if fromFirm {
 					in.FirmMessageIDs = append(in.FirmMessageIDs, m.ID)
@@ -238,6 +245,8 @@ func (w *newThreadWorker) Work(ctx context.Context, job *river.Job[NewThreadArgs
 		return err
 	case errors.Is(err, ledger.ErrInProgress):
 		return river.JobSnooze(15 * time.Second)
+	case errors.Is(err, errNotWanted):
+		return nil // a request that replaced it has a job of its own
 	case err != nil && problem == "" && job.Attempt < job.MaxAttempts:
 		return err
 	case err == nil && problem == "":
@@ -249,6 +258,10 @@ func (w *newThreadWorker) Work(ctx context.Context, job *river.Job[NewThreadArgs
 	if err != nil {
 		w.Log.Warn("the draft of a new conversation was not created", "firm_id", job.Args.FirmID, "matter_id", job.Args.MatterID, "error", err.Error())
 	}
+	// Written down even when the job's time ran out, as a slow upload of large files can make it:
+	// the request, and its files with it, would otherwise wait for ever.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
 	// Not left among the failed jobs: the matter is open again and its page says why.
 	return db.WithFirm(ctx, w.Pool, job.Args.FirmID, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `update matter_conversations set status = 'open', new_problem = $2, new_text = '', updated_at = now()
@@ -337,22 +350,48 @@ func (w *newThreadWorker) draft(ctx context.Context, args NewThreadArgs) (proble
 	// ponytail: Gmail cannot be asked whether this draft exists, so there is no find. A worker
 	// that dies between Gmail's answer and the ledger's record leaves a second draft at the next
 	// attempt. A person sees both in Gmail and sends one; nothing is sent by the system.
+	refused := false // by Gmail, with files
 	reference, _, err := ledger.Do(ctx, w.Pool, args.FirmID, ledger.Action{
 		Key: key, Type: "gmail.create_draft", TargetID: mailboxID, ActorID: by.ID, ActorName: by.Name,
 		Summary: fmt.Sprintf("Drafted one new conversation for matter %s in the mailbox %s, to %s. Nothing was sent.",
 			number, mailboxWas, count(len(to)+len(cc), "recipient")),
 	}, nil, func(ctx context.Context) (string, error) {
-		draft, err := mailbox.CreateDraft(ctx, people(to), people(cc), subject, body)
+		// The files are read only now, because they are large, and only for the request that this
+		// draft is written for: without this look, a request that ended a moment ago would be
+		// drafted without its files, or with those of the next one.
+		var files []gmail.File
+		err := db.WithFirm(ctx, w.Pool, args.FirmID, func(tx pgx.Tx) error {
+			var stands bool
+			err := tx.QueryRow(ctx, `select exists (select from matter_conversations where matter_id = $1
+				and status = 'consolidation_requested' and new_draft_id is null and new_requested_at = $2)`, args.MatterID, requested).Scan(&stands)
+			if err != nil {
+				return err
+			}
+			if !stands {
+				return errNotWanted
+			}
+			files, err = loadFiles(ctx, tx, w.Box, args.FirmID, args.MatterID)
+			return err
+		})
+		if err != nil {
+			return "", err
+		}
+		draft, err := mailbox.CreateDraft(ctx, people(to), people(cc), subject, body, files...)
+		refused = len(files) > 0 && errors.Is(err, gmail.ErrRefused)
 		return draft.ID + " " + draft.ThreadID, err
 	})
+	if refused {
+		return "Gmail refused the draft with these files. It takes no programs, for example, and no archives that hold them. Ask for the new conversation again without such a file.", err
+	}
 	if err != nil {
 		return "", err
 	}
 	draftID, threadID, _ := strings.Cut(reference, " ")
 	return "", db.WithFirm(ctx, w.Pool, args.FirmID, func(tx pgx.Tx) error {
-		// From here on the draft in Gmail is the email, and a person may change it there.
+		// From here on the draft in Gmail is the email, and a person may change it there. The
+		// files that waited for it go with this update (migration 0870).
 		_, err := tx.Exec(ctx, `update matter_conversations set new_draft_id = $2, new_thread_id = $3, new_text = '', new_problem = '', updated_at = now()
-			where matter_id = $1 and status = 'consolidation_requested'`, args.MatterID, draftID, threadID)
+			where matter_id = $1 and status = 'consolidation_requested' and new_requested_at = $4`, args.MatterID, draftID, threadID, requested)
 		return err
 	})
 }

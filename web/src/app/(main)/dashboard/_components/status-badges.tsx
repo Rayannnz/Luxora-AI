@@ -11,7 +11,7 @@ export type GmailLabel = z.infer<typeof gmailLabelSchema>;
 
 export type DueStatus = z.infer<typeof dueStatusSchema>;
 
-export type Tone = "neutral" | "info" | "warning" | "success" | "danger";
+export type Tone = "neutral" | "info" | "warning" | "success" | "danger" | "orange" | "teal";
 
 // The one place for status colours: a tint with its border, and a text colour that reads on the tint and on
 // white (4.5 to 1 or better). "info" is the brand's blue.
@@ -21,6 +21,8 @@ const TONE_SURFACE: Record<Tone, string> = {
   warning: "border-amber-500/25 bg-amber-500/10",
   success: "border-green-500/25 bg-green-500/10",
   danger: "border-destructive/25 bg-destructive/10",
+  orange: "border-orange-500/25 bg-orange-500/10",
+  teal: "border-teal-500/25 bg-teal-500/10",
 };
 
 /** The text colour of a tone, for a line that says what the tone means. */
@@ -30,6 +32,8 @@ export const TONE_TEXT: Record<Tone, string> = {
   warning: "text-amber-700 dark:text-amber-300",
   success: "text-green-700 dark:text-green-300",
   danger: "text-red-700 dark:text-red-300",
+  orange: "text-orange-700 dark:text-orange-300",
+  teal: "text-teal-700 dark:text-teal-300",
 };
 
 /** The tinted surface of a tone with its text colour: a badge, or the chip around an icon. */

@@ -283,3 +283,41 @@ func TestWhenAResultIsOutOfDate(t *testing.T) {
 		}
 	}
 }
+
+// Each firm evaluates its own provider: one firm's run neither blocks nor ends another's, and is not
+// among the other's results.
+func TestEachFirmHasItsOwnEvaluation(t *testing.T) {
+	w := newWorld(t)
+	w.mustStart(t)
+	other := w.DB.Firm(t, "Other Law")
+	w.exec(t, "update firms set ai_provider = 'local', ai_endpoint = 'http://other.example/v1', ai_model = 'theirs' where id = $1", other)
+	kim := core.User{ID: w.DB.User(t, other, "kim@other.example", "administrator"), FirmID: other, Name: "Kim Park", Role: core.RoleAdministrator}
+	theirs := func() (runs []evaluation.Run) {
+		t.Helper()
+		if err := db.WithFirm(w.ctx, w.DB.App, other, func(tx pgx.Tx) error {
+			firm, err := db.LoadFirm(w.ctx, tx)
+			if err != nil {
+				return err
+			}
+			runs, err = evaluation.Latest(w.ctx, tx, firm.AI)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return runs
+	}
+	if runs := theirs(); len(runs) != 0 {
+		t.Errorf("another firm's run is shown: %+v", runs)
+	}
+	// The first firm's worker died: its run has no job any more. That is not the other firm's to end.
+	w.exec(t, "delete from river.river_job")
+	if err := db.WithFirm(w.ctx, w.DB.App, other, func(tx pgx.Tx) error { return evaluation.Start(w.ctx, tx, kim, w.Clock.Now()) }); err != nil {
+		t.Fatalf("while another firm's evaluation runs: %v", err)
+	}
+	if runs := theirs(); len(runs) != 1 || runs[0].Model != "theirs" || runs[0].Status != "running" {
+		t.Errorf("the other firm sees %+v", runs)
+	}
+	if got := w.one(t, "select string_agg(model || ' ' || status, ', ' order by model) from ai_evaluations"); got != "stand-in running, theirs running" {
+		t.Errorf("the runs: %s", got)
+	}
+}

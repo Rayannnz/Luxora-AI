@@ -102,7 +102,11 @@ func (s *Server) endpoint(rt route) http.Handler {
 			return
 		}
 		ctx := queue.WithClient(withUser(r.Context(), user), s.Queue)
-		r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+		limit := int64(maxBodyBytes)
+		if rt.takesFiles && hasFiles(r) {
+			limit = maxBodyWithFiles
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		rt.handler(w, r.WithContext(ctx))
 	})
 }

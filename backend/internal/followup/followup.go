@@ -393,19 +393,55 @@ func withdraw(ctx context.Context, tx pgx.Tx, taskIDs, keep []string, keepReplie
 	if err != nil {
 		return fmt.Errorf("followup: %w", err)
 	}
-	numbers, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	_, err = recordWithdrawn(ctx, tx, rows, "Withdrew an item that a later look at the follow-up no longer raises.")
+	return err
+}
+
+// withdrawCall withdraws a proposed call task that is also about this task, which now waits for
+// its custom reminder, and takes its line out of the day's report. taskID is Clio's. What the
+// proposal is about is in its evidence: it can name several tasks, and the others get a proposal
+// of their own at their next look.
+func withdrawCall(ctx context.Context, tx pgx.Tx, runID, taskID string, now time.Time) error {
+	rows, err := tx.Query(ctx, `
+		update review_items r set status = 'superseded', decided_at = $2
+		from clio_tasks t
+		where t.provider_task_id = $1 and r.matter_id = t.matter_id and r.status = 'pending' and r.dedupe_key like 'call_task:%'
+		  and r.payload -> 'evidence' @> jsonb_build_array(jsonb_build_object('source', 'Clio', 'reference', $1::text))
+		returning r.number`, taskID, now)
 	if err != nil {
 		return fmt.Errorf("followup: %w", err)
 	}
-	for _, n := range numbers {
-		if err := audit.Record(ctx, tx, audit.Event{
-			Type: "review.superseded", ResourceType: "review_item", ResourceID: fmt.Sprintf("R-%d", n),
-			Summary: "Withdrew an item that a later look at the follow-up no longer raises.",
-		}); err != nil {
-			return err
-		}
+	ids, err := recordWithdrawn(ctx, tx, rows, "Withdrew a proposed call task because staff set a custom reminder for a later day.")
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		update follow_up_groups set outcome = jsonb_set(outcome, '{callTasks}', (
+			select coalesce(jsonb_agg(c), '[]') from jsonb_array_elements(outcome -> 'callTasks') c
+			where coalesce(c ->> 'reviewId', '') <> all($3)))
+		where daily_run_id = $1 and $2 = any(provider_task_ids) and outcome is not null`, runID, taskID, ids); err != nil {
+		return fmt.Errorf("followup: %w", err)
 	}
 	return nil
+}
+
+// recordWithdrawn writes the audit line of each item whose number is in rows, and returns the
+// ids that people see.
+func recordWithdrawn(ctx context.Context, tx pgx.Tx, rows pgx.Rows, why string) (ids []string, err error) {
+	numbers, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return nil, fmt.Errorf("followup: %w", err)
+	}
+	for _, n := range numbers {
+		id := fmt.Sprintf("R-%d", n)
+		if err := audit.Record(ctx, tx, audit.Event{
+			Type: "review.superseded", ResourceType: "review_item", ResourceID: id, Summary: why,
+		}); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
 }
 
 // raise queues an item for a person, unless a person has already dealt with the same item

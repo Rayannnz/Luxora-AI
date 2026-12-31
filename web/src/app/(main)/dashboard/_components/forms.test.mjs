@@ -1,8 +1,15 @@
 // The rules of the forms at their edges. The API has the same rules (backend/internal/api/settings.go, connections.go
 // and auth/firm.go), so a form must not refuse what the API takes, nor promise what it refuses.
 
-import { mailboxSchema } from "../connections/_components/schema.ts";
-import { neverTogether, newThreadFormSchema, peopleOf } from "../conversations/_components/new-thread-form.ts";
+import { mailboxSchema, matterFields, mattersSchema } from "../connections/_components/schema.ts";
+import {
+  addFiles,
+  fileSize,
+  neverTogether,
+  newThreadDialogSchema,
+  newThreadFormSchema,
+  peopleOf,
+} from "../conversations/_components/new-thread-form.ts";
 import {
   aiProviderSchema,
   businessHoursSchema,
@@ -132,6 +139,20 @@ test("a mailbox needs a name that is not only spaces", () => {
   assert.deepEqual(accepted(mailboxSchema, { name: "General" }, "name", names), [true, true, false, false]);
 });
 
+test("the matters of a mailbox are Clio fields, one on each line, and each once", () => {
+  assert.deepEqual(matterFields(" BANK CLOSING \r\n\n  \nRefinance\n"), ["BANK CLOSING", "Refinance"]);
+  assert.deepEqual(matterFields(""), []);
+
+  const lines = (count) => Array.from({ length: count }, (_, i) => `Field ${i}`).join("\n");
+  const problems = (fields) => mattersSchema.safeParse({ fields }).error?.issues.map((issue) => issue.message) ?? [];
+  // No field at all is how a mailbox stops handling matters of its own.
+  for (const fine of ["", "BANK CLOSING", `${lines(20)}\n\n`, "x".repeat(200)]) assert.deepEqual(problems(fine), []);
+  assert.deepEqual(problems(lines(21)), ["Keep it to 20 fields."]);
+  assert.deepEqual(problems("x".repeat(201)), ["Keep each field name under 200 characters."]);
+  // Clio's names count without their case, as the API compares them.
+  assert.deepEqual(problems("BANK CLOSING\n bank closing "), ["A field is in the list twice."]);
+});
+
 test("one new conversation needs somebody to write to, a mailbox, one line of subject and a text", () => {
   const good = {
     to: ["dana@pike-law.example"],
@@ -157,6 +178,33 @@ test("one new conversation needs somebody to write to, a mailbox, one line of su
     false,
     true,
     false,
+  ]);
+});
+
+test("a new conversation takes ten files and 20 MB in all, and says which limit was passed", () => {
+  const file = (name, size = 1) => new File([new Uint8Array(size)], name, { lastModified: 1 });
+  const problem = (files) => newThreadDialogSchema.shape.files.safeParse(files).error?.issues.map((one) => one.message);
+  const names = Array.from({ length: 11 }, (_, i) => file(`${i}.txt`));
+  assert.equal(problem([]), undefined);
+  assert.equal(problem(names.slice(1)), undefined);
+  assert.deepEqual(problem(names), ["Attach at most 10 files. Remove some and try again."]);
+  const half = 10 * 1024 * 1024;
+  assert.equal(problem([file("a", half), file("b", half)]), undefined);
+  const large = problem([file("a", half), file("b", half + 1)]);
+  assert.deepEqual(large, ["The files may be 20 MB in all. Remove some and try again."]);
+
+  // The same file chosen twice is attached once. Two files with one name are two.
+  const chosen = addFiles([names[0]], [file("0.txt"), file("0.txt", 2)]);
+  assert.deepEqual(
+    chosen.map((one) => one.size),
+    [1, 2],
+  );
+  assert.deepEqual([0, 1, 1023, 2048, 1024 * 1024 * 1.5].map(fileSize), [
+    "0 bytes",
+    "1 byte",
+    "1023 bytes",
+    "2 KB",
+    "1.5 MB",
   ]);
 });
 

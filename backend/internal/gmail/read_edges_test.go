@@ -19,6 +19,7 @@ func TestRareStylesHideOrShow(t *testing.T) {
 		`<p style="line-height:200">no</p>`,
 		`<p style="unicode-bidi:bidi-override">no</p>`,
 		`<p style="mso-hide:all">no</p>`,
+		`<details class="more">no</details>`,
 		// Where a browser ends a declaration is not certain.
 		`<p style="foo:[;background:#000;];color:#fff">no</p>`, `<p style="foo:);color:#000">no</p>`,
 		`<style>.x{background:#15c}</style>`, // the rule may be for a link, which is as blue
@@ -33,7 +34,7 @@ func TestRareStylesHideOrShow(t *testing.T) {
 		`<div style="background:#000;color:#fff"><p style="background:inherit">Shown</p></div>`,
 		`<p style="grid-template-columns:[full] auto">Shown</p>`, `<p style="font-size:smaller">Shown</p>`, `<p style="opacity:90%">Shown</p>`,
 		`<p style="line-height:1.5">Shown</p>`, `<p style="width:auto;height:auto">Shown</p>`, `<p style="unicode-bidi:isolate">Shown</p>`,
-		`<p style="mso-hide:none">Shown</p>`,
+		`<p style="mso-hide:none">Shown</p>`, `<details class="more" open>Shown</details>`, `<p style="font-size:larger">Shown</p>`,
 		// A comment that never ends hides the rest of the sheet from a browser too.
 		`<style>.x{color:#111} /* .y{color:#fff}</style><p>Shown</p>`,
 	} {

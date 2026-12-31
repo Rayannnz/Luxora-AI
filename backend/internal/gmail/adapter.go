@@ -1,7 +1,9 @@
 package gmail
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -169,12 +171,20 @@ func (a *Adapter) CreateReplyDraft(ctx context.Context, replyTo core.Message, to
 	return readDraft(d), nil
 }
 
-func (a *Adapter) CreateDraft(ctx context.Context, to, cc []core.Address, subject, body string) (Draft, error) {
-	message, err := buildNew(to, cc, subject, body)
+func (a *Adapter) CreateDraft(ctx context.Context, to, cc []core.Address, subject, body string, files ...File) (Draft, error) {
+	message, err := buildNew(to, cc, subject, body, files)
 	if err != nil {
 		return Draft{}, fmt.Errorf("gmail: create draft: %w", err)
 	}
-	d, err := a.users.Drafts.Create(me, &gmailapi.Draft{Message: message}).Context(ctx).Do()
+	create := a.users.Drafts.Create(me, &gmailapi.Draft{Message: &gmailapi.Message{Raw: base64.URLEncoding.EncodeToString(message)}})
+	if len(files) > 0 {
+		// An email with files goes as an upload: that is the request for which Google states a size,
+		// 35 MiB (drafts.create, mediaUpload.maxSize in the API's discovery document). In one
+		// request, not in chunks, so that there is one answer to one draft.
+		create = a.users.Drafts.Create(me, &gmailapi.Draft{Message: &gmailapi.Message{}}).
+			Media(bytes.NewReader(message), googleapi.ContentType("message/rfc822"), googleapi.ChunkSize(0))
+	}
+	d, err := create.Context(ctx).Do()
 	if err != nil {
 		return Draft{}, wrap("create draft", err)
 	}
@@ -305,6 +315,9 @@ func wrap(op string, err error) error {
 				limit += ", too many at once"
 			}
 			return &RateLimitError{RetryAfter: retryAfter(api.Header), Limit: limit}
+		}
+		if api.Code == http.StatusBadRequest || api.Code == http.StatusRequestEntityTooLarge {
+			return fmt.Errorf("gmail: %s: Google answered HTTP %d (%s): %w", op, api.Code, reason, ErrRefused)
 		}
 		return fmt.Errorf("gmail: %s: Google answered HTTP %d (%s)", op, api.Code, reason)
 	}

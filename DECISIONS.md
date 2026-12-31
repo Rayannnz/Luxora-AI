@@ -21,6 +21,7 @@ The requirements are in [PRD.md](PRD.md). How the code is put together is in [AR
 13. [How the project is built](#13-how-the-project-is-built)
 14. [Automatic sending](#14-automatic-sending)
 15. [The conversations of a matter](#15-the-conversations-of-a-matter)
+16. [One place for the firm's daily work](#16-one-place-for-the-firms-daily-work)
 
 ---
 
@@ -150,6 +151,21 @@ The requirements are in [PRD.md](PRD.md). How the code is put together is in [AR
 - **Lowered:** a follow-up that already has that many reminder days gets the proposal for a call task. A reminder draft that was written earlier the same day stays in Gmail, and the day's report keeps its line beside the call task.
 - **Raised:** reminders go on. A proposal that still waits in Review is withdrawn, and the audit log says why: a person who approved it would have staff call somebody who is still being reminded. A call task that was already approved stays in Clio.
 - **Seen with the real accounts the same day:** the number was set to one, and at the next check the follow-up with one reminder day got its proposal. It was approved, and the task stood in Clio once, with its priority, its due date and the assignee of the original task. That was also the first task this product created in a real Clio.
+
+### 2.17 A custom reminder for one task holds the everyday reminders back until its day
+
+- **Decision (the owner's, 31 December 2026):** "normally general everyday reminder runs but if staff has set a custom reminder the every day reminders disables until that date comes and reminder is sent for that". On the Tasks screen a person sets a day for one follow-up task, by a calendar date or as "in N days", which only fills the same date. Until that day the task gets no everyday reminder and no call task, and the daily report says "Waits for the custom reminder of Jan 5, set by <name>". On that day, or on the next working day when the firm is closed, the reminder is written as every reminder is. From the day after, the everyday rule goes on as before (`task_reminders`, migration `0880`).
+- **One reminder, not a repeat.** Asked what the number of days means, the owner chose "once, N days from today".
+- **Only the last step of the rule changes.** `rules.Decide` gets one more input, "this is the task's custom day": where the count of reminder days would lead to a call task, a reminder is written. Everything that stops a reminder on another day stops it on this one: the person has replied, staff wrote that day, a newer message cannot be relied on, a check could not be made. The custom reminder then stays open and is tried again on the next working day.
+- **It is sent as every reminder is** (14.6): a draft, or sent when the mailbox's switch is on, through the one place that sends. No new way to send was added. A reminder that was to be sent and could not go out keeps the custom reminder open, so it goes on the next working day and no call task takes its place.
+- **Only tasks that are due or overdue.** Those are the ones the monitor reads from Clio. A task that is not due yet is not reminded before its due date; the firm can move the due date in Clio.
+- **"Lexora follows this task"** is tested with the monitor's own rules on our copy of Clio's tasks (`rules.IsFollowUpTask`, `rules.FollowUpMailbox`), so the Tasks screen asks Clio no more than before. A task Lexora does not follow has no button, and the API answers 409 with the reason. An unknown task and a task of a mailbox the person may not see get the same 404 (11.6).
+- **What is already there stays.** A reminder draft written earlier the same day stays in Gmail and in that day's report, as when the firm lowers its number of days (2.16); the window says so. A draft that still waits on the custom day counts as the reminder, and no second one is written. A proposed call task that waits in Review is withdrawn, and the audit log says why; other items of the task, such as a reply that needs someone, stay.
+- **Several tasks of one person on a matter:** a task that waits is left out, and the others are reminded without it. When its day comes, the follow-up gets one reminder.
+- **The report on the custom day** has the ordinary line under Reminders with "Custom reminder of Jan 5, set by <name>". Past the firm's number it reads "4 of 4", never "4 of 3".
+- **A change counts at the next check.** Setting, moving and removing a reminder clear the follow-up's stamp (2.2) and have the monitor look at its next tick. Each is one line in the audit log. Setting the same date again does nothing.
+- **A reset clears the custom reminders (8.6). Deleting a mailbox keeps them:** they are about a Clio task, not about a mailbox.
+- **Only against the stand-ins so far.**
 
 ### 2.11 The call task is proposed, not created
 
@@ -286,6 +302,15 @@ The requirements are in [PRD.md](PRD.md). How the code is put together is in [AR
 - **What stays until a reset (8.6):** the audit log, which gets one line with the counts, the system's copy of Clio, and review items that name no mailbox because they are about a Clio task only.
 - **The stored daily reports are rewritten.** A report's lines name matters and people, and each line names its mailbox. `core.DailyReport.WithoutMailbox` takes the mailbox's lines and its share of the counts out of each day's report and out of the part that the day's check wrote.
 
+### 5.8 Disconnecting can delete the mailbox in the same step, when the person chooses it
+
+- **Decision (the owner's, 30 December 2026):** the question that Disconnect asks about a Gmail mailbox has a second answer, "Disconnect and delete data". Plain "Disconnect" stays the first answer and keeps everything: disconnecting is often temporary, because Google ends the access of an app in its Testing state every 7 days, and deleting cannot be undone.
+- **It is the two requests that exist, one after the other:** `POST /v1/connections/{id}/disconnect`, then `DELETE /v1/connections/{id}`. There is no second way to delete (5.7), and the API has no request that does both. The web app's function for it (`disconnect-and-remove.ts`) is not a Server Action: each Server Action reaches one endpoint, and a test holds that.
+- **The second answer is offered only where the delete would be allowed.** `canRemoveOnceDisconnected` in `GET /v1/connections` is the rule of 5.7 asked beforehand: any mailbox that is linked, except the default one while another mailbox is connected. Clio never has it. The API still decides at the delete.
+- **When the disconnect works and the delete does not,** the mailbox stays disconnected with its data and its Delete button, and the person reads exactly that, with the API's reason. A refused disconnect deletes nothing.
+- **The audit log gets both lines,** `integration.disconnected` and `mailbox.removed`, as for the two steps done by hand.
+- **The question says** "Deleting the mailbox deletes its data", what goes, that nothing changes in Gmail and that it cannot be undone.
+
 ---
 
 ## 6. Clio
@@ -416,6 +441,7 @@ The requirements are in [PRD.md](PRD.md). How the code is put together is in [AR
 ---
 
 ## 9. Job queue
+- **Since 31 December 2026 a reset also clears** the custom reminders of tasks (2.17) and the files that wait for a draft (15.8).
 
 ### 9.1 The queue is River, inside PostgreSQL
 
@@ -699,6 +725,7 @@ Added on 29 December 2026 with PRD FR-17, as rule 14 of `backend/AGENTS.md` asks
 ## 15. The conversations of a matter
 
 Added on 29 December 2026 (PRD 1.6, FR-17). The firm asked to see when a matter has several email conversations, and to say what they are.
+- **Files may be attached to that draft** (the owner's wish, 31 December 2026; 15.8). It is still one draft, and the system still never sends it.
 
 ### 15.1 What makes a conversation a matter's
 
@@ -708,7 +735,8 @@ Added on 29 December 2026 (PRD 1.6, FR-17). The firm asked to see when a matter 
   - the firm itself wrote in it, and its own words name exactly one matter by number, or its recipient is somebody Clio holds for one matter and no other (`rules.LinkSent`, called for each conversation the mailbox check reads).
 - **A subject that looks alike links nothing,** and neither does a name or a domain alone. Such an email goes to Review as an unclear match, as before: that is where "unsorted" mail is.
 - **Why a matter number counts in sent mail and not in mail that arrives:** anyone can write a number in an email they send us (3.1). In a message that lies in the firm's own Sent mail, the firm wrote it.
-- **One conversation, one matter.** The rules never move a conversation to another matter, and never bring back one that a person took off a matter. Only a person does.
+- **One conversation, one matter.** The rules never bring back a conversation that a person took off a matter, and never change a link that a person made or that came from the firm's own words. Only a person does.
+- **One link the rules do change: a guess from an address** (31 December 2026, `store.LinkThread`). A conversation that was filed under a matter only because of an address in it moves when the firm's own words name another matter by number, or when it is the conversation of another matter's follow-up. The mailbox check also tries such a conversation again each time it reads it. Why: seen with real accounts that day. Staff made a matter in Clio and wrote to its attorney a few minutes before Lexora read the matter. The attorney was held for one other matter, a closed one, so the conversation was filed there. It stayed there when Lexora knew the new matter, and when the follow-up monitor sent a reminder in it for the new matter. The matter of a conversation must not depend on whether Clio was read before or after the email was sent. An email that arrives moves such a conversation only when the reply workflow itself accepted its match by the matter's number together with a verified sender whom Clio holds for that matter (3.1): the evidence it answers on. A number that a stranger writes moves nothing. What the reply workflow remembers about a conversation (`store.ThreadMatter`, the last accepted match of an email in it) is not changed by any of this.
 - **Older mail:** nothing is searched for. A conversation is found when a message arrives or is sent in it, or when the follow-up monitor reads it. The first list of a firm is therefore short, and grows.
 
 ### 15.2 What is kept is who and when, never what was said
@@ -717,6 +745,7 @@ Added on 29 December 2026 (PRD 1.6, FR-17). The firm asked to see when a matter 
 - **Why:** PRD section 8: the database holds no copy of the firm's correspondence. A copy could also disagree with Gmail.
 - **No name from an email is kept or shown.** The name and the role beside an address come from Clio's contacts of the matter or from the firm's users.
 - **An address the firm sent from is the firm's own,** also a send-as alias that no user has. The proof is the message's: Gmail's SENT label (`rules.SentByFirm`). Seen on 29 December 2026 with a real mailbox: an alias counted as somebody outside, so the dialog for one new conversation offered the firm's own alias as a person to write to, and the alias counted as an outside person the conversations had in common. A summary is only written again when a message arrives, so migration `0810` put the existing ones right from what they hold themselves: an address under `senders` is one the firm sent from.
+- **One exception, and a short one** (31 December 2026): the files a person attaches to the one new conversation (15.8) are kept, encrypted, from the request until the draft exists or the request ends without one. Nothing else of an email's content is kept.
 
 ### 15.3 Every matter with two or more conversations is listed, sorted by how much they overlap
 
@@ -761,3 +790,116 @@ Added on 29 December 2026 (PRD 1.6, FR-17). The firm asked to see when a matter 
 - **Created once.** `ledger.Do` with a key made of the matter and the moment of the request (`rules.NewConversationKey`), inside business hours. A mailbox without the label Email Replies gets no draft, as everywhere (6.2).
 - **Followed until a person acts.** The sweep (`conversations_sweep`) asks Gmail for the draft every two minutes. Sent: the status is "Consolidation completed", the label goes on the sent email, and the conversation is the matter's (`new_conversation`). Deleted: the request ends and the matter counts as reviewed, because a person decided.
 - **Known limits.** Gmail cannot be asked whether the draft exists before it is created, so a worker that dies between Gmail's answer and our record leaves a second draft: a person sees both and sends one. A draft that was changed and sent within one sweep may be in a conversation the product never heard of, and then counts as deleted; the mailbox check still notes the sent email under its matter. Neither was seen with a real mailbox.
+- **Files can be attached** (the owner's wish, 31 December 2026): up to 10 files, 20 MB in all (20 × 1024 × 1024 bytes), of any type. The window shows each file's name and size, and says at once when they are too many or too large; the API checks the same again. The draft in Gmail carries them.
+- **Where the files wait.** The draft is created by a job, inside business hours, so the files must wait somewhere: in `new_thread_files` (migration `0870`), encrypted with the installation's key and bound to the firm, the matter and the position. They are deleted when the request has its draft or ends without one. That rule is a trigger on `matter_conversations`, the first in this schema: a request ends in several places, and a rule that stands once cannot be forgotten by a new one. A reset and the deletion of a mailbox remove them too.
+- **How they travel.** Browser to Server Action to API, as a form with the header `X-Lexora-Files: 1`. The API refuses a form without that header, as it refuses everything that is not JSON: any web page can send a form, and no page can add a header without the API's leave. The API reads the form in memory; the library's own reader would write large files to disk unencrypted.
+- **How the draft is made.** With files, the draft goes to Gmail as an upload, for which Google states a limit of 35 MiB (its API description of `drafts.create`). For the plain request no limit is stated. 20 MB of files are about 29 MB once encoded.
+- **A refusal by Gmail is final.** When Gmail answers 400 or 413 to a draft with files, the request ends with its sentence, and the person asks again without the file: trying the same file again cannot help.
+- **File names are untrusted.** They are cleaned before they reach an email header or the audit log: no control characters, no slashes, at most 200 bytes with the ending kept. A type that would be read as part of the email becomes a plain file.
+- **The audit log holds names and sizes,** in the line of the request. The program's log holds nothing of a file.
+- **Known limits:** if Gmail makes the draft and its answer is lost, the retry makes a second one, as before, and a slow upload makes that a little more likely. If the worker dies during its last attempt, the matter stays on "drafting" with its files until a person decides again. After a change of the installation's key, waiting files can no longer be read: that request fails and says so.
+- **Only against the stand-in Gmail so far.** Whether the real Gmail refuses a blocked type when the draft is made or only when it is sent is not known.
+
+## 16. One place for the firm's daily work
+
+PRD 2.0, FR-18 to FR-21. The owner's brief of 30 December 2026 asked for one product in place of three: this one, a separate email dashboard, and a separate workspace with a list of bank closing files. Both other programs were looked at in a browser, read-only, before anything was built.
+
+### 16.1 The features are built here, and the other two programs are left alone
+
+- **Decision (the owner's, 30 December 2026):** the new screens are built in this code. The two other programs keep running and are not touched, and nothing is copied out of them: not their lists of contacts, and not their 560 bank closing files, which are the firm's own to bring over.
+- **So the bank closing list starts empty,** and staff type the contact lists in.
+- **The look stays:** white sidebar, blue `#367AFF` (10.1). The brief named a dark sidebar, which is the look of the other two programs; the owner chose to keep this one.
+
+### 16.2 The email dashboard has the other dashboard's one rule, and one status
+
+- **Decision:** an email is listed while it is unread, nobody of the firm has answered it, 60 minutes have passed, and it arrived in the last 24 hours (`inbox.ResponseTime`, `inbox.Window`). It leaves when it is read or answered. The one status is "Unread + Unanswered".
+- **Why no more statuses:** the brief asked for the existing behaviour and for no invented transitions. The other dashboard has this one status; "read", "answered" and "too old" are there the reasons an email is no longer listed. What happened to an email afterwards is on the Email Replies screen (16.5).
+- **The two numbers are fixed in code,** as they are fixed there. A setting when a firm wants others.
+- **An email of a newsletter is listed like any other.** The other dashboard does the same, and nothing is sent in answer.
+
+### 16.3 What makes an email answered
+
+- **Decision:** `rules.ReadAnswering` reads a conversation: the last email the firm did not send, and whether the firm sent one after it. The firm's is what carries Gmail's SENT label, or comes from a known address of the firm that Gmail verified (4.1). A draft answers nothing.
+- **A claim is not an answer.** An email that says it is a colleague's, without proof, counts as an email from outside. A forged answer can then never make a waiting email look answered: the worst it does is add a row for a person to look at.
+- **Known limit:** a colleague who answers from a mailbox of their own, without the firm's mailbox in the email, has answered in a conversation this mailbox never sees. The email stays listed until somebody reads it.
+
+### 16.4 What is kept, and how it stays true
+
+- **Decision:** `email_threads` has one row for each conversation the check of a mailbox has read: who wrote last, when, whether it is unread, the firm's last email and who sent it (15.2's rule: who and when, never what was said). The preview of an email is read from Gmail at the click and kept nowhere.
+- **Why no preview lines in the list:** they would be email text in the database. The other dashboard shows three lines under each subject; it reads Gmail for every refresh and keeps nothing. Here the worker reads Gmail and the screens read the database.
+- **Two searches after every check** (`inbox.AfterCheck`): which conversations hold an unread email of the last day, and which hold a draft. The history of new messages, which the check reads, tells neither that somebody read an email nor that a draft was discarded.
+- **A conversation that Gmail lists as unread and that was never read is read then,** at most 25 in a check. That is how the mail of the day before a mailbox was connected gets on the dashboard.
+- **Known limits.** Unread is followed for a conversation, not for one email of it. A search that comes back full (200 unread, 500 drafts) marks nothing as read or discarded. Gmail is asked once a minute, where the other dashboard asks every 15 seconds; the screens read our database every 15 seconds.
+- **A mailbox that is not connected is named, and its email is not listed.** What we know of it is as old as its last check.
+
+### 16.5 The email replies have three states, each a fact in Gmail
+
+- **Decision:** awaiting (somebody else wrote last), in progress (the same, and a draft waits in the conversation), completed (the firm wrote last). A new email from outside makes a completed conversation wait again.
+- **Why not more:** "draft created", "reply sent", "reply received" and "awaiting further action" from the brief are these three with the sentence under the status. A state that Gmail cannot prove was left out.
+- **Only connected mailboxes are listed** (30 December 2026), as on the dashboard. What is kept about a mailbox that is not checked is as old as its last check, so "awaiting" or "completed" would be a guess. Before, the conversations of a disconnected mailbox stayed on this screen. They come back when the mailbox is connected again.
+
+### 16.6 Three lists of contacts, and a lead is an address
+
+- **Decision:** `watched_contacts` holds the priority contacts, the VIP clients and the lead sources, each a list of its own. An address may stand on more than one. Every signed-in person of the firm may change them, and each change is in the audit log.
+- **A new client lead is an email from a lead source,** such as the address of the firm's website form. That is how the other dashboard finds leads. No AI decides it, so an existing client cannot be taken for a lead by a guess.
+- **A reset of the firm's data keeps the lists.** They are settings.
+- **The list is behind a button, not in a box of its own** (the owner's choice, 31 December 2026). The first version showed the list in a second box under the emails. The owner wanted the emails to have the page: the box is gone, and top right, under "Enable desktop alerts" and "Print list", stand "Add priority contact" and a button with the list's name and count, which opens the list in a window. Changing and removing a contact happens there. Asked whether the list should be shown at all, the owner chose the second button: without it nobody could see who is on a list.
+- **Since 31 December 2026 the priority contacts and the VIP clients come from Clio** (the owner's decision: the firm's clients and their addresses are in Clio already, and a typed address can be wrong). The owner's answers, in order:
+  - **Priority:** every client in Clio that has an email address, fetched by the system itself. Asked whether only the clients of open matters, the owner chose every client. A fetched client cannot be removed in the web app: it follows Clio.
+  - **VIP:** chosen by staff, from Clio only. Clio has no mark for a VIP of its own, and the firm has no field for one yet. Reading such a field is not built; when the firm names the field it uses, it is a small addition.
+  - **Staff may add a contact to either list, from Clio only.** The typed form is gone from these two lists, and so is changing a name or an address there.
+  - **New client leads are left as they were:** a lead source is an address that is typed in.
+  - **The contacts that had been typed on the two lists were deleted** by migration `0890`. This PC's installation held none.
+- **How it works.** `GET /contacts.json` of Clio, with its own filters for clients and for contacts that have an email address (Clio's API description). `clio_clients`, a job that each regular reading of Clio starts (`internal/sync/clio.go`), makes the system's part of the priority list equal to Clio's clients and has a contact that staff took from Clio say what Clio says now. It reads Clio first and changes the lists afterwards, all or nothing: a reading that failed must never look like clients who left.
+- **A row for each address.** Clio keeps several email addresses for a contact, and a client who writes from the second one is the same client. A list never holds an address twice: of two contacts with one address, the first keeps it. Removing one address of a contact that staff took from Clio removes the contact, because the address would come back at the next reading.
+- **A consequence:** a VIP client who is a client in Clio is a priority contact too, and an email from her carries both marks. The brief asked not to mix the two lists; they are still two lists with two screens, and the owner decided that every client is a priority contact.
+- **The server reads the name and the addresses itself** when a contact is added: the browser sends Clio's id of the contact and nothing else, and a name or an address beside it is refused. An address that Clio holds but that is no address is left out.
+- **When Clio cannot be asked,** nothing is offered and nothing is added, and the person reads why (503). The lists stay as they are.
+- **The window of a list** shows the first hundred addresses by name and searches the rest: every client of a firm can be thousands.
+- **Cost:** one request to Clio for every 200 clients with each regular reading of Clio, which is every 15 minutes, and one for every 100 contacts that staff added.
+- **Only against the stand-in Clio so far.** What the real Clio counts as a client, and how many clients of the firm have an address, is for the first reading to show.
+
+### 16.7 The bank closing files are kept by hand
+
+- **Decision:** `bank_files`, with the columns, the six statuses and the form rules of the other program's list, as read from its screen. Nothing ties a file to Clio: the CLIO number is text, and most of the other program's files have none.
+- **Two people at once:** each file has a version, and a save names the version the person saw. A save on an older version is refused (409), so nobody overwrites a colleague without seeing it.
+- **The audit log names the fields that changed, never their values.** They are client data.
+- **All files go to the browser in one answer,** which filters, sorts and pages them, as the other program does. Fine for a few thousand files.
+- **Excel is a real workbook since 31 December 2026** (the owner asked for a file like the firm's own sheets: a green heading row with Excel's filter on it). It was a CSV file before. The .xlsx is written in the browser by our own code (`bank-closing/_components/xlsx.ts`), without a library: a workbook is a ZIP archive of six small XML files, and the archive stores them as they are. The heading row is white bold on green and stays in view, every column has Excel's filter, the headings are written as the firm's sheets write them ("Received On"), and a date is written as 2026-12-07, which Excel sorts in the order of time. Every cell is text: Excel runs no formula from what a person typed, so the apostrophe that made a CSV cell harmless is gone. A sample was opened in the real Excel on this PC that day, hidden and read-only: no repair, and the heading, the filter, the frozen row and the cells were read back as written.
+- **PDF is still the browser's own** "Save as PDF" from the print view. A PDF file written by the product would need a library.
+- **The printed sheet and the PDF name the firm** under the title (the owner asked on 31 December 2026). The Excel file does not: a row above the headings would take Excel's filter off them.
+- **A person chooses the columns at each of the three** (the owner asked the same day). Excel, PDF and Print open a window with the fourteen columns, ticked as the table shows them the first time and as the person left them after that. What goes out is every file that matches the search and the filters, not the page on the screen, and the window says how many.
+- **There is no deleting,** as there is none in the other program. A reset keeps the files: staff typed them in.
+- **The screen is shown at 115%** (the owner's word of 31 December 2026: the firm finds it too small). The boxes of the screen, and the pop-ups that open out of them, are zoomed with CSS `zoom` (`BIGGER` in `bank-closing/_components/size.ts`), so the text, the buttons and the room between them grow together. The page's heading and the window of one file are the size they are on every screen. Changing every size by hand would have meant the template's own components too.
+
+### 16.8 Matters and tasks are read from Clio for each page
+
+- **Decision:** `clio.ListMatters`, `clio.Matter` and `clio.ListTasks` ask Clio when a screen opens. Clio filters, searches, sorts and pages. Nothing is copied, and nothing is changed in Clio (1.1).
+- **Why no copy:** the product's copy holds only the tasks that are due and their matters (2.1). A copy of everything would need its own synchronisation. A page costs one or two of Clio's 50 requests a minute, shared with the worker; a matter's own page costs four or five.
+- **Statuses are Clio's own words.** A matter is Open, Pending or Closed. A task shows the status text as Clio sends it. Overdue is the backend's, from the due date and the firm's timezone. What the follow-up monitor did with a task is a note in a column of its own, and a task it skipped is never shown as completed.
+- **The address that opens a matter in Clio** is `<region host>/nc/#/matters/<id>`. Clio's documentation does not give it. It opened the matter in the real web app on 30 December 2026, for the US region; the other regions were not tried. Clio has no page for one task, so a task opens its matter.
+- **The Tasks screen now changes one thing of ours** (31 December 2026): the custom reminder of a follow-up task (2.17). Nothing changes in Clio from there.
+
+### 16.9 The Dashboard is the first screen, and the old screens stay
+
+- **Decision:** the menu has four groups. Workspace: Dashboard, Matters, Email Replies, Tasks, Bank Closing Status. Email operations: the four email lists. Automation: Daily report, Review, Conversations, unchanged. Administration, unchanged.
+- **Why the old screens stay:** the brief's menu left them out, and it also said to remove nothing that works. They are where staff approve what the system proposes.
+- **The Dashboard is one list, not four** (the owner asked on 30 December 2026 for a page that does not copy the other dashboard's layout). The first version had that dashboard's four count cards with a coloured edge over four stacked tables. Every waiting email is in a mailbox of the firm, so the staff's table repeated the rows of the other three, and three of the four were usually empty. Now each email stands once, the longest wait first, and the four lists are tabs over it. A tab carries its list's count and its longest wait, so the counts and the filter are one control. A row says which list its sender is on with a small badge. Beside the list a panel names each mailbox with when Gmail was last asked about it and how much waits in it. The rule of what is listed (16.2) did not change, and the four list screens are as they were.
+- **A screen that is one list fills the window** (the owner asked on 31 December 2026, with a picture of Bank Closing Status holding one file over an empty page). The list's box reaches the bottom of the window however few rows it has, and its page buttons stand at the bottom edge. The owner ticked every screen of that kind: the Dashboard, Matters, Email Replies, Tasks, Bank Closing Status, the four email lists, Review, Conversations, Users, Audit log and Failed jobs. Daily report, Connections, Settings and the detail pages are several boxes and are as they were.
+- **A strip of three figures stands above the list** (the owner asked on 31 December 2026): mailboxes attached, total mails, unread. It counts the mail of the last 24 hours in the connected mailboxes, whatever became of it, from what the system keeps already: no request to Gmail is added. A conversation counts once, by its last email from outside, so two emails in one conversation are one. "Unread" is what Gmail says, also for an email the firm answered without opening it. A mailbox that is not read is named under the first figure, so that it does not look like a firm with fewer mailboxes. Asked whether the figures should be those of the whole inbox, the owner chose the last 24 hours: they then match the list below.
+- **No coloured edge on a card.** The lists are told apart by a dot of their colour on the tab and the badge on a row. `TONE_EDGE` is gone. The solid blue of the daily report's cards is used nowhere else (10.1).
+- **Desktop alerts come from the email screens only,** while one of them is open. The dashboard's layout would have to read the list on every screen to do more.
+
+### 16.10 A link into Gmail goes through Google's account chooser
+
+- **Decision (31 December 2026):** "Open in Gmail" and the search link beside it are built as `https://accounts.google.com/AccountChooser?Email=<the mailbox's address>&continue=<the link into Gmail>` (`inMailbox` in `backend/internal/api/inbox.go`). The link into Gmail itself is as before: `mail.google.com/mail/?authuser=<address>#all/<conversation>`.
+- **Why:** the owner clicked "Open in Gmail" for an email of a second mailbox and landed in the inbox of another account. Gmail does that when the browser is not signed in to the mailbox the link names: it opens the account that is signed in and says nothing. The owner asked that the link opens the mailbox the email came to, and that Google's sign-in comes with the mailbox's address filled in where the browser is not signed in to it.
+- **What Google does with the new link,** seen on 31 December 2026 with an invented address, in a browser with no Google account and in one with four:
+  - No Google account in the browser: Google's sign-in page with the mailbox's address filled in. The link to the conversation is kept for after the sign-in. The old link ended on Gmail's advertising page there.
+  - Other accounts only: Google's page "Choose an account". Nothing opens in the wrong inbox. "Use another account" there leads to the sign-in page with an empty address.
+  - **Signed in to the mailbox: not seen.** It is expected to go straight on to the conversation, as the chooser does for other Google products. It needs a click by a person who is signed in to a connected mailbox ([TASKS.md](TASKS.md), section 3).
+- **Considered:** Google's "add an account" page (`AddSession`) with the same two values. With other accounts in the browser it shows the sign-in with the address filled in, which is exactly what the owner described. It was not taken as the link, because it is the page for adding an account: a person who is already signed in to the mailbox would very likely see it at every click. If the owner prefers it, the change is one line.
+- **Google documents none of these addresses.** They can change without notice, and no test of ours can notice it. The API's test checks what the link is built of; the web app takes a link only when it leads to Gmail or to the chooser.
+- **A mailbox that staff reach as delegates,** without an account of their own for it, cannot be opened by any link we can build: the address of a delegated mailbox holds a value that only Google knows.
+- **A mailbox whose address is not known** gets the plain link into Gmail.
+

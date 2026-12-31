@@ -684,3 +684,27 @@ func TestALookAtAFollowUpThatIsGoneEndsQuietly(t *testing.T) {
 	s := newScene(t, now)
 	s.leavesNothing(followup.GroupArgs{FirmID: s.FirmID, GroupID: goneID})
 }
+
+// The matter's TITLE COMPANY field holds an address and no name, only a dash where one would be. No
+// email can greet that and no call task can name it, so a person looks, from the first reminder on.
+func TestAFieldWithoutANameGoesToAPerson(t *testing.T) {
+	desk := core.Address{Email: "orders@northgate-title.example"}
+	for name, dates := range map[string][]string{
+		"a reminder would be due":  {"2026-12-21"},
+		"a call task would be due": {"2026-12-16", "2026-12-18", "2026-12-21", "2026-12-22"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newScene(t, now)
+			s.task(s.matter("2026-0412", "TITLE COMPANY", "\u2014 "+desk.Email), "Follow up with title company re: title report")
+			thread := s.Mailbox.AddThread()
+			for _, d := range dates {
+				s.sent(thread, d, "Please send the title report.", desk)
+			}
+			r := s.run(today)
+			s.noDrafts()
+			if len(r.Exceptions) != 1 || r.Exceptions[0].Kind != "person_unclear" || r.Exceptions[0].ReviewID == "" || len(r.Errors)+len(r.Reminders)+len(r.CallTasks) != 0 {
+				t.Errorf("report: %+v", r)
+			}
+		})
+	}
+}

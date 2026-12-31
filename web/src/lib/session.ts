@@ -24,7 +24,7 @@ export const FLOW_SECONDS = 15 * 60;
 /** The proxy tells the pages in this header which page was asked for. */
 export const PATH_HEADER = "x-luxora-path";
 
-export const HOME = "/dashboard/daily-report";
+export const HOME = "/dashboard/overview";
 
 /** The path when it is one on this site, and the home page otherwise. The API checks again. */
 export function safePath(to: unknown): string {

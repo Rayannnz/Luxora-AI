@@ -4,7 +4,9 @@ Instructions for AI coding assistants working in this repository. People should 
 
 ## What this is
 
-Lexora AI is a Gmail + Clio task assistant for law firms. It watches a firm's follow-up tasks in Clio and its mailboxes, drafts reminder emails and answers in Gmail for staff to send, and proposes call tasks in Clio for staff to approve. Requirements: [PRD.md](PRD.md) (version 1.3).
+Lexora AI is a Gmail + Clio task assistant for law firms. It watches a firm's follow-up tasks in Clio and its mailboxes, drafts reminder emails and answers in Gmail for staff to send, and proposes call tasks in Clio for staff to approve. Requirements: [PRD.md](PRD.md) (version 2.2).
+
+Since PRD 2.0 the web app is also where staff see the firm's daily work: the email that is unread and unanswered, in four lists with contact lists the firm keeps itself; what the firm did with each email that arrived; the firm's bank closing files, kept by hand; and the matters and tasks as Clio has them ([DECISIONS.md](DECISIONS.md), section 16). None of that sends email or changes Clio. Since PRD 2.1 a person can attach files to the one new conversation of a matter (a draft that the system never sends) and set a custom reminder for one follow-up task ([DECISIONS.md](DECISIONS.md) 15.8 and 2.17). Since PRD 2.2 the priority contacts and the VIP clients of the email lists are taken from Clio's address book, which is only read ([DECISIONS.md](DECISIONS.md) 16.6).
 
 It never changes anything in Clio without a person's approval. By default it never sends email either: every email stops as a draft. Since PRD 1.4 a firm's administrator can switch automatic sending on, for each mailbox by itself since PRD 1.5, and then the system sends the reminders it wrote and the answers that passed every check.
 
@@ -66,7 +68,7 @@ npm run build
 
 # The screens in a browser: Playwright with the installed Chrome, on a throwaway copy of the demo
 web/e2e/stack reset                   # builds the current code and starts a fresh copy on port 3199
-(cd web && npm run test:browser)      # about seven minutes; every run needs a fresh copy
+(cd web && npm run test:browser)      # about twelve minutes; every run needs a fresh copy
 web/e2e/stack down                    # stop the copy and delete its data
 
 # The whole product with stand-in Gmail, Clio and AI

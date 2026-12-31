@@ -500,8 +500,41 @@ func TestDecide(t *testing.T) {
 		{ResponseNone, Engagement{}, 3, ActionReview, 0},
 		{ResponseUnknown, none, 0, ActionReview, 0},
 	} {
-		if got := Decide(Response{}, c.response, c.engagement, c.days, DefaultReminderDays); got.Action != c.want || got.ReminderDay != c.day || got.Reason == "" {
+		if got := Decide(Response{}, c.response, c.engagement, c.days, DefaultReminderDays, false); got.Action != c.want || got.ReminderDay != c.day || got.Reason == "" {
 			t.Errorf("Decide(%q, %q, %d) = %+v", c.response, c.engagement.Status, c.days, got)
+		}
+	}
+}
+
+// On a task's custom day a reminder is written where a call would be due, and nothing else changes:
+// whatever stops a reminder on another day stops it on this one.
+func TestDecideOnTheCustomDay(t *testing.T) {
+	waiting := Response{Unverified: []core.Message{{ID: "x"}}}
+	none, engaged := Engagement{Status: EngagementNone}, Engagement{EngagementFound, "A matter note is dated today."}
+	for _, c := range []struct {
+		name            string
+		found           Response
+		judged          ResponseStatus
+		engagement      Engagement
+		days, callAfter int
+		want            Action
+		day             int
+	}{
+		{"no reminder yet", Response{}, ResponseNone, none, 0, 3, ActionRemind, 1},
+		{"below the firm's number", Response{}, ResponseNone, none, 2, 3, ActionRemind, 3},
+		{"at the firm's number", Response{}, ResponseNone, none, 3, 3, ActionRemind, 4},
+		{"above it", Response{}, ResponseNone, none, 7, 3, ActionRemind, 8},
+		{"a firm that calls after one", Response{}, ResponseNone, none, 1, 1, ActionRemind, 2},
+		{"a firm that was not read", Response{}, ResponseNone, none, 3, 0, ActionRemind, 4},
+		{"the person has replied", Response{}, ResponseReceived, none, 3, 3, ActionResponded, 0},
+		{"a message that cannot be relied on", waiting, ResponseNone, none, 3, 3, ActionUnverifiedReply, 0},
+		{"staff wrote today", Response{}, ResponseNone, engaged, 0, 3, ActionStaffEngaged, 0},
+		{"the reply is not judged", Response{}, ResponseUnknown, none, 3, 3, ActionReview, 0},
+		{"engagement not checked", Response{}, ResponseNone, Engagement{}, 3, 3, ActionReview, 0},
+		{"days not counted", Response{}, ResponseNone, none, -1, 3, ActionReview, 0},
+	} {
+		if d := Decide(c.found, c.judged, c.engagement, c.days, c.callAfter, true); d.Action != c.want || d.ReminderDay != c.day || d.Reason == "" {
+			t.Errorf("%s: %+v, want %s on day %d", c.name, d, c.want, c.day)
 		}
 	}
 }
@@ -515,7 +548,7 @@ func TestThreeRemindersThenACall(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d := Decide(Response{}, ResponseNone, Engagement{Status: EngagementNone}, len(h.Days), DefaultReminderDays)
+		d := Decide(Response{}, ResponseNone, Engagement{Status: EngagementNone}, len(h.Days), DefaultReminderDays, false)
 		got = append(got, string(d.Action))
 		if d.Action == ActionRemind {
 			messages = append(messages, mail("r", mailbox, "dana@reyes.example.com", day+" 09:30"))
@@ -669,7 +702,7 @@ func TestUnverifiedReply(t *testing.T) {
 		if len(found.FromPerson) > 0 {
 			judged = ResponseReceived
 		}
-		d := Decide(found, judged, none, len(h.Days), DefaultReminderDays)
+		d := Decide(found, judged, none, len(h.Days), DefaultReminderDays, false)
 		if len(found.Unverified) != c.unverified || len(found.FromOthers) != 0 || len(h.Days) != c.days || round != c.round || d.Action != c.want {
 			t.Errorf("%s: %d unverified, days %v, round %q, %s", c.name, len(found.Unverified), h.Days, round, d.Action)
 		}
@@ -679,7 +712,7 @@ func TestUnverifiedReply(t *testing.T) {
 	for _, days := range []int{0, 2, 3, 9} {
 		for _, judged := range []ResponseStatus{ResponseUnknown, ResponseNone} {
 			for _, status := range []EngagementStatus{EngagementUnknown, EngagementNone, EngagementFound} {
-				if d := Decide(waiting, judged, Engagement{Status: status}, days, DefaultReminderDays); d.Action != ActionUnverifiedReply {
+				if d := Decide(waiting, judged, Engagement{Status: status}, days, DefaultReminderDays, false); d.Action != ActionUnverifiedReply {
 					t.Errorf("%d days, judged %q, engagement %q: %s", days, judged, status, d.Action)
 				}
 			}
@@ -728,15 +761,15 @@ func TestTheFirmChoosesWhenToCall(t *testing.T) {
 		// A number that is none counts as three: nobody is called before any reminder.
 		{0, 0, ActionRemind, 1}, {2, 0, ActionRemind, 3}, {3, 0, ActionCallTask, 0}, {0, -4, ActionRemind, 1},
 	} {
-		if d := Decide(Response{}, ResponseNone, none, c.days, c.callAfter); d.Action != c.want || d.ReminderDay != c.day {
+		if d := Decide(Response{}, ResponseNone, none, c.days, c.callAfter, false); d.Action != c.want || d.ReminderDay != c.day {
 			t.Errorf("%d reminder days, call after %d: %+v, want %s on day %d", c.days, c.callAfter, d, c.want, c.day)
 		}
 	}
 	// A firm that calls after one reminder day reads "1 reminder day", not "1 reminder days".
-	if d := Decide(Response{}, ResponseNone, none, 1, 1); d.Reason != "No reply after 1 reminder day." {
+	if d := Decide(Response{}, ResponseNone, none, 1, 1, false); d.Reason != "No reply after 1 reminder day." {
 		t.Errorf("after one: %q", d.Reason)
 	}
-	if d := Decide(Response{}, ResponseNone, none, 3, 3); d.Reason != "No reply after 3 reminder days." {
+	if d := Decide(Response{}, ResponseNone, none, 3, 3, false); d.Reason != "No reply after 3 reminder days." {
 		t.Errorf("after three: %q", d.Reason)
 	}
 }

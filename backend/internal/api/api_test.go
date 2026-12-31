@@ -23,6 +23,7 @@ import (
 	"luxora/backend/internal/core"
 	"luxora/backend/internal/db"
 	"luxora/backend/internal/gmail/gmailfake"
+	"luxora/backend/internal/inbox"
 	"luxora/backend/internal/queue"
 	"luxora/backend/internal/review"
 	"luxora/backend/internal/rules"
@@ -58,6 +59,8 @@ type site struct {
 	threadID, matter, task       string
 	// matterID is our id of the matter, which has two conversations: threadID and second.
 	matterID, second string
+	// emailThread is our id of what the email dashboard keeps about threadID.
+	emailThread string
 }
 
 type lockedBuffer struct {
@@ -96,6 +99,8 @@ func (s *site) call(t *testing.T, email, method, path string, body any) (int, st
 	case nil:
 	case string:
 		reader = strings.NewReader(b)
+	case form:
+		reader = strings.NewReader(b.body)
 	default:
 		encoded, err := json.Marshal(b)
 		if err != nil {
@@ -106,6 +111,10 @@ func (s *site) call(t *testing.T, email, method, path string, body any) (int, st
 	request := httptest.NewRequest(method, path, reader)
 	request.Host = "localhost:8080"
 	request.Header.Set("Content-Type", "application/json")
+	if b, ok := body.(form); ok {
+		request.Header.Set("Content-Type", b.contentType)
+		request.Header.Set(filesHeader, "1")
+	}
 	recorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(recorder, request)
 	return recorder.Code, recorder.Body.String()
@@ -231,6 +240,17 @@ func (s *site) fill(t *testing.T) {
 	s.evaluated(t, "stand-in", s.Firm(t).AI.Endpoint)
 	s.exec(t, "update integrations set last_successful_sync_at = now(), scopes = '{Read messages}' where id = $1", s.MailboxID)
 	s.exec(t, "update users set last_sign_in_at = now() where id = $1", s.AdminID)
+	s.exec(t, "insert into bank_files (firm_id, property_address, received_on, closed_on) values ($1, '14 Example Street', '2026-12-07', '2026-12-15')", s.FirmID)
+	// What the email dashboard keeps, as the check of the mailbox leaves it: Dana's answer of
+	// yesterday waits, unread, and Dana is a VIP client.
+	watched := inbox.Deps{Pool: s.DB.App, Clock: s.Clock, Log: slog.New(slog.DiscardHandler)}
+	if err := watched.AfterCheck(ctx, s.FirmID, s.MailboxID, mailbox); err != nil {
+		t.Fatal(err)
+	}
+	s.emailThread = s.one(t, "select id::text from email_threads where provider_thread_id = $1", s.threadID)
+	// Taken from Clio's address book, which has a client beside her whom no list holds.
+	s.exec(t, "insert into watched_contacts (firm_id, kind, name, email, provider_contact_id) values ($1, 'vip', 'Dana Pike', $2, '7001')", s.FirmID, dana.Email)
+	s.Clio.AddContact(core.Contact{Name: "Lee Pike", IsClient: true, Email: "lee@pike-law.example"})
 }
 
 // failJob adds a job of a firm that has used up its attempts, and returns its shown id.
@@ -264,9 +284,24 @@ func TestEveryGetMatchesTheContract(t *testing.T) {
 			if rt.stub == "conversation.json" {
 				id = s.matterID
 			}
+			if rt.stub == "matter.json" {
+				id = s.matter
+			}
+			if rt.stub == "email-preview.json" {
+				id = s.emailThread
+			}
 			path = strings.Replace(path, "{id}", id, 1)
+			if rt.stub == "contacts.json" || rt.stub == "clio-contacts.json" {
+				path += "?kind=vip" // a list must be named
+			}
 			status, body := s.call(t, email, "GET", path, nil)
-			if email == otherAdmin && (rt.stub == "daily-report.json" || rt.stub == "review-item.json" || rt.stub == "conversation.json") {
+			if email == otherAdmin && (rt.stub == "matters.json" || rt.stub == "matter.json" || rt.stub == "tasks.json" || rt.stub == "clio-contacts.json") {
+				if status != 503 || !strings.Contains(body, `"clio_unavailable"`) { // read from Clio, which this firm has not connected
+					t.Errorf("%s for a new firm: %d %s", path, status, body)
+				}
+				continue
+			}
+			if email == otherAdmin && (rt.stub == "daily-report.json" || rt.stub == "review-item.json" || rt.stub == "conversation.json" || rt.stub == "email-preview.json") {
 				if status != 404 {
 					t.Errorf("%s for a new firm: %d %s", path, status, body)
 				}
@@ -365,7 +400,12 @@ func TestWhoMayCallWhat(t *testing.T) {
 	forStaff := []string{"GET /v1/me", "GET /v1/mailboxes", "GET /v1/daily-report", "GET /v1/review-items", "GET /v1/review-items/{id}", "POST /v1/review-items/{id}/decision",
 		"GET /v1/conversations", "GET /v1/conversations/{id}", "POST /v1/conversations/{id}/decision",
 		"POST /v1/conversations/{id}/context", "POST /v1/conversations/{id}/new-thread", "POST /v1/sign-out", "POST /v1/me/accept-firm",
-		"PUT /v1/me/password"}
+		"GET /v1/matters", "GET /v1/matters/{id}", "GET /v1/tasks",
+		"PUT /v1/tasks/{id}/reminder", "DELETE /v1/tasks/{id}/reminder",
+		"PUT /v1/me/password",
+		"GET /v1/bank-files", "POST /v1/bank-files", "PUT /v1/bank-files/{id}",
+		"GET /v1/email-alerts", "GET /v1/email-alerts/{id}/preview", "GET /v1/email-replies",
+		"GET /v1/contacts", "GET /v1/clio-contacts", "POST /v1/contacts", "PUT /v1/contacts/{id}", "DELETE /v1/contacts/{id}"}
 	for _, rt := range (&Server{}).routes() {
 		if rt.public {
 			continue // see TestSigningInThroughTheAPI

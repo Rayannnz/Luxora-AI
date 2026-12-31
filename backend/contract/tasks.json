@@ -1,0 +1,80 @@
+{
+  "tasks": [
+    {
+      "id": "883001",
+      "name": "Follow up with seller attorney re: signed contract",
+      "matterId": "363101",
+      "matterNumber": "2026-0341",
+      "matterName": "Harlow purchase",
+      "assignee": "Jordan Lee",
+      "dueOn": "2026-12-22",
+      "createdAt": "2026-12-10T15:04:00Z",
+      "status": "pending",
+      "overdue": true,
+      "lexora": {
+        "on": "2026-12-23",
+        "text": "Reminder 2 of 3 drafted in Gmail."
+      },
+      "reminder": {
+        "on": "2026-12-28",
+        "setBy": "Jordan Lee"
+      },
+      "canSetReminder": true,
+      "clioUrl": "https://app.clio.com/nc/#/matters/363101"
+    },
+    {
+      "id": "883002",
+      "name": "Order the title report",
+      "matterId": "363101",
+      "matterNumber": "2026-0341",
+      "matterName": "Harlow purchase",
+      "assignee": "Jordan Lee",
+      "dueOn": "2026-12-29",
+      "createdAt": "2026-12-11T09:30:00Z",
+      "status": "in_progress",
+      "overdue": false,
+      "lexora": null,
+      "reminder": null,
+      "canSetReminder": false,
+      "clioUrl": "https://app.clio.com/nc/#/matters/363101"
+    },
+    {
+      "id": "883003",
+      "name": "Follow up with buyer attorney re: deposit receipt",
+      "matterId": "363088",
+      "matterNumber": "2026-0118",
+      "matterName": "Whitcombe sale",
+      "assignee": "Sam Lee",
+      "dueOn": "2026-12-21",
+      "createdAt": "2026-12-09T12:00:00Z",
+      "status": "in_review",
+      "overdue": true,
+      "lexora": {
+        "on": "2026-12-23",
+        "text": "Skipped: the matter is closed."
+      },
+      "reminder": null,
+      "canSetReminder": false,
+      "clioUrl": "https://app.clio.com/nc/#/matters/363088"
+    },
+    {
+      "id": "883004",
+      "name": "Renew the office lease",
+      "matterId": "",
+      "matterNumber": "",
+      "matterName": "",
+      "assignee": "",
+      "dueOn": null,
+      "createdAt": null,
+      "status": "complete",
+      "overdue": false,
+      "lexora": null,
+      "reminder": null,
+      "canSetReminder": false,
+      "clioUrl": null
+    }
+  ],
+  "page": 1,
+  "hasMore": false,
+  "today": "2026-12-23"
+}

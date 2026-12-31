@@ -165,6 +165,15 @@ type Contact struct {
 	Phone      string
 }
 
+// DirectoryContact is a contact of Clio's address book with every email address Clio has for
+// it, the main one first, each in lower case. One without an address is never returned.
+type DirectoryContact struct {
+	ProviderID string
+	Name       string
+	IsClient   bool // what Clio itself counts as a client
+	Emails     []string
+}
+
 // Note is a matter note in Clio.
 type Note struct {
 	ProviderID string

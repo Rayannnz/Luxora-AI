@@ -450,3 +450,69 @@ func TestAnItemThatSaysNothingIsRefused(t *testing.T) {
 	}
 	o.want("items and audit records", "0 0", "select (select count(*) from review_items) || ' ' || (select count(*) from audit_events)")
 }
+
+// ---- Custom reminders and the lists of contacts ----
+
+// Only a custom reminder whose day has come is used up, only for the tasks that were reminded, and
+// only once: one that staff moved to a later day meanwhile, one that was written before, another
+// task's and another firm's stay as they are.
+func TestAWrittenReminderUsesUpItsOwnTasksOnly(t *testing.T) {
+	o := newOffice(t)
+	neighbour := &office{t, o.d, o.d.Firm(t, "Other")}
+	add := func(o *office, by, task, on string, written any) {
+		o.exec("insert into task_reminders (firm_id, provider_task_id, remind_on, set_by, written_on) values ($1, $2, $3, $4, $5)", o.firm, task, on, by, written)
+	}
+	sam, kim := o.d.User(t, o.firm, "sam.lee@firm.example", "staff"), o.d.User(t, neighbour.firm, "kim.park@second.example", "staff")
+	add(o, sam, "due", "2026-12-23", nil)
+	add(o, sam, "overdue", "2026-12-21", nil)
+	add(o, sam, "moved", "2026-12-28", nil)
+	add(o, sam, "written", "2026-12-18", "2026-12-18")
+	add(o, sam, "not asked", "2026-12-23", nil)
+	add(neighbour, kim, "due", "2026-12-23", nil)
+	o.in(func(ctx context.Context, tx pgx.Tx) error {
+		return store.TaskReminderWritten(ctx, tx, []string{"due", "overdue", "moved", "written"}, core.MustDate("2026-12-23"))
+	})
+	const state = "select string_agg(provider_task_id || ' ' || coalesce(written_on::text, 'open'), ', ' order by provider_task_id) from task_reminders where firm_id = $1"
+	o.want("ours", "due 2026-12-23, moved open, not asked open, overdue 2026-12-23, written 2026-12-18", state, o.firm)
+	o.want("the other firm's", "due open", state, neighbour.firm)
+	// What the monitor then reads: the name of who set it, or their address, and the firm's own rows.
+	o.exec("update users set name = 'Sam Lee' where id = $1", sam)
+	o.in(func(ctx context.Context, tx pgx.Tx) error {
+		got, err := store.TaskReminders(ctx, tx, []string{"due", "moved", "unknown"})
+		today := core.MustDate("2026-12-23")
+		if len(got) != 2 || got["due"].SetBy != "Sam Lee" || !got["due"].DueToday(today) || got["due"].Waits(today) || got["due"].DueToday(today.AddDays(1)) ||
+			!got["moved"].Waits(today) || got["moved"].DueToday(today) {
+			t.Errorf("read: %+v", got)
+		}
+		return err
+	})
+}
+
+// Two firms can have the same client, under the same id of Clio. What Clio says at one firm changes
+// the lists of that firm alone, also when it says that nobody is a client any more.
+func TestTheListsOfContactsAreAFirmsOwn(t *testing.T) {
+	o := newOffice(t)
+	neighbour := &office{t, o.d, o.d.Firm(t, "Other")}
+	for _, firm := range []string{o.firm, neighbour.firm} {
+		o.exec(`insert into watched_contacts (firm_id, kind, name, email, provider_contact_id, automatic) values
+			($1, 'priority', 'Rosa Ibarra', 'rosa@ibarra.example', '5', true), ($1, 'vip', 'Northgate Title', 'orders@northgate.example', '8', false),
+			($1, 'lead', 'Website form', 'forms@intake.example', '', false)`, firm)
+	}
+	o.in(func(ctx context.Context, tx pgx.Tx) error {
+		gone, added, err := store.FollowPicked(ctx, tx, []string{"8"}, nil)
+		if err == nil && (gone != 1 || added != 0) {
+			t.Errorf("the contact that left: %d gone, %d added", gone, added)
+		}
+		if err != nil {
+			return err
+		}
+		gone, added, err = store.FollowClients(ctx, tx, nil)
+		if gone != 1 || added != 0 {
+			t.Errorf("the client who left: %d gone, %d added", gone, added)
+		}
+		return err
+	})
+	const list = "select string_agg(kind || ' ' || email, ', ' order by kind) from watched_contacts where firm_id = $1"
+	o.want("ours", "lead forms@intake.example", list, o.firm)
+	o.want("the other firm's", "lead forms@intake.example, priority rosa@ibarra.example, vip orders@northgate.example", list, neighbour.firm)
+}

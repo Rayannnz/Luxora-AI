@@ -72,6 +72,12 @@ func parseTerm(operator, value string) (func(*message) bool, error) {
 			return nil, badRequest("the stand-in does not know this place")
 		}
 		return func(m *message) bool { return m.has(label) }, nil
+	case "is":
+		label := strings.ToUpper(value)
+		if !slices.Contains([]string{"UNREAD", "STARRED", "IMPORTANT"}, label) {
+			return nil, badRequest("the stand-in knows is:unread, is:starred and is:important")
+		}
+		return func(m *message) bool { return m.has(label) }, nil
 	case "after", "before":
 		seconds, err := strconv.ParseInt(value, 10, 64)
 		if err != nil {

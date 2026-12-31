@@ -3,10 +3,16 @@
 ## AI-Powered Gmail + Clio Task Assistant
 
 **Document status:** Draft for discovery and technical validation\
-**Version:** 1.9\
-**Date:** December 30, 2026\
+**Version:** 2.2\
+**Date:** December 31, 2026\
 **Product type:** Legal-operations automation, used by us and given to other law firms\
 **Primary users:** Law-firm staff and authorized administrators
+
+**Changes in version 2.2:** the priority contacts and the VIP clients are taken from Clio's address book and are no longer typed. Every client in Clio with an email address is a priority contact by itself; staff choose the VIP clients, and may add further priority contacts, from Clio's contacts only (FR-18). The Excel file of the bank closing files is a real workbook, a person chooses the columns that go out, and a link into Gmail asks Google for the mailbox's account (FR-18, FR-20).
+
+**Changes in version 2.1:** files can be attached to the one new conversation of a matter (FR-17); a person can set a custom reminder for one follow-up task, which holds the everyday reminders back until its day (section 6A, FR-21); the Dashboard has three figures above its list (FR-18); and a Gmail mailbox can be disconnected and deleted in one step.
+
+**Changes in version 2.0:** the web app is now the one place for the firm's daily work, where until now it showed the follow-up automation only. It has a Dashboard that lists the email that is unread and unanswered (FR-18), with a screen for each of its four lists and three lists of contacts that staff keep themselves; Email Replies, which says what the firm did with each email that arrived (FR-19); Bank Closing Status, a list of bank closing files that staff keep by hand (FR-20); and Matters and Tasks, read from Clio (FR-21). The Dashboard is the first screen. The daily report, the review queue and the conversations are unchanged and stand under "Automation" in the menu. Nothing in this version sends email or changes Clio.
 
 **Changes in version 1.9:** users can also sign in with an email address and a password, where until now it was Google only (FR-15). An administrator gives a person the password, and nobody signs up. The web app takes the look of the sign-in design the owner chose: its colours, font, logo and sign-in page.
 
@@ -275,6 +281,7 @@ For each open follow-up task:
 8.  **Remind (fewer reminder days than the firm's number, which is 3 unless an administrator changed it).** Create one reply in the same thread, to the same recipients as the firm's most recent message, in the format defined in FR-12. At most one reminder per thread per day, however often the follow-up is looked at.
 9.  **Escalate (the firm's number of reminder days, or more).** Write no further reminder. Create, or in the first release propose, a High-priority Clio task "Call {person} - {reason}", due the next business day, assigned to the original task's assignee, on the same matter, with the reminder dates and the phone number from LAW FIRM TELEPHONE. Never create a second call task while one is pending. Never complete or edit the original task.
 10. **Report.** Keep the daily report defined in FR-12 up to date.
+11. **A custom reminder.** A staff member can set a day for one follow-up task, by a calendar date or as a number of days from today. Until that day the task gets no reminder (step 8) and no call task (step 9), and the daily report says that it waits and who set the day. On that day, or on the next working day when the firm is closed, the reminder of step 8 is written, also where step 9 would apply. Steps 5 and 6 and the checks of FR-06 hold on that day as on any other; when one of them stops the reminder, it is tried again on the next working day. From the day after, steps 8 and 9 apply as before. It is one reminder and does not repeat. It can be set for a task that is due or overdue.
 
 ------------------------------------------------------------------------
 
@@ -497,12 +504,67 @@ Different staff can write to the same person about the same matter in separate e
     -   They choose the conversations, and which of the people in them to write to. Each person is shown with their role on the matter, or as no contact of the matter. Nobody else can be added.
     -   A confirmation shows the conversations it replaces, the people, the mailbox, the subject and the text, which the person can change, and says that a draft is created and nothing is sent. It warns when the chosen people were never in one conversation together, because one email shows each of them who the others are.
     -   The system creates the email once, as a draft in that mailbox, inside business hours (FR-10), with the firm's closing line and footer (FR-12). The matter's status is "Consolidation requested".
+    -   They can attach files to it: up to 10 files, 20 MB in all, of any type. The draft carries them. The files are kept, encrypted, only until the draft exists or the request ends without one; the audit log holds their names and sizes, never their content.
     -   The system never sends this draft, also when automatic sending is on (FR-09). A person reads it in Gmail and sends it there.
     -   When the draft was sent, the status is "Consolidation completed", the new conversation is one of the matter's, and the sent email carries the label Email Replies (FR-08). When the draft was deleted in Gmail, the request ends and the matter counts as reviewed.
 
+### FR-18: Email dashboard and the lists of contacts
+
+The system shall list the email in the firm's connected mailboxes that nobody has dealt with, so that staff see it without opening each mailbox.
+
+-   **One rule.** An email is listed while it is unread in Gmail, nobody of the firm has answered it, 60 minutes have passed since it arrived, and it arrived in the last 24 hours. It leaves the list when somebody reads it or the firm answers it. There is one status, "Unread + Unanswered", with the reason: nobody has answered, or the firm answered earlier and a newer email waits.
+-   **What counts as an answer.** An email the firm really sent after it: from the mailbox itself, or from a known address of the firm that Gmail verified (FR-06). A draft answers nothing. An email that only claims to be the firm's answers nothing either.
+-   **Four lists.** Staff Responders holds every such email, with a filter by mailbox. Priority Contacts, VIP Clients and New Client Leads hold those whose sender is on the list of that name. A new client lead is an email from a lead source: an address that inquiries arrive from, such as the firm's website form. No AI decides it. An address may stand on more than one list, and its email is then on each.
+-   **The priority contacts and the VIP clients come from Clio.** Nobody types a name or an address on these two lists: both are Clio's, and the system reads them again with each regular reading of Clio.
+    -   Every contact that Clio counts as a client and that has an email address is a priority contact, without anybody adding it, with every address Clio has for it. It leaves the list when Clio no longer has it as a client with an address. Nobody removes it in the web app.
+    -   Staff choose the VIP clients, and may add further priority contacts such as a lender or an attorney, by searching Clio's contacts on the list's screen. Only a contact with an email address in Clio is offered, and none that the list holds already. What staff added, staff can remove.
+    -   A contact without an email address in Clio is on no list.
+    -   Clio is only read. Nothing is changed there.
+-   **The lead sources are typed:** each has a name and an email address, and every signed-in person of the firm can add, change and remove one on the list's screen.
+-   Each change that a person makes to a list is in the audit log.
+-   **A row** shows when the email arrived, how long it has waited, who sent it, its subject, the matter when the conversation is linked to one (FR-17), the mailbox, and links that open it in Gmail. "Preview email" reads the email from Gmail at that moment and shows it as plain text; it stays unread in Gmail.
+-   **No email text is kept.** The system keeps who wrote last in a conversation, when, and what the firm did after it. That is the same rule as for a matter's conversations (FR-17).
+-   **The Dashboard** is the first screen after sign-in. It is one list of every waiting email, each email once and the longest wait first, and the four lists are tabs that narrow it. A tab shows its list's count and its longest wait. Above the list stand three figures for the last 24 hours: the mailboxes that are connected, the conversations that got an email from outside, and how many of those are unread. Beside the list, each mailbox is named with when Gmail was last asked about it and how much waits in it.
+-   **Freshness.** Gmail is asked with each check of a mailbox (FR-01), about once a minute, and the screens read again every 15 seconds. A mailbox that is not connected is named as not checked, and its email is not listed: old knowledge must not look like "nothing waits".
+-   **Desktop alerts.** A browser that the person allowed shows an alert for an email the first time that computer sees it listed, while one of the email screens is open.
+-   **Searching and printing.** Each list can be searched and printed.
+-   It respects the mailboxes a staff member may see (section 5).
+
+### FR-19: Email replies
+
+The system shall show, for the latest conversations in which somebody outside the firm wrote, what the firm did after it. The state comes from what is in Gmail, never from an assumption:
+
+-   **Awaiting staff response:** somebody else wrote last, and no draft waits in the conversation.
+-   **In progress:** somebody else wrote last, and a draft waits in the conversation. Nothing was sent.
+-   **Completed:** the firm sent the last email. A draft never makes a conversation completed.
+
+A new email from outside moves a completed conversation back to awaiting. Each row shows the subject, the sender, the mailbox, the matter when one is linked, when the email arrived, the firm's last email with who sent it where that is proven (FR-16), whether it is still unread, Gmail's id of the conversation, and a link that opens it in Gmail.
+
+### FR-20: Bank closing files
+
+The firm keeps a list of its bank closing files, one row for each file: file status, CLIO number, received on, property address, client, lender, referred by, file category, issues, title CTC, lender CTC, closed on, month and year of the closing, and remarks.
+
+-   **Six statuses:** Scheduled, Active, Adjourned, Hold, Closed, Dead. A new file is Active. Open means Scheduled, Active, Adjourned or Hold.
+-   **A new file** needs the date it was received, the property address, the client and the lender. A file that exists needs only its address, because older files lack the rest. Month and year come from the closing date.
+-   **Staff keep the list by hand:** every signed-in person of the firm can add a file and change one, also its status from the list. Nothing is read from or written to Clio, Gmail or another program; the CLIO number is text. There is no deleting.
+-   **Two people at once.** A save that would overwrite what someone else saved in the meantime is refused, and the person is shown the newer file.
+-   **The screen** counts all, open and matching files, and can search, show open files only, filter by a range of dates and by the values of each column, hide columns, sort, and export the matching rows as an Excel workbook with a coloured heading row and Excel's filter, or print them (also to a PDF) under the firm's name. For each of the three a person chooses which columns go out.
+-   Each new file and each change is in the audit log, with the names of the fields that changed and never their values.
+-   A reset of the firm's data (FR-15) keeps the files.
+
+### FR-21: Matters and tasks from Clio
+
+The web app shall show the firm's matters and tasks as Clio has them, without keeping a copy and without changing anything in Clio:
+
+-   **Matters:** number, description, client, responsible attorney, Clio's own status (Open, Pending, Closed), practice area and the date it was opened, with a filter by status, a search, sorting and pages, all done by Clio. A matter's page adds its custom fields, its contacts with their roles, and its tasks.
+-   **Tasks:** name, matter, assignee, due date, the date it was created, and the status exactly as Clio gives it. Overdue is worked out by the backend from the due date and the firm's timezone (FR-03).
+-   **What the system did is told apart from what Clio says.** A note beside a task says what the follow-up monitor did with it, in a column of its own. A task the monitor skipped is never shown as completed.
+-   **A custom reminder** can be set, moved and removed beside a follow-up task that the monitor follows (section 6A, step 11). It is the system's own record, and nothing changes in Clio. Each change is in the audit log.
+-   Each row opens the record in Clio. When Clio cannot be reached, the screen says so.
+
 ### Adding features later
 
-Each feature is its own package in the backend and its own pages in the web app, on a shared core (sign-in, Gmail, Clio, AI, business hours, audit). The first feature is follow-up reminders (section 6A). The second is email replies (Workflows A and B).
+Each feature is its own package in the backend and its own pages in the web app, on a shared core (sign-in, Gmail, Clio, AI, business hours, audit). The first feature is follow-up reminders (section 6A). The second is email replies (Workflows A and B). Version 2.0 added four that share nothing but that core: the email dashboard (FR-18, FR-19), the bank closing files (FR-20), and the screens that read Clio (FR-21).
 
 ------------------------------------------------------------------------
 

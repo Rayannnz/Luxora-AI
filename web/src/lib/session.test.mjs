@@ -47,10 +47,23 @@ test("only this machine's own names are this machine", () => {
 
 test("staff and unknown visitors get no administrator screens", () => {
   const urls = (role) => visibleItems(role).flatMap((group) => group.items.map((item) => item.url));
-  const everyone = ["/dashboard/daily-report", "/dashboard/review", "/dashboard/conversations"];
+  const everyone = [
+    "/dashboard/overview",
+    "/dashboard/matters",
+    "/dashboard/email-replies",
+    "/dashboard/tasks",
+    "/dashboard/bank-closing",
+    "/dashboard/staff-responders",
+    "/dashboard/priority-contacts",
+    "/dashboard/vip-clients",
+    "/dashboard/new-client-leads",
+    "/dashboard/daily-report",
+    "/dashboard/review",
+    "/dashboard/conversations",
+  ];
   assert.deepEqual(urls("staff"), everyone);
   assert.deepEqual(urls(undefined), everyone);
-  assert.equal(urls("administrator").length, 8);
+  assert.equal(urls("administrator").length, everyone.length + 5);
 });
 
 test("text from an address is never shown", () => {

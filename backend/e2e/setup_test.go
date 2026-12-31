@@ -295,7 +295,7 @@ func moment(t testing.TB, text string) time.Time {
 func (s *system) start() (stop func()) {
 	s.t.Helper()
 	workers := river.NewWorkers()
-	if _, err := app.Workers(workers, app.Deps{Pool: s.world.DB.App, Connectors: s.conns, Clock: s.world.Clock, Log: quiet}); err != nil {
+	if _, err := app.Workers(workers, app.Deps{Pool: s.world.DB.App, Connectors: s.conns, Clock: s.world.Clock, Log: quiet, Box: s.world.Box}); err != nil {
 		s.t.Fatal(err)
 	}
 	client, err := queue.New(s.world.DB.App, queue.Options{Workers: workers, Logger: quiet, PollInterval: 20 * time.Millisecond})
@@ -622,6 +622,9 @@ func (o *office) letter(greeting, sentence string) string {
 
 // ---- The API, as the web app's server calls it ----
 
+// form is a request with files, as the web app's server sends it.
+type form struct{ contentType, body string }
+
 func (s *system) call(email, method, path string, body any) (int, []byte) {
 	s.t.Helper()
 	server := &api.Server{Pool: s.world.DB.App, Log: quiet, Clock: s.world.Clock, Connectors: s.conns, Auth: s.auth, Box: s.world.Box,
@@ -630,7 +633,10 @@ func (s *system) call(email, method, path string, body any) (int, []byte) {
 		server.Config = config.Config{DevLogin: email}
 	}
 	var content io.Reader = http.NoBody
-	if body != nil {
+	files, withFiles := body.(form)
+	if withFiles {
+		content = strings.NewReader(files.body)
+	} else if body != nil {
 		encoded, err := json.Marshal(body)
 		if err != nil {
 			s.t.Fatal(err)
@@ -639,7 +645,10 @@ func (s *system) call(email, method, path string, body any) (int, []byte) {
 	}
 	r := httptest.NewRequest(method, path, content)
 	r.Host = "localhost:8080"
-	if body != nil {
+	if withFiles {
+		r.Header.Set("Content-Type", files.contentType)
+		r.Header.Set("X-Lexora-Files", "1")
+	} else if body != nil {
 		r.Header.Set("Content-Type", "application/json")
 	}
 	if token := s.tokens[email]; token != "" {

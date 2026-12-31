@@ -76,6 +76,12 @@ func (s *Server) disconnect(r *http.Request) error {
 const removable = `(provider = 'gmail' and status = 'not_connected' and (not is_default or not exists
 	(select from integrations other where other.provider = 'gmail' and other.status = 'connected')))`
 
+// removableOnceDisconnected is the same rule for a mailbox that is still connected: whether it
+// could be deleted once it has been disconnected. The web app offers "Disconnect and delete data"
+// by it, which is the two existing requests one after the other (DECISIONS.md 5.8).
+const removableOnceDisconnected = `(provider = 'gmail' and status <> 'not_connected' and (not is_default or not exists
+	(select from integrations other where other.provider = 'gmail' and other.status = 'connected' and other.id <> integrations.id)))`
+
 // mailboxName reads the form that names a mailbox.
 func mailboxName(r *http.Request) (string, error) {
 	var body struct {

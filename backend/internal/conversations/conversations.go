@@ -33,6 +33,7 @@ import (
 	"luxora/backend/internal/db"
 	"luxora/backend/internal/gmail"
 	"luxora/backend/internal/rules"
+	"luxora/backend/internal/secrets"
 	"luxora/backend/internal/store"
 )
 
@@ -41,6 +42,8 @@ type Deps struct {
 	Connectors connect.Connectors
 	Clock      core.Clock
 	Log        *slog.Logger
+	// Box reads the files that wait for the draft of a new conversation.
+	Box *secrets.Box
 }
 
 // Register adds the worker of this package. The program must also pass PeriodicJobs to the
@@ -78,12 +81,13 @@ func (d Deps) OnThread(ctx context.Context, firmID, mailboxID string, thread cor
 // note keeps the summary of a conversation that is a matter's. One that is no matter's yet,
 // and in which the firm itself wrote, is linked when rules.LinkSent can tell the matter.
 func note(ctx context.Context, tx pgx.Tx, mailboxID string, thread core.Thread) error {
-	var linked bool
-	err := tx.QueryRow(ctx, "select exists (select from matter_threads where integration_id = $1 and provider_thread_id = $2)",
-		mailboxID, thread.ID).Scan(&linked)
+	var how string // "" when the conversation is no matter's yet
+	err := tx.QueryRow(ctx, "select coalesce((select link_method from matter_threads where integration_id = $1 and provider_thread_id = $2), '')",
+		mailboxID, thread.ID).Scan(&how)
 	if err != nil {
 		return err
 	}
+	linked := how != ""
 	// Most mail has nothing to do with a matter, and the mailbox check passes all of it.
 	sent := slices.ContainsFunc(thread.Messages, func(m core.Message) bool { return !m.IsDraft && slices.Contains(m.LabelIDs, "SENT") })
 	if !linked && !sent {
@@ -98,31 +102,33 @@ func note(ctx context.Context, tx pgx.Tx, mailboxID string, thread core.Thread) 
 		return err
 	}
 	summary := rules.Summarise(thread, who.Mailbox, addresses, who.Staff, who.Ours)
-	if linked {
-		_, err = store.SaveThreadSummary(ctx, tx, mailboxID, thread.ID, summary)
-		return err
+	// A link that was made from an address alone is tried again: the firm may have written about
+	// a matter that was not known yet, and its own words name that matter by now. Whether the
+	// link changes is store.LinkThread's to say.
+	if !linked || sent && how == string(rules.MatchSenderAddress) {
+		firm, err := db.LoadFirm(ctx, tx)
+		if err != nil {
+			return err
+		}
+		matters, err := store.KnownMatters(ctx, tx)
+		if err != nil {
+			return err
+		}
+		candidates := make([]rules.MatchCandidate, len(matters))
+		for i, m := range matters {
+			candidates[i] = m.MatchCandidate
+		}
+		if match, ok := rules.LinkSent(firm, thread, addresses, candidates); ok {
+			err = store.LinkThread(ctx, tx, store.ThreadLink{IntegrationID: mailboxID, ThreadID: thread.ID, MatterProviderID: match.MatterID,
+				Method: match.Method, Confidence: match.Confidence})
+			if err != nil {
+				return err
+			}
+			linked = true
+		}
 	}
-
-	firm, err := db.LoadFirm(ctx, tx)
-	if err != nil {
-		return err
-	}
-	matters, err := store.KnownMatters(ctx, tx)
-	if err != nil {
-		return err
-	}
-	candidates := make([]rules.MatchCandidate, len(matters))
-	for i, m := range matters {
-		candidates[i] = m.MatchCandidate
-	}
-	match, ok := rules.LinkSent(firm, thread, addresses, candidates)
-	if !ok {
+	if !linked {
 		return nil
-	}
-	err = store.LinkThread(ctx, tx, store.ThreadLink{IntegrationID: mailboxID, ThreadID: thread.ID, MatterProviderID: match.MatterID,
-		Method: match.Method, Confidence: match.Confidence})
-	if err != nil {
-		return err
 	}
 	_, err = store.SaveThreadSummary(ctx, tx, mailboxID, thread.ID, summary)
 	return err

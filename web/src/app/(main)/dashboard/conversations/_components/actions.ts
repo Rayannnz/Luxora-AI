@@ -33,23 +33,29 @@ export async function askForContext(matterId: string, conversations: string[]): 
 
 /**
  * Asks for one new conversation with people of the chosen conversations. The system creates its email as a draft
- * in Gmail and sends nothing: a person sends the draft from Gmail.
+ * in Gmail and sends nothing: a person sends the draft from Gmail. `files` holds the files to attach, under "files".
  */
 export async function startNewThread(
   matterId: string,
   conversations: string[],
   values: NewThreadValues,
+  files?: FormData,
 ): Promise<ActionResult> {
   // A browser sent these.
   const parsed = newThreadFormSchema.safeParse(values);
   if (!parsed.success || !Array.isArray(conversations) || conversations.some((id) => typeof id !== "string")) {
     return refused();
   }
-  return runAction("POST", `/v1/conversations/${encodeURIComponent(matterId)}/new-thread`, {
-    conversations,
-    cc: [],
-    ...parsed.data,
-  });
+  const request = { conversations, cc: [], ...parsed.data };
+  const attached = files instanceof FormData ? files.getAll("files").filter((file) => file instanceof File) : [];
+  const form = new FormData();
+  form.append("request", JSON.stringify(request));
+  for (const file of attached) form.append("files", file);
+  return runAction(
+    "POST",
+    `/v1/conversations/${encodeURIComponent(matterId)}/new-thread`,
+    attached.length > 0 ? form : request,
+  );
 }
 
 const refused = (): ActionResult => ({

@@ -153,6 +153,9 @@ func TestIdentifyPersonFromSparseData(t *testing.T) {
 		{"a field of several lines", "Follow up with title agency re: report", field("TITLE COMPANY", "Northgate Title\nJo Park\njo@northgate.example\n(212) 555-0111"),
 			nil, "Northgate Title", "Dear Northgate Title,", []string{"jo@northgate.example"}},
 		{"a field with only a telephone number", "Follow up with title company", field("TITLE COMPANY", "(212) 555-0111"), nil, "", "", nil},
+		{"a field with an address and a dash for the name", "Follow up with title company", field("TITLE COMPANY", "\u2014 jo@northgate.example"), nil, "", "", nil},
+		{"a dash on the line above the name", "Follow up with title company", field("TITLE COMPANY", "***\nNorthgate Title\njo@northgate.example"),
+			nil, "Northgate Title", "Dear Northgate Title,", []string{"jo@northgate.example"}},
 		{"an empty field", "Follow up with title company", field("TITLE COMPANY", ""), nil, "", "", nil},
 		{"two clients", "Follow up with client", core.Matter{ProviderID: "m"},
 			[]core.Contact{{ProviderID: "1", Name: "Ann Bly", IsClient: true}, {ProviderID: "2", Name: "Cal Dow", IsClient: true}}, "", "", nil},
@@ -301,7 +304,7 @@ func TestDecideWhenSeveralThingsAreTrue(t *testing.T) {
 		{"staff wrote, and the AI could not judge", Response{}, ResponseUnknown, engaged, 1, ActionStaffEngaged},
 		{"engagement not checked, days not counted", Response{}, ResponseNone, Engagement{}, -1, ActionReview},
 	} {
-		if d := Decide(c.found, c.judged, c.engagement, c.days, DefaultReminderDays); d.Action != c.want || d.ReminderDay != 0 {
+		if d := Decide(c.found, c.judged, c.engagement, c.days, DefaultReminderDays, false); d.Action != c.want || d.ReminderDay != 0 {
 			t.Errorf("%s: %+v", c.name, d)
 		}
 	}

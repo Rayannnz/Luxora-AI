@@ -313,7 +313,9 @@ func (d directory) withRoleOrField(key string, attorneyOffice bool, roles ...str
 	value := matterField(d.firm, d.matter, key)
 	name := phonePattern.ReplaceAllString(emailPattern.ReplaceAllString(value, "\n"), "\n")
 	for _, line := range strings.FieldsFunc(name, func(r rune) bool { return r == '\n' || r == ';' || r == '|' }) {
-		if line = strings.Trim(oneLine(line), " ,-()<>:"); line != "" {
+		// A line of signs alone, such as a dash where the name would be, names nobody: Key would be
+		// empty, and no greeting and no call task can use it.
+		if line = strings.Trim(oneLine(line), " ,-()<>:"); phrase(line) != "" {
 			return []Person{{
 				Kind: PersonThirdParty, Name: line, Emails: addressesIn(value),
 				Phone: oneLine(phonePattern.FindString(value)), AttorneyOffice: attorneyOffice,

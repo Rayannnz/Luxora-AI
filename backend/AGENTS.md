@@ -34,23 +34,24 @@ scripts/go fmt ./...
 | `internal/queue/` | River setup and the job conventions. |
 | `internal/audit/` | `audit.Record`. |
 | `internal/secrets/` | Encryption for tokens and keys. |
-| `internal/gmail/`, `internal/clio/`, `internal/ai/` | One connector each. The contract is the `Client` interface in `gmail.go`, `clio.go`, `ai.go`. Each has a stand-in server: `gmailfake`, `cliofake`, `aifake`. |
+| `internal/gmail/`, `internal/clio/`, `internal/ai/` | One connector each. The contract is the `Client` interface in `gmail.go`, `clio.go`, `ai.go`. `clio/lists.go` holds the lists of matters and tasks that the Matters and Tasks screens read from Clio for each page. Each has a stand-in server: `gmailfake`, `cliofake`, `aifake`. |
 | `internal/rules/` | The business rules as pure functions. `doc.go` lists them by topic. |
 | `internal/auth/` | Sessions, sign-in with Google or with a password (`password.go`), the stored Gmail and Clio access and the real connections built on it, and `AddFirm`. Stand-in: `authfake`. |
 | `internal/connect/` | `Connectors`: the only way to open a firm's Gmail, Clio or AI connection. |
 | `internal/ledger/` | `ledger.Do`: an action outside our database, done once. |
-| `internal/store/` | Rows that several features share: our copy of Clio tasks and matters, and the review queue. |
+| `internal/store/` | Rows that several features share: our copy of Clio tasks and matters, the review queue, and the custom reminders of tasks (`reminders.go`, DECISIONS 2.17). |
 | `internal/testkit/` | `testkit.New`: a whole firm for a test, with stand-in Gmail, Clio and AI. |
 | `internal/seed/` | One sample firm for a development database and the demo, and the firm of a trial. |
-| `internal/api/` | The HTTP API. Every endpoint is listed in `routes.go`. |
-| `internal/sync/` | The scheduler's tick, the check of each mailbox, and our copy of Clio's open tasks. |
+| `internal/api/` | The HTTP API. Every endpoint is listed in `routes.go`. Two features live here with no package of their own, because they run no job: the bank closing files (`bankfiles.go`, PRD FR-20) and the screens that read Clio (`clioviews.go`, PRD FR-21). `contacts.go` holds the three lists of contacts: the priority contacts and the VIP clients are taken from Clio's address book by Clio's id, and the server reads the name and the addresses from Clio itself (`../DECISIONS.md` 16.6). `taskreminders.go` sets a task's custom reminder (it tests "Lexora follows this task" and the mailbox limits through `oneFollowed`), and `files.go` reads the files of a new conversation: a route marked `takesFiles` in `routes.go` also reads a form, in memory, with the header `X-Lexora-Files: 1`. |
+| `internal/sync/` | The scheduler's tick, the check of each mailbox, our copy of Clio's open tasks, and the reading of Clio's address book that keeps the priority contacts equal to Clio's clients (`clio_clients`). |
 | `internal/followup/` | The follow-up monitor (PRD section 6A). |
 | `internal/drafts/` | A labelled reply draft in Gmail, created once. Also `Send`, the one place that sends email. |
 | `internal/replies/` | Answers to incoming email (PRD Workflows A and B). |
 | `internal/review/` | Decisions in the review queue, and carrying out what was approved. |
 | `internal/evaluation/` | The AI evaluation an administrator starts from Settings. |
 | `internal/alerts/` | Alerts for administrators (PRD FR-11). |
-| `internal/conversations/` | Which conversations belong to each matter (PRD FR-17): links what the firm itself wrote, and keeps who is in a conversation and when. Also the context the AI writes about them, and the one new conversation a person asks for: a draft that the system never sends (`newthread.go`). |
+| `internal/conversations/` | Which conversations belong to each matter (PRD FR-17): links what the firm itself wrote, and keeps who is in a conversation and when. Also the context the AI writes about them, and the one new conversation a person asks for: a draft that the system never sends (`newthread.go`), with the files a person attached to it (`files.go`). `new_thread_files` is emptied by a trigger on `matter_conversations` when a request has its draft or ends: do not add deletes of it elsewhere. |
+| `internal/inbox/` | What the email dashboard and the email replies show (PRD FR-18, FR-19): for each conversation of a mailbox, who wrote last, whether it is unread, and what the firm did after it. The mailbox check feeds it (`OnThread`, `AfterCheck`). It reads Gmail and writes nothing there. |
 | `internal/standins/` | The stand-in Gmail, Clio and AI servers of the demo, with an invented scenario. For a trial with a real mailbox, the stand-in Clio and AI alone (`trial.go`). |
 | `internal/app/` | The wiring: which workers a worker process runs, and what each is given. |
 | `e2e/` | End-to-end tests through the real wiring. |

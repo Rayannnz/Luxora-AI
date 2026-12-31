@@ -62,6 +62,16 @@ func TestAQuestionTheDatabaseDoesNotAnswerIsAnError(t *testing.T) {
 		{"the conversations of a matter", "matter_threads", "senders", "reading conversations", func(ctx context.Context, tx pgx.Tx, _, _ string) (any, error) {
 			return store.MatterThreads(ctx, tx, "")
 		}},
+		{"the custom reminders of tasks", "task_reminders", "written_on", "reading custom reminders", func(ctx context.Context, tx pgx.Tx, _, _ string) (any, error) {
+			return store.TaskReminders(ctx, tx, []string{"9201"})
+		}},
+		{"the contacts staff took from Clio", "watched_contacts", "provider_contact_id", "provider_contact_id", func(ctx context.Context, tx pgx.Tx, _, _ string) (any, error) {
+			return store.PickedContacts(ctx, tx)
+		}},
+		{"the lists a contact is on", "watched_contacts", "kind", "following Clio's contacts", func(ctx context.Context, tx pgx.Tx, _, _ string) (any, error) {
+			_, _, err := store.FollowPicked(ctx, tx, []string{"8"}, nil)
+			return nil, err
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			o := newOffice(t)
@@ -112,6 +122,15 @@ func TestWhatCannotBeSavedWholeIsNotSaved(t *testing.T) {
 	saveContacts := func(ctx context.Context, tx pgx.Tx, id ids) error {
 		return store.SaveContacts(ctx, tx, id.matter, []core.Contact{{ProviderID: "8", Name: "New", Role: "Client"}})
 	}
+	// What Clio says of the lists of contacts: one address left, one name changed, one address came.
+	followClients := func(ctx context.Context, tx pgx.Tx, _ ids) error {
+		_, _, err := store.FollowClients(ctx, tx, []core.DirectoryContact{{ProviderID: "5", Name: "Rosa Rivera", Emails: []string{"rosa@rivera.example"}}})
+		return err
+	}
+	followPicked := func(ctx context.Context, tx pgx.Tx, _ ids) error {
+		_, _, err := store.FollowPicked(ctx, tx, []string{"8"}, []core.DirectoryContact{{ProviderID: "8", Name: "Northgate Title", Emails: []string{"desk@northgate.example"}}})
+		return err
+	}
 	for _, c := range []struct {
 		name  string
 		fault func(o *office) func()
@@ -139,6 +158,17 @@ func TestWhatCannotBeSavedWholeIsNotSaved(t *testing.T) {
 			_, _, err := store.AddReviewItem(ctx, tx, store.ReviewItem{Kind: "manual", Title: "Look", Reason: "Because"})
 			return err
 		}},
+		{"a client who left", func(o *office) func() { return o.refusing("watched_contacts", "delete") }, "following Clio's clients", followClients},
+		{"a client who came", func(o *office) func() { return o.refusing("watched_contacts", "insert") }, "following Clio's clients", followClients},
+		{"an address that a contact no longer has", func(o *office) func() { return o.refusing("watched_contacts", "delete") }, "following Clio's contacts", followPicked},
+		{"an address that a contact now has", func(o *office) func() { return o.refusing("watched_contacts", "insert") }, "following Clio's contacts", followPicked},
+		{"a contact put on a list", func(o *office) func() { return o.refusing("watched_contacts", "insert") }, "adding a contact from Clio", func(ctx context.Context, tx pgx.Tx, _ ids) error {
+			_, err := store.PickContact(ctx, tx, "vip", core.DirectoryContact{ProviderID: "9", Name: "Morgan Ellis", Emails: []string{"morgan@ellis.example"}})
+			return err
+		}},
+		{"a custom reminder that was written", func(o *office) func() { return o.refusing("task_reminders", "update") }, "a custom reminder was written", func(ctx context.Context, tx pgx.Tx, _ ids) error {
+			return store.TaskReminderWritten(ctx, tx, []string{"9201"}, core.MustDate("2026-12-23"))
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			o := newOffice(t)
@@ -151,10 +181,15 @@ func TestWhatCannotBeSavedWholeIsNotSaved(t *testing.T) {
 				}
 				return store.LinkThread(ctx, tx, store.ThreadLink{IntegrationID: id.mailbox, ThreadID: "t0", MatterID: id.matter, Method: rules.MatchChosen, Confidence: 1})
 			})
+			o.exec(`insert into watched_contacts (firm_id, kind, name, email, provider_contact_id, automatic) values
+				($1, 'priority', 'Ada Okafor', 'ada@okafor.example', '4', true), ($1, 'vip', 'Northgate Title', 'orders@northgate.example', '8', false)`, o.firm)
+			o.exec("insert into task_reminders (firm_id, provider_task_id, remind_on, set_by) values ($1, '9201', '2026-12-23', $2)",
+				o.firm, o.d.User(t, o.firm, "sam.lee@firm.example", "staff"))
 			const all = `select concat_ws(' | ', (select string_agg(m::text, ',') from matters m), (select string_agg(f::text, ',') from matter_custom_fields f),
 				(select string_agg(c::text, ',') from matter_contacts c), (select string_agg(x::text, ',') from clio_tasks x),
 				(select string_agg(e::text, ',') from email_task_matches e), (select string_agg(l::text, ',') from matter_threads l),
-				(select string_agg(r::text, ',') from review_items r), (select count(*) from audit_events))`
+				(select string_agg(r::text, ',') from review_items r), (select count(*) from audit_events),
+				(select string_agg(w::text, ',') from watched_contacts w), (select string_agg(c::text, ',') from task_reminders c))`
 			before := o.one(all)
 			save := func() error {
 				ctx := context.Background()

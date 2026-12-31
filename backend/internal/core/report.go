@@ -110,7 +110,8 @@ type ReportReminder struct {
 	Reason      string `json:"reason"`
 	ReminderDay int    `json:"reminderDay"` // 1 for the first reminder day, and so on
 	// Of is the firm's number of reminder days when this was written: after that many, a call
-	// task replaces the next reminder. A report saved before the number could be chosen has 0.
+	// task replaces the next reminder. A custom reminder can come after them, and then Of is its
+	// own day. A report saved before the number could be chosen has 0.
 	Of    int        `json:"of"`
 	Label GmailLabel `json:"label"`
 	// Sent is true when the system sent the reminder itself, because the firm's administrator
@@ -132,8 +133,8 @@ type ReportCallTask struct {
 
 type ReportException struct {
 	ID string `json:"id"`
-	// Kind is "no_thread", "person_unclear", "missing_clio_data", "excluded_matter" or
-	// "integration_error".
+	// Kind is "no_thread", "person_unclear", "missing_clio_data", "excluded_matter",
+	// "integration_error" or "custom_reminder" (the task waits for the day staff chose).
 	Kind      string `json:"kind"`
 	Matter    string `json:"matter"`
 	Task      string `json:"task"`

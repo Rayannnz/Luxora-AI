@@ -12,7 +12,7 @@ export default async function Page() {
   const [items, mailboxes] = await Promise.all([getReviewItems(mailbox), getMailboxes()]);
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-1 flex-col gap-4">
       <div className="space-y-1">
         <h1 className="text-3xl font-semibold tracking-tight">Review</h1>
         <MailboxLine />

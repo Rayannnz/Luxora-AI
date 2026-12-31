@@ -102,3 +102,46 @@ func TestAStepThatFailsIsNamedAndRepeated(t *testing.T) {
 		})
 	}
 }
+
+// The installer gives the program's role its password. When that fails the program could not sign in
+// to the database, so the installer says so, without the password, and the next run repeats it.
+func TestTheProgramsPasswordIsSetOrTheInstallerSaysSo(t *testing.T) {
+	ctx := context.Background()
+	d := dbtest.New(t)
+	const stored = "select rolpassword from pg_authid where rolname = 'luxora_app'"
+
+	err := migrations.Run(ctx, d.OwnerURL, "hunter2secret\xff")
+	if err == nil || !strings.HasPrefix(err.Error(), "migrations: ") || strings.Contains(err.Error(), "hunter2secret") {
+		t.Errorf("a password that is no text: %v", err)
+	}
+
+	// Someone else changes the role at this moment and does not finish.
+	other, err := d.Owner.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Rollback(ctx) //nolint:errcheck
+	if _, err := other.Exec(ctx, "alter role luxora_app connection limit -1"); err != nil {
+		t.Fatal(err)
+	}
+	before := list(t, d, stored)[0]
+	err = migrations.Run(ctx, with(t, d.OwnerURL, "lock_timeout", "200ms"), dbtest.AppPassword)
+	if err == nil || err.Error() != "migrations: setting the application role's password failed" {
+		t.Errorf("a role that cannot be changed: %v", err)
+	}
+	if err := other.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := migrations.Run(ctx, d.OwnerURL, dbtest.AppPassword); err != nil {
+		t.Fatalf("the next run: %v", err)
+	}
+	// The same password is stored with another salt each time, so this shows that it was written.
+	if after := list(t, d, stored)[0]; after == before {
+		t.Error("the password was not set")
+	}
+	d.App.Reset()
+	if err := d.App.Ping(ctx); err != nil {
+		t.Errorf("the program cannot sign in: %v", err)
+	}
+}

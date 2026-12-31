@@ -1,0 +1,11 @@
+{
+  "subject": "Re: Harlow purchase: title report and payoff",
+  "fromName": "Northgate Title Agency",
+  "from": "orders@northgate-title.example.com",
+  "to": "closings@example.com",
+  "cc": "",
+  "sentAt": "2026-12-22T18:07:00Z",
+  "body": "Good afternoon,\n\nWe still need the updated payoff for the first mortgage and the certificate of good standing. Please send them when you can.\n\nNorthgate Title Agency",
+  "verified": true,
+  "uncertain": false
+}

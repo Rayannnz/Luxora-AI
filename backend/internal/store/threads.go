@@ -74,13 +74,21 @@ type ThreadLink struct {
 	MatterID, MatterProviderID string
 	Method                     rules.MatchMethod
 	Confidence                 float64
-	// ByPerson is true when a person said so. Only that moves a conversation to another
-	// matter, or brings back one that a person had called not related: the rules never do.
+	// ByPerson is true when a person said so. Only that brings back a conversation that a
+	// person had called not related, or changes a link that a person or the firm's own words made.
 	ByPerson bool
 }
 
 // LinkThread records that a conversation is a matter's. A conversation that is already
-// linked stays as it is unless a person says otherwise.
+// linked stays as it is unless a person says otherwise, with one exception (DECISIONS 15.1): a
+// link that the rules made from an address alone gives way to the firm's own words, which are
+// a matter's number in what the firm wrote, or the conversation of a matter's follow-up. An
+// address is a guess, and a wrong one when the firm wrote about a matter that was made in Clio
+// minutes before and had not been read yet.
+//
+// An email that arrives uses the exception only when the reply workflow accepted its match by
+// the matter's number: that takes a verified sender whom Clio holds for the matter as well
+// (rules.MatchEmail), and a number that a stranger writes is never accepted.
 func LinkThread(ctx context.Context, tx pgx.Tx, l ThreadLink) error {
 	_, err := tx.Exec(ctx, `
 		insert into matter_threads (firm_id, integration_id, provider_thread_id, matter_id, link_method, link_confidence)
@@ -90,7 +98,9 @@ func LinkThread(ctx context.Context, tx pgx.Tx, l ThreadLink) error {
 		on conflict (integration_id, provider_thread_id) do update
 		set matter_id = excluded.matter_id, link_method = excluded.link_method, link_confidence = excluded.link_confidence,
 		    state = 'linked', updated_at = now()
-		where $7::boolean`,
+		where $7::boolean
+		   or (matter_threads.state = 'linked' and matter_threads.link_method = 'sender_address'
+		       and excluded.link_method in ('matter_number', 'follow_up'))`,
 		l.IntegrationID, l.ThreadID, l.MatterID, l.MatterProviderID, string(l.Method), l.Confidence, l.ByPerson)
 	if err != nil {
 		return fmt.Errorf("store: linking a conversation to a matter: %w", err)

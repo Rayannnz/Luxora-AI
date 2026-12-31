@@ -35,7 +35,8 @@ const (
 	matterClientFields = "id,client{id,name,primary_email_address,primary_phone_number}"
 	// Clio rejects a second nested level, so custom_field and picklist_option are asked for
 	// without braces.
-	matterFields = "id,etag,display_number,description,status,updated_at,custom_field_values{id,field_name,field_type,value,custom_field,picklist_option}"
+	customFieldFields = "custom_field_values{id,field_name,field_type,value,custom_field,picklist_option}"
+	matterFields      = "id,etag,display_number,description,status,updated_at," + customFieldFields
 )
 
 // BaseURL is the address of a Clio region: "us", "eu", "ca" or "au". Both the API and Clio's
@@ -169,33 +170,43 @@ func (a *API) Matters(ctx context.Context, matterIDs []string) ([]core.Matter, e
 			ProviderID: idText(w.ID), DisplayNumber: w.DisplayNumber, Description: w.Description,
 			Status: w.Status, ETag: w.ETag, UpdatedAt: w.UpdatedAt,
 		}
-		for _, f := range w.CustomFieldValues {
-			value := valueText(f.Value)
-			if f.FieldType == "picklist" && value != "" {
-				value = f.PicklistOption.Option
-				if value == "" {
-					// Clio's documentation shows an association asked for without braces coming
-					// back as an id only, so the label may be missing here.
-					if labels == nil {
-						var err error
-						if labels, err = a.picklistLabels(ctx); err != nil {
-							return nil, err
-						}
-					}
-					option, _ := strconv.ParseInt(valueText(f.Value), 10, 64)
-					if value = labels[option]; value == "" {
-						// Passing on the bare id could hide, for example, that a matter is marked dead.
-						return nil, fmt.Errorf("clio: matter %d has a picklist value with no label (custom field %d)", w.ID, f.CustomField.ID)
-					}
-				}
-			}
-			m.CustomFields = append(m.CustomFields, core.CustomField{
-				FieldID: idText(f.CustomField.ID), Name: f.FieldName, Value: value,
-			})
+		var err error
+		if m.CustomFields, err = a.customFields(ctx, w, &labels); err != nil {
+			return nil, err
 		}
 		matters = append(matters, m)
 	}
 	return matters, nil
+}
+
+// customFields reads the custom field values of a matter as text. labels holds the picklist
+// labels, once they had to be read.
+func (a *API) customFields(ctx context.Context, w wireMatter, labels *map[int64]string) ([]core.CustomField, error) {
+	var fields []core.CustomField
+	for _, f := range w.CustomFieldValues {
+		value := valueText(f.Value)
+		if f.FieldType == "picklist" && value != "" {
+			value = f.PicklistOption.Option
+			if value == "" {
+				// Clio's documentation shows an association asked for without braces coming
+				// back as an id only, so the label may be missing here.
+				if *labels == nil {
+					read, err := a.picklistLabels(ctx)
+					if err != nil {
+						return nil, err
+					}
+					*labels = read
+				}
+				option, _ := strconv.ParseInt(valueText(f.Value), 10, 64)
+				if value = (*labels)[option]; value == "" {
+					// Passing on the bare id could hide, for example, that a matter is marked dead.
+					return nil, fmt.Errorf("clio: matter %d has a picklist value with no label (custom field %d)", w.ID, f.CustomField.ID)
+				}
+			}
+		}
+		fields = append(fields, core.CustomField{FieldID: idText(f.CustomField.ID), Name: f.FieldName, Value: value})
+	}
+	return fields, nil
 }
 
 // MissingPermissions asks Clio for one record of each kind the product reads, and returns the

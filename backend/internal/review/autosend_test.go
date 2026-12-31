@@ -441,6 +441,23 @@ func TestSendingIsSwitchedOffBetweenTheEditAndTheSending(t *testing.T) {
 	}
 }
 
+// The firm's hours are shortened in Settings between the edit and the sending. The job still knows the
+// old ones, and the sending reads the new ones: nothing goes out, and it does at the next opening.
+func TestTheHoursAreShortenedBetweenTheEditAndTheSending(t *testing.T) {
+	s := newSender(t, morning, func(s *scene, m gmail.Client) gmail.Client {
+		return slowUpdate{m, func() { s.exec(t, "update firms set opens_at = '14:00'") }}
+	})
+	s.mustDecide(t, s.check, s.approve(rewrite))
+	s.nextRun(t)
+	s.notSent(t, 1)
+	if status, _ := s.item(t, s.check); status != "approved" || s.count(t, "select count(*) from approvals where completed_at is null") != 1 {
+		t.Errorf("the item is %s, or its approval was closed without the sending", status)
+	}
+	s.Clock.Advance(5 * time.Hour)
+	s.nextRun(t)
+	s.sentOnce(t, rewrite)
+}
+
 // The approval sends under the key of the answer itself, which the job that wrote the draft uses
 // too. With a key of its own the same answer could go out once more.
 func TestAnApprovalUsesTheKeyOfTheAnswer(t *testing.T) {
@@ -618,6 +635,69 @@ func TestTheRecordsOfAnApprovedSending(t *testing.T) {
 				if strings.Contains(stored, private) {
 					t.Errorf("a job, the ledger or the audit log holds %q", private)
 				}
+			}
+		})
+	}
+}
+
+// An answer in the firm's second mailbox: the approval sends it from there, by that mailbox's own
+// switch. When an administrator moves the switch to the first mailbox before the sending, nothing goes out.
+func TestAnApprovalInTheSecondMailbox(t *testing.T) {
+	for _, moved := range []bool{false, true} {
+		t.Run(map[bool]string{false: "switched on", true: "switched off, and the first one on"}[moved], func(t *testing.T) {
+			t.Parallel()
+			var secondID string
+			s := newProposal(t, morning, func(s *scene, d *review.Deps) {
+				open := d.Connectors.Gmail
+				d.Connectors.Gmail = func(ctx context.Context, firmID, id string) (gmail.Client, error) {
+					client, err := open(ctx, firmID, id)
+					return slowUpdate{client, func() {
+						if moved {
+							s.exec(t, "update integrations set send_answers = (id <> $1)", secondID)
+						}
+					}}, err
+				}
+			})
+			second, id := s.AddMailbox(t, "Second mailbox", "second@firm.example")
+			secondID = id
+			second.AddLabel("Email Replies")
+			s.exec(t, "update integrations set send_answers = (id = $1)", secondID)
+			ctx := context.Background()
+			thread := second.AddThread(gmailfake.Message{From: dana, To: []core.Address{{Email: "second@firm.example"}}, Subject: "Survey",
+				Text: "Which survey?", Headers: testkit.Verified(dana), SentAt: morning.Add(-time.Hour)})
+			client, err := s.Connectors.Gmail(ctx, s.FirmID, secondID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			read, err := client.Thread(ctx, thread)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := read.Messages[0]
+			created, err := client.CreateReplyDraft(ctx, request, []core.Address{dana}, nil, draft)
+			if err != nil {
+				t.Fatal(err)
+			}
+			email := s.text(t, `insert into email_messages (firm_id, integration_id, provider_message_id, provider_thread_id, sender, received_at, processing_status)
+				values ($1, $2, $3, $4, $5, now(), 'processed') returning id::text`, s.FirmID, secondID, request.ID, thread, dana.Email)
+			s.InFirm(t, func(tx pgx.Tx) (err error) {
+				s.check, _, err = store.AddReviewItem(ctx, tx, store.ReviewItem{Kind: review.KindDraftCheck, Title: "A title", Reason: "A reason.",
+					IntegrationID: secondID, ProviderThreadID: thread, EmailMessageID: email, GmailLabel: core.LabelEmailReplies,
+					Payload: core.ReviewPayload{Draft: draft, GmailDraftID: created.ID, ReplyToMessageID: request.ID, DraftTo: []core.Address{dana}}})
+				return err
+			})
+			s.mustDecide(t, s.check, review.Decision{Action: review.ActionApprove, Draft: rewrite, Sends: true, SeenMessageID: request.ID})
+			s.nextRun(t)
+			sent, drafts := second.Sent(), second.Drafts()
+			status, reason := s.item(t, s.check)
+			if !moved && (len(sent) != 1 || sent[0].Body != rewrite || len(drafts) != 0 || status != "approved") {
+				t.Errorf("%d sent and %d drafts in the second mailbox, the item is %s", len(sent), len(drafts), status)
+			}
+			if moved && (len(sent) != 0 || len(drafts) != 1 || status != "pending" || !strings.HasPrefix(reason, "Automatic sending was switched off")) {
+				t.Errorf("%d sent and %d drafts in the second mailbox, the item is %s: %s", len(sent), len(drafts), status, reason)
+			}
+			if len(s.Mailbox.Sent()) != 0 {
+				t.Error("something was sent from the first mailbox")
 			}
 		})
 	}

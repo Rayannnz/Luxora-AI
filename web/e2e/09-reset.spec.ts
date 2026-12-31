@@ -1,6 +1,6 @@
 import { auditRow, card, expect, notice, test } from "./support";
 
-// Runs last, because it empties the copy: the reports, the review queue, the conversations and the audit log are
+// Runs last but for 09b-staff.spec.ts, because it empties the copy: the reports, the review queue, the conversations and the audit log are
 // deleted. No test after this file finds the demo's work. The worker goes on and reads Clio again, so what a screen
 // shows a minute later is new work, and this test looks only at what cannot come back: the audit log's old lines.
 

@@ -101,21 +101,28 @@ func (s *site) everything(t *testing.T) string {
 func (s *site) failsClosed(t *testing.T, then int, email, method, path string, body any, faults ...fault) {
 	t.Helper()
 	for _, f := range faults {
-		before, logged := s.everything(t), len(s.log.String())
-		s.broken(t, f, func() {
-			answer := s.want(t, 500, `"code":"internal","message":"Something went wrong. Try again in a moment."`, email, method, path, body)
-			if strings.Contains(answer, "permission") || strings.Contains(answer, "column") {
-				t.Errorf("%s: the answer tells about the inside: %s", f.name, answer)
-			}
-		})
-		if log := s.log.String()[logged:]; !strings.Contains(log, "request failed") || !strings.Contains(log, f.logged) {
-			t.Errorf("%s %s with %q: the log does not name the failure: %s", method, path, f.name, log)
-		}
-		if after := s.everything(t); after != before {
-			t.Errorf("%s %s with %q changed something:\n%s\n\n%s", method, path, f.name, before, after)
-		}
+		s.undone(t, f, method+" "+path, func(status int, part string) string { return s.want(t, status, part, email, method, path, body) })
 	}
 	s.want(t, then, "", email, method, path, body)
+}
+
+// undone breaks one thing, sends one request with ask, and checks the 500, the log, and that
+// nothing changed.
+func (s *site) undone(t *testing.T, f fault, request string, ask func(status int, part string) string) {
+	t.Helper()
+	before, logged := s.everything(t), len(s.log.String())
+	s.broken(t, f, func() {
+		answer := ask(500, `"code":"internal","message":"Something went wrong. Try again in a moment."`)
+		if strings.Contains(answer, "permission") || strings.Contains(answer, "column") {
+			t.Errorf("%s: the answer tells about the inside: %s", f.name, answer)
+		}
+	})
+	if log := s.log.String()[logged:]; !strings.Contains(log, "request failed") || !strings.Contains(log, f.logged) {
+		t.Errorf("%s with %q: the log does not name the failure: %s", request, f.name, log)
+	}
+	if after := s.everything(t); after != before {
+		t.Errorf("%s with %q changed something:\n%s\n\n%s", request, f.name, before, after)
+	}
 }
 
 func TestAScreenThatCannotBeReadIsAnError(t *testing.T) {
@@ -179,6 +186,18 @@ func TestADecisionAboutConversationsIsSavedWholeOrNotAtAll(t *testing.T) {
 	if n := s.Jobs(t, "conversation_new_thread", "available"); n != 1 {
 		t.Errorf("%d jobs for a new conversation, want 1", n)
 	}
+	// With files: the request and its files are saved together. And the decision that ends it takes them along.
+	s.exec(t, "update matter_conversations set status = 'open'")
+	form := newForm(t, map[string]any{"conversations": ids, "to": []string{dana.Email}, "subject": "One conversation", "text": "Dear Counsel,", "mailboxId": s.MailboxID},
+		attached{"survey.pdf", []byte("The survey")})
+	s.failsClosed(t, 204, testkit.StaffEmail, "POST", page+"/new-thread", form, denied("insert", "new_thread_files", ""), noNewJob, record)
+	if n := s.one(t, "select count(*)::text from new_thread_files"); n != "1" {
+		t.Errorf("%s files wait, want 1", n)
+	}
+	s.failsClosed(t, 204, testkit.StaffEmail, "POST", page+"/decision", map[string]any{"action": "reopen"}, denied("delete", "new_thread_files", ""), record)
+	if n := s.one(t, "select count(*)::text from new_thread_files"); n != "0" {
+		t.Errorf("%s files are left of a request that a person ended", n)
+	}
 	s.failsClosed(t, 204, testkit.StaffEmail, "POST", page+"/decision", map[string]any{"action": "not_related", "conversations": ids[:1]},
 		denied("update", "matter_threads", "state"), record)
 	if got := s.one(t, "select string_agg(state, ' ' order by state) from matter_threads"); got != "linked not_related" {
@@ -234,6 +253,57 @@ func TestAChangeOfAUserIsSavedWholeOrNotAtAll(t *testing.T) {
 		denied("select", "users", "name"), denied("update", "users", "removed_at"), denied("delete", "sessions", ""), record)
 	if got := s.one(t, "select role || ' ' || (select count(*) from sessions where user_id = $1) from users where id = $1", s.StaffID); got != "none 0" {
 		t.Errorf("after the removal: %s", got)
+	}
+	// The same address again: the new row, and the old one, which counts as the firm's again.
+	s.failsClosed(t, 204, testkit.AdminEmail, "POST", "/v1/users", map[string]string{"name": "Sam Lee", "email": testkit.StaffEmail, "role": "staff"},
+		denied("insert", "users", ""), denied("update", "users", "removed_at"), record)
+	if got := s.one(t, "select concat_ws(' ', count(*), count(*) filter (where role = 'staff'), count(removed_at)) from users where email = $1", testkit.StaffEmail); got != "2 1 0" {
+		t.Errorf("after they were added again: %s", got)
+	}
+}
+
+// A decision that is not recorded was not made: the item still waits, and nothing is carried out.
+func TestADecisionInTheQueueIsSavedWholeOrNotAtAll(t *testing.T) {
+	s := newSite(t)
+	s.fill(t)
+	s.failsClosed(t, 204, testkit.StaffEmail, "POST", "/v1/review-items/"+s.change+"/decision", map[string]string{"action": "approve"},
+		noLimits, denied("select", "review_items", "payload"), denied("insert", "approvals", ""), denied("update", "review_items", "status"),
+		denied("insert", "audit_events", ""), noNewJob)
+	if got := s.one(t, "select concat_ws(' ', (select status from review_items where 'R-' || number = $1), (select count(*) from approvals), (select count(*) from river.river_job))", s.change); got != "approved 1 1" {
+		t.Errorf("after the decision that was accepted: %s", got)
+	}
+}
+
+// The evaluation is a row and a job. One without the other would say "running" for ever.
+func TestAnEvaluationIsStartedWholeOrNotAtAll(t *testing.T) {
+	s := newSite(t)
+	s.failsClosed(t, 204, testkit.AdminEmail, "POST", evaluationPath, nil, noLock, noSettings,
+		denied("insert", "ai_evaluations", ""), noNewJob, denied("update", "ai_evaluations", "job_id"), denied("insert", "audit_events", ""))
+	if runs := s.runs(t, testkit.AdminEmail); len(runs) != 1 || runs[0].Status != "running" {
+		t.Errorf("after the start that was accepted: %+v", runs)
+	}
+}
+
+// Without the settings nobody knows whether the saved key may go to the address in the form. The
+// provider is then not asked at all, not even without a key.
+func TestAProviderIsNotAskedWhenTheSettingsCannotBeRead(t *testing.T) {
+	s := newSite(t)
+	home, fake := aProvider(t)
+	form := aiBody(map[string]any{"provider": "openai", "endpoint": home, "apiKey": "sk-example"})
+	s.want(t, 204, "", testkit.AdminEmail, "PUT", "/v1/settings/ai", form)
+	form["apiKey"] = ""
+	for i, c := range []struct {
+		path string
+		then int
+	}{{checkPath, 204}, {modelsPath, 200}} {
+		asked := len(fake.Requests())
+		s.undone(t, noSettings, c.path, func(status int, part string) string {
+			return s.want(t, status, part, testkit.AdminEmail, "POST", c.path, form)
+		})
+		if n := len(fake.Requests()); n != asked {
+			t.Errorf("%s: the provider was asked %d times (request %d)", c.path, n-asked, i)
+		}
+		s.want(t, c.then, "", testkit.AdminEmail, "POST", c.path, form)
 	}
 }
 

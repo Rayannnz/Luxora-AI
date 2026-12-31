@@ -6,12 +6,15 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"luxora/backend/internal/auth"
 	"luxora/backend/internal/auth/authfake"
 	"luxora/backend/internal/connect"
+	"luxora/backend/internal/db"
 	"luxora/backend/internal/testkit"
 )
 
@@ -33,8 +36,9 @@ func refusing(when, table string) fault {
 func wantDatabaseError(t *testing.T, what string, err error) {
 	t.Helper()
 	var refused *pgconn.PgError
-	if !errors.As(err, &refused) {
-		t.Errorf("%s: %v, want the database's error", what, err)
+	// 25P02 is what every statement after the failed one gets: the log would not name the cause.
+	if !errors.As(err, &refused) || refused.Code == "25P02" {
+		t.Errorf("%s: %v, want the database's own error", what, err)
 	}
 }
 
@@ -343,5 +347,127 @@ func TestNobodyAnswersTheExchange(t *testing.T) {
 	wantCode(t, "no answer", err, "provider_unavailable")
 	if log := w.log.String(); !strings.Contains(log, `reason="no usable answer"`) || strings.Contains(log, "token-address") || strings.Contains(log, "code-x") {
 		t.Errorf("the log says: %s", log)
+	}
+}
+
+// The same for a sign-in with a password: no half session, and no wrong try that is lost without a
+// word. An outage is not "the password is not right": the person would try again until the lock.
+func TestAPasswordThatCannotBeCheckedOrSaved(t *testing.T) {
+	w := newWorld(t)
+	w.setPassword(t, w.StaffID, secret)
+	in, err := w.SignInWithPassword(ctx, testkit.StaffEmail, secret, "/dashboard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	who, _, err := w.UseSession(ctx, in.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const all = `select concat_ws(' | ', (select string_agg(concat_ws(',', password_hash, failed_sign_ins, locked_until, last_sign_in_at), ';' order by id) from users),
+		(select string_agg(id::text, ',') from sessions), (select count(*) from audit_events))`
+	const updates = "update on users for each row when "
+	for _, c := range []struct {
+		name     string
+		wrong    int // tries that were wrong before
+		password string
+		fault    fault
+	}{
+		{"finding the address", 0, secret, fault{"alter function auth_find_user(text) rename to out_of_reach", "alter function out_of_reach(text) rename to auth_find_user"}},
+		{"reading the password", 0, secret, without("users", "password_hash")},
+		{"starting the count again", 0, secret, refusing(updates+"(new.failed_sign_ins = 0)", "users")},
+		{"the time of the sign-in", 0, secret, refusing(updates+"(new.last_sign_in_at is distinct from old.last_sign_in_at)", "users")},
+		{"the session", 0, secret, refusing("insert on sessions for each statement", "sessions")},
+		{"the audit log", 0, secret, refusing("insert on audit_events for each statement", "audit_events")},
+		{"counting a wrong try", 0, "not the password", refusing(updates+"(new.failed_sign_ins > 0)", "users")},
+		{"the lock", auth.WrongLimit - 1, "not the password", refusing(updates+"(new.locked_until is not null)", "users")},
+		{"the lock in the audit log", auth.WrongLimit - 1, "not the password", refusing("insert on audit_events for each statement", "audit_events")},
+	} {
+		w.exec(t, "update users set failed_sign_ins = $2 where id = $1", w.StaffID, c.wrong)
+		before := w.one(t, all)
+		// Advanced, so that every sign-in has a time of its own.
+		w.Clock.Advance(time.Second)
+		w.exec(t, c.fault.breaks)
+		in, err := w.SignInWithPassword(ctx, testkit.StaffEmail, c.password, "/dashboard")
+		w.exec(t, c.fault.restores)
+		wantDatabaseError(t, c.name, err)
+		if in != (auth.SignedIn{}) {
+			t.Errorf("%s: the browser gets a session", c.name)
+		}
+		if after := w.one(t, all); after != before {
+			t.Errorf("%s: part of it was saved:\n%s\nbefore:\n%s", c.name, after, before)
+		}
+	}
+	w.exec(t, "update users set failed_sign_ins = 0")
+
+	// Changing it: the old password and every session stay until all of it is saved.
+	change := func() error {
+		return db.WithFirm(ctx, w.DB.App, w.FirmID, func(tx pgx.Tx) error {
+			_, err := auth.ChangePassword(ctx, tx, w.Clock, who, secret, "a brand new password")
+			return err
+		})
+	}
+	if _, err := w.SignInWithPassword(ctx, testkit.StaffEmail, secret, "/dashboard"); err != nil { // a session elsewhere, to be ended
+		t.Fatal(err)
+	}
+	before := w.one(t, all)
+	for _, c := range []struct {
+		name  string
+		fault fault
+	}{
+		{"checking the current one", without("users", "password_hash")},
+		{"the new one", refusing(updates+"(new.password_hash <> old.password_hash)", "users")},
+		{"ending the other sessions", refusing("delete on sessions for each statement", "sessions")},
+		{"the audit log", refusing("insert on audit_events for each statement", "audit_events")},
+	} {
+		w.exec(t, c.fault.breaks)
+		err := change()
+		w.exec(t, c.fault.restores)
+		wantDatabaseError(t, "changing, "+c.name, err)
+		if after := w.one(t, all); after != before {
+			t.Errorf("changing, %s: part of it was saved:\n%s\nbefore:\n%s", c.name, after, before)
+		}
+	}
+	if err := change(); err != nil {
+		t.Errorf("the next try: %v", err)
+	}
+	if err := w.withPassword(testkit.StaffEmail, "a brand new password"); err != nil {
+		t.Errorf("the new password: %v", err)
+	}
+	if strings.Contains(w.log.String(), secret) || strings.Contains(w.log.String(), "brand new") {
+		t.Error("a password is in the log")
+	}
+}
+
+// The database goes away between Google's answer and the look whether another card has this mailbox.
+// Not knowing it, the connection is not saved.
+func TestNotKnowingWhoseMailboxItIs(t *testing.T) {
+	w := newWorld(t)
+	who, _ := w.mustSignIn(t)
+	before := w.one(t, integration, w.MailboxID)
+	f := without("integrations", "provider")
+	service := w.through(t, func(rw http.ResponseWriter, r *http.Request, next http.Handler) {
+		if strings.HasSuffix(r.URL.Path, "/profile") {
+			if _, err := w.DB.Owner.Exec(ctx, f.breaks); err != nil {
+				t.Error(err)
+			}
+		}
+		next.ServeHTTP(rw, r)
+	})
+	start, err := w.StartConnect(ctx, who, w.MailboxID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, state, err := w.providers.Consent(start.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = service.FinishConnect(ctx, who, code, state, start.Flow)
+	w.exec(t, f.restores)
+	wantDatabaseError(t, "whose mailbox it is", err)
+	if after := w.one(t, integration, w.MailboxID); after != before {
+		t.Errorf("the card changed from %s to %s", before, after)
+	}
+	if n := w.one(t, "select count(*)::text from audit_events where event_type = 'integration.connected'"); n != "0" {
+		t.Errorf("the audit log has %s connections", n)
 	}
 }

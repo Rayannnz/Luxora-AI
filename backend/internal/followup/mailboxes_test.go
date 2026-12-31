@@ -271,3 +271,77 @@ func TestEveryConversationOfTheMatterWithThePersonIsNoted(t *testing.T) {
 		t.Errorf("after the next look: %d rows, %d with email text, %v", rows, withText, err)
 	}
 }
+
+// PRD FR-09, version 1.5: the switch is each mailbox's own. The mailbox that may send does, and the
+// other's reminder stays a draft, whichever of the two it is.
+func TestOnlyTheMailboxWithItsSwitchOnSends(t *testing.T) {
+	for name, bankSends := range map[string]bool{"the bank closings": true, "the default mailbox": false} {
+		t.Run(name, func(t *testing.T) {
+			s := newBankScene(t)
+			bankMatter := s.bankClosing()
+			askedFrom(s.bank, bankOffice)
+			s.asked("2026-12-21")
+			on, sends, waits := s.MailboxID, s.Mailbox, s.bank
+			if bankSends {
+				on, sends, waits = s.bankID, s.bank, s.Mailbox
+			}
+			s.exec("update integrations set send_reminders = true where id = $1", on)
+			for _, r := range []core.DailyReport{s.run(today), s.later(today)} {
+				if len(sends.Sent()) != 1 || len(sends.Drafts()) != 0 || len(waits.Sent()) != 0 || len(waits.Drafts()) != 1 {
+					t.Fatalf("the mailbox that may send: %d sent, %d drafts; the other: %d sent, %d drafts",
+						len(sends.Sent()), len(sends.Drafts()), len(waits.Sent()), len(waits.Drafts()))
+				}
+				if len(r.Reminders) != 2 {
+					t.Fatalf("report: %+v", r)
+				}
+				for _, m := range r.Reminders {
+					if m.Sent != (m.MailboxID == on) {
+						t.Errorf("the report says of %s: sent %t", m.Matter, m.Sent)
+					}
+				}
+			}
+			if s.mailboxOf(bankMatter) != s.bankID || s.sendings() != 1 {
+				t.Errorf("%d sendings on record", s.sendings())
+			}
+		})
+	}
+}
+
+// DECISIONS 2.14: Gmail's ids are unique within one mailbox only, and the first conversations of two
+// mailboxes have the same id here. A draft that an unfinished look left in one mailbox is known the
+// next day also when the other mailbox has such a draft in a conversation of the same id.
+func TestAnUnfinishedDraftIsKnownByItsMailbox(t *testing.T) {
+	s := newBankScene(t)
+	s.bankClosing()
+	bankThread := askedFrom(s.bank, bankOffice)
+	thread, _ := s.asked("2026-12-21")
+	if thread != bankThread {
+		t.Fatal("the conversations have different ids, so this test does not prove what it says")
+	}
+	s.run(today)
+	s.exec("delete from reminder_events where event_type = 'reminder_drafted'") // what looks that could not finish leave
+	s.Clock.Advance(24 * time.Hour)
+	r := s.run(today.AddDays(1))
+	if len(s.Mailbox.Drafts()) != 1 || len(s.bank.Drafts()) != 1 || len(r.Reminders) != 2 {
+		t.Errorf("the next day: %d and %d drafts, report %+v", len(s.Mailbox.Drafts()), len(s.bank.Drafts()), r)
+	}
+}
+
+// PRD 6A steps 1 and 11: the task of a bank closing waits for its custom day in the report of the
+// mailbox that handles it, and is reminded from there.
+func TestACustomReminderInAnotherMailbox(t *testing.T) {
+	s := newBankScene(t)
+	id := s.matter("2026-0502", "BANK CLOSING", "Yes")
+	task := s.task(id, "Follow up with seller attorney re: payoff letter")
+	askedFrom(s.bank, bankOffice)
+	s.reminds(task, monday)
+	r := s.run(today)
+	if len(r.Exceptions) != 1 || r.Exceptions[0].Kind != "custom_reminder" || r.Exceptions[0].MailboxID != s.bankID ||
+		s.share(r, s.bankID).Counts != (core.ReportCounts{FollowUpsSkipped: 1}) || s.share(r, s.MailboxID).Counts != (core.ReportCounts{}) {
+		t.Errorf("before the day: %+v", r)
+	}
+	r = s.on(monday)
+	if len(s.bank.Drafts()) != 1 || len(s.Mailbox.Drafts()) != 0 || len(r.Reminders) != 1 || r.Reminders[0].MailboxID != s.bankID || s.open() != 0 {
+		t.Errorf("on the day: %d and %d drafts, %+v", len(s.bank.Drafts()), len(s.Mailbox.Drafts()), r)
+	}
+}

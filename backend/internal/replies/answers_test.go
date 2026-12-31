@@ -310,6 +310,7 @@ func TestEmailThatIsNoLongerThere(t *testing.T) {
 func TestWaitingForAToolUsesNoAttempt(t *testing.T) {
 	for name, tc := range map[string]struct{ busy, free func(*scene) }{
 		"Gmail's limit": {func(s *scene) { s.Mailbox.FailNext(8, gmailfake.Failure{Status: 429, RetryAfter: time.Minute}) }, nil},
+		"Clio's limit":  {func(s *scene) { s.Clio.FailNext(8, 429, time.Minute) }, nil},
 		"the AI's only slot": {
 			func(s *scene) {
 				s.exec("insert into ai_leases (firm_id, slot, holder, expires_at) values ($1, 1, 'busy', now() + interval '1 hour')", s.FirmID)
@@ -530,5 +531,26 @@ func TestNoPrivateTextInLogsJobsOrAudit(t *testing.T) {
 	}
 	if i := slices.IndexFunc(private, func(p string) bool { return strings.Contains(stored, p) }); i >= 0 {
 		t.Errorf("a job or the audit log holds %q", private[i])
+	}
+}
+
+// The AI's own check and the email's format (PRD FR-12) count sentences in two ways. A text that only
+// the first accepts is not drafted: a person answers.
+func TestATextThatTheFormatRefusesIsAnsweredByHand(t *testing.T) {
+	s := newScene(t, morning)
+	s.exec("update integrations set send_answers = true")
+	s.matter("2026-0412", client(marcus, "Marcus Harlow"))
+	thread := s.Mailbox.AddThread()
+	messageID := s.Mailbox.AddMessage(thread, email(marcus, "When do we close?"))
+	fake := s.script(nil, answer(messageID, fields{"text": "We expect to close at 5 p.m. Nobody has to come for it. Thank you for asking."}))
+	id := s.arrive(thread, messageID, marcus)
+	s.WaitForJobs(t)
+	s.expect(id, "needs_review", 0, "manual")
+	if _, reason, p := s.item(); !strings.HasPrefix(reason, "The AI's text did not fit the firm's email format") || p.Draft != "" {
+		t.Errorf("the item says %q and holds the text %q", reason, p.Draft)
+	}
+	// Asking the same model once more is no use: this is an answer that its own check accepted.
+	if n := len(fake.Requests()); n != 1 || len(s.Mailbox.Sent()) != 0 {
+		t.Errorf("%d requests, %d sent", n, len(s.Mailbox.Sent()))
 	}
 }

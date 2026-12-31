@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"luxora/backend/internal/core"
 	"luxora/backend/internal/testkit"
@@ -20,6 +21,8 @@ func TestAStaffMemberSeesOnlyTheirMailboxes(t *testing.T) {
 	bank := s.one(t, `insert into integrations (firm_id, provider, name, status, account_reference)
 		values ($1, 'gmail', 'Bank', 'connected', 'bank@firm.example') returning id::text`, s.FirmID)
 	theirs := s.one(t, "insert into integrations (firm_id, provider, name) values ($1, 'gmail', 'Theirs') returning id::text", s.otherID)
+	s.exec(t, `insert into email_threads (firm_id, integration_id, provider_thread_id, subject, from_email, incoming_message_id, incoming_at, waiting, unread)
+		values ($1, $2, 't-bank', 'In the bank mailbox', 'dana@pike-law.example', 'm-1', $3, true, true)`, s.FirmID, bank, morning.Add(-2*time.Hour))
 	s.exec(t, "update review_items set integration_id = $1 where number = $2", bank, strings.TrimPrefix(s.manual, "R-"))
 	body, err := json.Marshal(core.DailyReport{
 		Date: core.MustDate("2026-12-23"), Checking: 3,
@@ -109,6 +112,16 @@ func TestAStaffMemberSeesOnlyTheirMailboxes(t *testing.T) {
 		s.want(t, 404, `"not_found"`, testkit.StaffEmail, "GET", "/v1/daily-report?mailbox="+mailbox, nil)
 		s.want(t, 404, `"not_found"`, testkit.StaffEmail, "GET", "/v1/review-items?mailbox="+mailbox, nil)
 	}
+	// The email dashboard and the email replies hold their mailbox's conversations only, and the
+	// email of a conversation in the other mailbox is not there to be previewed.
+	for _, path := range []string{"/v1/email-alerts", "/v1/email-replies"} {
+		s.want(t, 404, `"not_found"`, testkit.StaffEmail, "GET", path+"?mailbox="+closings, nil)
+		if body := s.want(t, 200, `"name":"Bank"`, testkit.StaffEmail, "GET", path, nil); strings.Contains(body, "Closings mailbox") || strings.Contains(body, "Survey") {
+			t.Errorf("%s shows another mailbox: %s", path, body)
+		}
+	}
+	s.want(t, 200, "In the bank mailbox", testkit.StaffEmail, "GET", "/v1/email-replies", nil)
+	s.want(t, 404, `"not_found"`, testkit.StaffEmail, "GET", "/v1/email-alerts/"+s.emailThread+"/preview", nil)
 	_, nobodys := s.call(t, testkit.StaffEmail, "GET", "/v1/review-items/R-999999", nil)
 	// The item that names no mailbox is the default mailbox's, which is not theirs.
 	for _, id := range []string{s.change, s.check, s.match} {
@@ -131,6 +144,32 @@ func TestAStaffMemberSeesOnlyTheirMailboxes(t *testing.T) {
 		"conversations": []string{absent}, "to": []string{"dana@pike-law.example"}, "subject": "S", "text": "T", "mailboxId": s.MailboxID})
 	if n := s.Jobs(t, "conversation_context", "available") + s.Jobs(t, "conversation_new_thread", "available"); n != 0 {
 		t.Errorf("%d jobs were queued for a mailbox that is not theirs", n)
+	}
+	// A follow-up task belongs to the mailbox of its matter: its custom reminder is not shown to
+	// them, and the answer to a change is the one for a task that nobody has.
+	theirMatter, theirTask := s.copied(t, core.Matter{DisplayNumber: "8"}, core.Task{DueDate: day("2026-12-22")})
+	s.exec(t, "update integrations set handles_fields = '{BANK CLOSING}' where id = $1", bank)
+	_, bankTask := s.copied(t, core.Matter{DisplayNumber: "9", CustomFields: []core.CustomField{{Name: "BANK CLOSING", Value: "Yes"}}}, core.Task{DueDate: day("2026-12-22")})
+	s.want(t, 204, "", testkit.AdminEmail, "PUT", reminderPath(theirTask), remindOn("2026-12-28"))
+	_, noTask := s.call(t, testkit.StaffEmail, "PUT", reminderPath("999999999"), remindOn("2026-12-28"))
+	for _, method := range []string{"PUT", "DELETE"} {
+		if answer := s.want(t, 404, `"not_found"`, testkit.StaffEmail, method, reminderPath(theirTask), remindOn("2026-12-29")); answer != noTask {
+			t.Errorf("a task of another mailbox: %s", answer)
+		}
+	}
+	if got := s.listed(t, testkit.StaffEmail, theirTask); got != "none, can set false" {
+		t.Errorf("the reminder of another mailbox's task: %s", got)
+	}
+	// The page of its matter, which anyone may open in Clio's name, says no more.
+	matter := "/v1/matters/" + theirMatter
+	s.want(t, 200, `"reminder":null,"canSetReminder":false`, testkit.StaffEmail, "GET", matter, nil)
+	s.want(t, 200, `"reminder":{"on":"2026-12-28"`, testkit.AdminEmail, "GET", matter, nil)
+	if got := s.listed(t, testkit.AdminEmail, theirTask); got != "2026-12-28 by "+testkit.AdminEmail+", can set true" {
+		t.Errorf("the same task for an administrator: %s", got)
+	}
+	s.want(t, 204, "", testkit.StaffEmail, "PUT", reminderPath(bankTask), remindOn("2026-12-28"))
+	if got := s.listed(t, testkit.StaffEmail, bankTask); got != "2026-12-28 by "+testkit.StaffEmail+", can set true" {
+		t.Errorf("a task of their mailbox: %s", got)
 	}
 	if n := s.one(t, "select count(*)::text from review_items where status = 'pending'"); n != "4" {
 		t.Errorf("%s items still wait, want all 4: a refused decision changed one", n)

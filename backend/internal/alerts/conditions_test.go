@@ -57,8 +57,13 @@ func TestWhereEachAlertBegins(t *testing.T) {
 		{"Clio read on Friday evening", checked(30*time.Hour, 60, "clio"), ""},
 		{"jobs that wait 14 minutes", job("email_reply", "available", 0, "-14 minutes", ""), ""},
 		{"jobs that wait 16 minutes", job("email_reply", "available", 0, "-16 minutes", ""), "queue_backlog elsewhere"},
-		// Work put off on purpose, for the firm's opening for example, is no backlog.
-		{"a job put off long ago", job("email_reply", "scheduled", 0, "-16 minutes", ""), ""},
+		// Work put off on purpose, for the firm's opening for example, is no backlog. The queue makes
+		// such a job available within seconds of its time, so here it is held as it is.
+		{"a job put off long ago", func(t *testing.T, s *site) {
+			s.exec(t, `create function hold() returns trigger language plpgsql as $$ begin return null; end $$`)
+			s.exec(t, "create trigger hold before update on river.river_job for each row when (old.queue = 'elsewhere') execute function hold()")
+			job("email_reply", "scheduled", 0, "-16 minutes", "")(t, s)
+		}, ""},
 		{"a job that gave up 59 minutes ago", job("email_reply", "discarded", 1, "0", "-59 minutes"), "jobs_failing email_reply"},
 		{"a job that gave up 61 minutes ago", job("email_reply", "discarded", 1, "0", "-61 minutes"), ""},
 		{"a job that was cancelled after an error", job("email_reply", "cancelled", 1, "0", ""), "jobs_failing email_reply"},

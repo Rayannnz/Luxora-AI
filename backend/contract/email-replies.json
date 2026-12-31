@@ -1,0 +1,71 @@
+{
+  "mailboxes": [
+    {
+      "id": "gmail-closings",
+      "name": "Closings mailbox",
+      "address": "closings@example.com",
+      "connected": true,
+      "lastCheckedAt": "2026-12-23T15:03:10Z",
+      "count": 3
+    },
+    {
+      "id": "gmail-post-closing",
+      "name": "Post Closing mailbox",
+      "address": "postclosing@example.com",
+      "connected": false,
+      "lastCheckedAt": null,
+      "count": 0
+    }
+  ],
+  "replies": [
+    {
+      "id": "0c1f6a2e-7b1d-4e59-9d5e-2a61c0d4b201",
+      "mailboxId": "gmail-closings",
+      "state": "awaiting",
+      "subject": "Re: Harlow purchase: title report and payoff",
+      "fromName": "Northgate Title Agency",
+      "fromEmail": "orders@northgate-title.example.com",
+      "matter": {
+        "clioId": "9101",
+        "reference": "2026-12274",
+        "description": "Harlow purchase"
+      },
+      "receivedAt": "2026-12-22T18:07:00Z",
+      "repliedAt": "2026-12-21T16:30:00Z",
+      "repliedBy": { "how": "delegation", "name": "Jordan Lee", "address": "jordan.lee@example.com" },
+      "unread": true,
+      "threadId": "18c2f0a1b2c3d4e5",
+      "gmailUrl": "https://accounts.google.com/AccountChooser?Email=closings%40example.com&continue=https%3A%2F%2Fmail.google.com%2Fmail%2F%3Fauthuser%3Dclosings%2540example.com%23all%2F18c2f0a1b2c3d4e5"
+    },
+    {
+      "id": "0c1f6a2e-7b1d-4e59-9d5e-2a61c0d4b202",
+      "mailboxId": "gmail-closings",
+      "state": "in_progress",
+      "subject": "Closing date for 14 Alder Lane",
+      "fromName": "Dana Harlow",
+      "fromEmail": "dana.harlow@example.com",
+      "matter": null,
+      "receivedAt": "2026-12-23T14:20:00Z",
+      "repliedAt": null,
+      "repliedBy": null,
+      "unread": false,
+      "threadId": "18c2f0a1b2c3d4f0",
+      "gmailUrl": "https://accounts.google.com/AccountChooser?Email=closings%40example.com&continue=https%3A%2F%2Fmail.google.com%2Fmail%2F%3Fauthuser%3Dclosings%2540example.com%23all%2F18c2f0a1b2c3d4f0"
+    },
+    {
+      "id": "0c1f6a2e-7b1d-4e59-9d5e-2a61c0d4b203",
+      "mailboxId": "gmail-closings",
+      "state": "completed",
+      "subject": "Survey for the Brandt refinance",
+      "fromName": "Helen Brandt",
+      "fromEmail": "hbrandt@brandt-law.example.com",
+      "matter": null,
+      "receivedAt": "2026-12-23T12:02:00Z",
+      "repliedAt": "2026-12-23T12:41:00Z",
+      "repliedBy": { "how": "unknown", "name": "", "address": "closings@example.com" },
+      "unread": false,
+      "threadId": "18c2f0a1b2c3d4f1",
+      "gmailUrl": "https://accounts.google.com/AccountChooser?Email=closings%40example.com&continue=https%3A%2F%2Fmail.google.com%2Fmail%2F%3Fauthuser%3Dclosings%2540example.com%23all%2F18c2f0a1b2c3d4f1"
+    }
+  ]
+}

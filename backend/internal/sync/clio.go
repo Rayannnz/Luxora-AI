@@ -48,6 +48,16 @@ type ContactsArgs struct {
 func (ContactsArgs) Kind() string                 { return "clio_contacts" }
 func (ContactsArgs) InsertOpts() river.InsertOpts { return oneAtATime() }
 
+// ClientsArgs makes the lists of priority contacts and VIP clients follow Clio's address book
+// (DECISIONS.md 16.6): every client with an email address is a priority contact, and a contact
+// that staff took from Clio says what Clio says now.
+type ClientsArgs struct {
+	FirmID string `json:"firm_id"`
+}
+
+func (ClientsArgs) Kind() string                 { return "clio_clients" }
+func (ClientsArgs) InsertOpts() river.InsertOpts { return oneAtATime() }
+
 // openClio returns a nil client when there is nothing to do: Clio is not connected. While the
 // follow-up monitor is at work it returns an error that puts the job off.
 func (d Deps) openClio(ctx context.Context, firmID string) (clio.Client, connection, core.Date, error) {
@@ -174,6 +184,9 @@ func (w *clioWorker) refresh(ctx context.Context, firmID string, c connection, c
 				return err
 			}
 		}
+		if _, err := queue.Insert(ctx, tx, ClientsArgs{FirmID: firmID}, nil); err != nil {
+			return err
+		}
 		_, err := queue.Insert(ctx, tx, ContactsArgs{FirmID: firmID}, nil)
 		return err
 	})
@@ -273,4 +286,72 @@ func (w *contactsWorker) refresh(ctx context.Context, firmID string, client clio
 		}
 	}
 	return len(matters) == contactsBatch, errors.Join(problems...)
+}
+
+type clientsWorker struct {
+	river.WorkerDefaults[ClientsArgs]
+	Deps
+}
+
+// Timeout: every client of a large firm is many pages, and the client waits when Clio's
+// allowance for the minute is used up.
+func (w *clientsWorker) Timeout(*river.Job[ClientsArgs]) time.Duration { return 15 * time.Minute }
+
+func (w *clientsWorker) NextRetry(job *river.Job[ClientsArgs]) time.Time {
+	return retryAt(job.Attempt, 5*time.Minute)
+}
+
+func (w *clientsWorker) Work(ctx context.Context, job *river.Job[ClientsArgs]) error {
+	client, c, _, err := w.openClio(ctx, job.Args.FirmID)
+	if err != nil || client == nil {
+		return err
+	}
+	if err := w.follow(ctx, job.Args.FirmID, client); err != nil {
+		return w.finish(ctx, job.Args.FirmID, c, fmt.Errorf("sync: reading Clio's address book: %w", err))
+	}
+	return nil
+}
+
+// follow reads Clio first and changes the lists afterwards, all or nothing: a reading that
+// failed half-way must not look like clients who left.
+func (w *clientsWorker) follow(ctx context.Context, firmID string, client clio.Client) error {
+	var picked []string
+	err := db.WithFirm(ctx, w.Pool, firmID, func(tx pgx.Tx) (err error) {
+		picked, err = store.PickedContacts(ctx, tx)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	var found []core.DirectoryContact
+	if len(picked) > 0 {
+		if found, err = client.Contacts(ctx, clio.ContactFilter{IDs: picked}); err != nil {
+			return err
+		}
+	}
+	// ponytail: every client at every reading, 200 a request. Clio's updated_since would read
+	// only the changed ones, but says nothing of a contact that stopped being a client.
+	clients, err := client.Contacts(ctx, clio.ContactFilter{ClientsOnly: true})
+	if err != nil {
+		return err
+	}
+	var gone, added int64
+	err = db.WithFirm(ctx, w.Pool, firmID, func(tx pgx.Tx) error {
+		left, came, err := store.FollowPicked(ctx, tx, picked, found)
+		if err != nil {
+			return err
+		}
+		gone, added = left, came
+		if left, came, err = store.FollowClients(ctx, tx, clients); err != nil {
+			return err
+		}
+		gone, added = gone+left, added+came
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	w.Log.Info("sync: contact lists follow Clio", "firm_id", firmID, "clients", len(clients), "picked", len(picked),
+		"addresses_added", added, "addresses_removed", gone)
+	return nil
 }

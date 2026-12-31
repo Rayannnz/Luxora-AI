@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"luxora/backend/internal/auth"
+	"luxora/backend/internal/core"
 	"luxora/backend/internal/gmail/gmailfake"
 	"luxora/backend/internal/testkit"
 )
@@ -513,5 +514,47 @@ func TestMailThatCannotBeTrustedIsNotAnsweredBySending(t *testing.T) {
 	o.draftIn(away, mailLabel) // the out-of-office answer has a draft that a person must look at
 	if n := len(o.items()); n != 3 {
 		t.Errorf("%d items for a person, want one for each email", n)
+	}
+}
+
+// The firm closes in the moment between the reminder's draft and its sending. Nothing goes out that
+// evening or in the night. The next morning the same draft is sent, once, and no second one is written.
+func TestAReminderHeldBecauseTheFirmClosedGoesOutInTheMorning(t *testing.T) {
+	s, o := newSystem(t)
+	o.sending(true, true)
+	s.begin(wednesday + " 15:00")
+	f := o.followUp(wednesday, "2026-0101", dana, "signed contract", 2)
+	s.at(wednesday + " 18:59")
+	var once sync.Once
+	o.gmailDoor.set(func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		next.ServeHTTP(w, r)
+		if r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/drafts") {
+			once.Do(func() { s.world.Clock.Advance(time.Minute) }) // 7 PM: closed
+		}
+	})
+	s.insertTick()
+	s.rest()
+	held := o.mailbox.Drafts()
+	for _, night := range []string{wednesday + " 19:01", wednesday + " 23:00", "2026-12-24 08:59"} {
+		s.at(night)
+		s.insertTick()
+		s.rest()
+		o.holds(night, 0, 1)
+	}
+	s.at("2026-12-24 09:00")
+	s.pass(0)
+	s.pass(15 * time.Minute)
+	o.holds("in the morning", 1, 0)
+	if sent := o.sentIn(f.thread, taskLabel); len(sent) != 1 || len(held) != 1 || sent[0].Body != held[0].Body {
+		t.Errorf("sent %+v, want the draft of the evening %+v", sent, held)
+	}
+	if r := o.report(); len(r.Reminders) != 1 || !r.Reminders[0].Sent || r.Reminders[0].ReminderDay != 1 || len(r.Errors)+len(r.Exceptions) != 0 {
+		t.Errorf("the morning's report: %+v", r)
+	}
+	if r := o.reportOf(wednesday); r.Checking != 0 || slices.ContainsFunc(r.Reminders, func(m core.ReportReminder) bool { return m.Sent }) {
+		t.Errorf("the report of the day before: %+v", r)
+	}
+	if n := s.number("select count(*) from audit_events where event_type = 'gmail.create_draft'"); n != 1 {
+		t.Errorf("%d drafts were written, want one", n)
 	}
 }

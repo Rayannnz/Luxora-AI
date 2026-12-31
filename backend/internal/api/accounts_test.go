@@ -94,7 +94,7 @@ func TestASignInAnswerCountsOnce(t *testing.T) {
 // Without a Google client nothing can be started or finished, and the answer says who can change that.
 func TestWithoutAGoogleClient(t *testing.T) {
 	s := newSite(t)
-	for _, path := range []string{"/v1/sign-in/start", "/v1/sign-in/finish", "/v1/connections/finish"} {
+	for _, path := range []string{"/v1/sign-in/start", "/v1/sign-in/finish", "/v1/sign-in/password", "/v1/connections/finish"} {
 		s.want(t, 409, `"not_configured"`, testkit.AdminEmail, "POST", path, forms["POST "+path])
 	}
 	s.want(t, 409, `"not_configured"`, testkit.AdminEmail, "POST", "/v1/connections/"+s.MailboxID+"/authorize", nil)

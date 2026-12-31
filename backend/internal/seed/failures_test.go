@@ -33,7 +33,7 @@ func TestASampleFirmIsAddedWholeOrNotAtAll(t *testing.T) {
 		err := run()
 		exec(t, d, f.restores)
 		var refused *pgconn.PgError
-		if !errors.As(err, &refused) || !strings.HasPrefix(err.Error(), says) {
+		if !errors.As(err, &refused) || refused.Code == "25P02" || !strings.HasPrefix(err.Error(), says) {
 			t.Errorf("%s: %v, want the database's error after %q", f.name, err, says)
 		}
 	}
@@ -55,7 +55,8 @@ func TestASampleFirmIsAddedWholeOrNotAtAll(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := one(t, d, hours)
-	for _, f := range []fault{refusing("the demo's settings", "update", "firms"), refusing("the last checks", "update", "integrations"), refusing("the labels", "delete", "gmail_labels")} {
+	for _, f := range []fault{refusing("the demo's settings", "update", "firms"), refusing("the last checks", "update", "integrations"), refusing("the labels", "delete", "gmail_labels"),
+		refusing("the contact lists", "insert", "watched_contacts")} {
 		add(t, f, "seed: demo: ", demo)
 		if got := one(t, d, hours); got != before {
 			t.Errorf("%s: half of the demo was set up: %s", f.name, got)

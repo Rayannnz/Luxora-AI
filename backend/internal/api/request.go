@@ -119,7 +119,11 @@ func lockFirm(ctx context.Context, tx pgx.Tx) error {
 // readBody reads a JSON object into the struct at into. Unknown fields are refused. The errors
 // never quote the body.
 func readBody(r *http.Request, into any) error {
-	body, err := io.ReadAll(r.Body)
+	return readJSON(r.Body, into)
+}
+
+func readJSON(from io.Reader, into any) error {
+	body, err := io.ReadAll(from)
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
 		return &apiError{status: http.StatusBadRequest, code: "too_large", message: "The text is too long. Shorten it and try again."}

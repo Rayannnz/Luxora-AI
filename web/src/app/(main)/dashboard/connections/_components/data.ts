@@ -24,6 +24,8 @@ const connectionSchema = z.object({
   sendAnswers: z.boolean(),
   /** Whether the API lets this mailbox be deleted with its data: one that is not connected, and the default only while no other is connected. */
   canRemove: z.boolean(),
+  /** Whether the API would let a mailbox that is still connected be deleted once it is disconnected. */
+  canRemoveOnceDisconnected: z.boolean(),
 });
 
 export type Connection = z.infer<typeof connectionSchema>;

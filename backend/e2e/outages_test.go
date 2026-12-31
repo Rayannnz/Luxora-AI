@@ -31,7 +31,7 @@ import (
 func (s *system) program(webhook string) (stop func()) {
 	s.t.Helper()
 	workers := river.NewWorkers()
-	periodic, err := app.Workers(workers, app.Deps{Pool: s.world.DB.App, Connectors: s.conns, Clock: s.world.Clock, Log: quiet, AlertWebhookURL: webhook})
+	periodic, err := app.Workers(workers, app.Deps{Pool: s.world.DB.App, Connectors: s.conns, Clock: s.world.Clock, Log: quiet, Box: s.world.Box, AlertWebhookURL: webhook})
 	if err != nil {
 		s.t.Fatal(err)
 	}

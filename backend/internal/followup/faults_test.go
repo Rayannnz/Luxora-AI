@@ -286,6 +286,42 @@ func stories() map[string]story {
 				}
 			},
 		},
+		"sent reminder": {
+			func(s *scene) {
+				s.exec("update integrations set send_reminders = true")
+				s.asked("2026-12-18", "2026-12-21")
+			}, runs,
+			func(s *scene, r core.DailyReport) {
+				s.sentBySystem(1, 0)
+				s.onRecord(r)
+			},
+		},
+		"custom day": {
+			func(s *scene) {
+				_, _, task := s.askedFor(today, "2026-12-16", "2026-12-18", "2026-12-21", "2026-12-22")
+				s.reminds(task, today)
+			}, runs,
+			func(s *scene, r core.DailyReport) {
+				s.oneReminder(r)
+				if n := s.count("select count(*) from task_reminders where written_on = '2026-12-23'"); n != 1 || s.open() != 0 {
+					s.t.Errorf("%d custom reminders are recorded as written, %d are open", n, s.open())
+				}
+			},
+		},
+		"custom reminder over a call task": {
+			func(s *scene) {
+				_, _, task := s.askedFor(today, "2026-12-16", "2026-12-18", "2026-12-21", "2026-12-22")
+				s.run(today)
+				s.reminds(task, monday)
+			}, runs,
+			func(s *scene, r core.DailyReport) {
+				s.waits(r, waitsForMonday)
+				if n, on := s.count("select count(*) from review_items where kind = 'clio_change' and status = 'superseded'"),
+					s.count("select count(*) from audit_events where event_type = 'review.superseded'"); n != 1 || on != 1 || s.open() != 1 {
+					s.t.Errorf("%d proposals withdrawn, %d on record, %d custom reminders open", n, on, s.open())
+				}
+			},
+		},
 		"moved task after a reminder": {
 			func(s *scene) {
 				thread, matterID = s.asked("2026-12-21")
@@ -397,6 +433,20 @@ func TestOneDatabaseFailureLosesAndDoublesNothing(t *testing.T) {
 		{"reply to a call task", broken, 0, "update review_items set status = 'superseded', decided_at = $2"},
 		{"reply to a call task", broken, 0, "Withdrew a proposed call task"},
 		{"corrected person", broken, 0, "Withdrew an item that a later look"},
+		// Sending: Gmail has the draft, or has sent it, when the database fails.
+		{"sent reminder", broken, 0, "select g.draft_id, g.draft_hash, g.draft_to_send"},
+		{"sent reminder", broken, 0, "update follow_up_groups set status = $2, outcome"},
+		// The custom reminder, on its day and before it.
+		{"custom day", refused, 0, "from task_reminders"},
+		{"custom day", refused, 1, "from task_reminders"},
+		{"custom day", broken, 1, "from task_reminders"},
+		{"custom day", refused, 2, "from task_reminders"},
+		{"custom day", broken, 2, "from task_reminders"},
+		{"custom day", broken, 0, "update task_reminders set written_on"},
+		{"custom reminder over a call task", refused, 0, "update review_items r set status = 'superseded'"},
+		{"custom reminder over a call task", broken, 0, "update review_items r set status = 'superseded'"},
+		{"custom reminder over a call task", broken, 0, "staff set a custom reminder for a later day"},
+		{"custom reminder over a call task", broken, 0, "update follow_up_groups set outcome = jsonb_set"},
 		{"moved task after a reminder", broken, 0, lock},
 		{"moved task after a reminder", broken, 0, "update follow_up_groups set status = 'done'"},
 	} {
@@ -620,6 +670,37 @@ func TestARowThatCannotBeReadStopsTheLook(t *testing.T) {
 			}
 			s.exec(fmt.Sprintf("update %s x set %s = k.value from kept k where k.id = x.id", tc.table, tc.column))
 			s.oneReminder(s.later(today))
+		})
+	}
+}
+
+// Gmail has sent the reminder, and the database fails when the ledger writes that down. Until the
+// claim on the sending runs out nobody touches it, and then the sent email is found and recorded.
+// It goes out once.
+func TestASendingThatTheLedgerCouldNotRecord(t *testing.T) {
+	for name, refuse := range map[string]bool{"the connection is lost": true, "the statement fails": false} {
+		t.Run(name, func(t *testing.T) {
+			s, f := newFaulty(t)
+			s.exec("update integrations set send_reminders = true")
+			s.asked("2026-12-18", "2026-12-21")
+			f.arm(refuse, 1, 1, "set execution_status = 'succeeded'") // the first is the draft's
+			s.start(today)
+			for range 4 {
+				s.WaitForJobs(t)
+				s.RunWaitingJobsNow(t)
+			}
+			s.WaitForJobs(t)
+			if n := f.heal(); n != 1 {
+				t.Fatalf("the statement failed %d times, want once", n)
+			}
+			s.sentBySystem(1, 0)
+			if n := s.sendings(); n != 0 || s.status(today) != "running" {
+				t.Fatalf("%d sendings on record and the day is %s, although nobody could write it down", n, s.status(today))
+			}
+			s.exec("update action_executions set started_at = started_at - interval '11 minutes' where execution_status = 'running'")
+			s.settle(today)
+			s.sentBySystem(1, 0)
+			s.onRecord(s.report(today))
 		})
 	}
 }

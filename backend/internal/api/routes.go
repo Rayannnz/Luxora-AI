@@ -14,6 +14,8 @@ type route struct {
 	public bool
 	// beforeJoining endpoints also answer someone who has not accepted their firm yet.
 	beforeJoining bool
+	// takesFiles endpoints also read a form with files, and a body as large as those may be.
+	takesFiles bool
 	// handler answers from the database. Build it with Server.get or Server.act.
 	handler http.HandlerFunc
 }
@@ -25,7 +27,7 @@ type route struct {
 //   - A GET answers 200 with JSON in the shape of its file in backend/contract.
 //   - Every other request is an action. Its body, when it has one, is JSON, and is sent as
 //     Content-Type: application/json. It answers 204 with no body, and the web app then asks
-//     again for what it shows. Those that begin or finish a sign-in, begin a connection or
+//     again for what it shows. One endpoint also takes files, and says how. Those that begin or finish a sign-in, begin a connection or
 //     list a provider's models answer 200 with JSON in the shape of their contract file instead.
 //   - Only the web app's server calls the API, never a browser. It says who is asking with
 //     "Authorization: Bearer <session token>".
@@ -33,7 +35,7 @@ type route struct {
 //     is written for the person using the web app. Statuses: 400 the request cannot be read,
 //     401 not_signed_in, 403 administrators_only (or confirm_firm: the person
 //     has not accepted their firm yet; or cross_site, wrong_host: see guard.go), 404 not_found, 409 the record is no longer
-//     in a state that allows this, 415 the body is not JSON, 422 invalid (fields names each wrong form field, by its
+//     in a state that allows this, 415 the body is not JSON (or a form with files that lacks its header), 422 invalid (fields names each wrong form field, by its
 //     JSON name), 503 a connected service cannot be reached.
 //   - Times are RFC 3339 in UTC. Dates are YYYY-MM-DD. Text that came from an email or from
 //     Clio is plain text and is shown as plain text.
@@ -103,6 +105,49 @@ func (s *Server) routes() []route {
 		// An item that is no longer pending answers 409 with code "already_decided".
 		{pattern: "POST /v1/review-items/{id}/decision", handler: s.act(s.decide)},
 
+		// The email dashboard (PRD FR-18): the emails of the last windowHours that are unread and
+		// that nobody of the firm has answered for responseMinutes, oldest first. An email leaves
+		// the list when somebody reads it or the firm answers it. kinds names the lists its sender
+		// is on ("priority", "vip", "lead"); every alert is in a staff mailbox. counts.staff is the
+		// number of alerts. totals is the mail of the same time whatever became of it: how many
+		// mailboxes are connected, how many conversations got an email from outside, and how many
+		// of those are unread in Gmail. Only connected mailboxes are read. No email text is in the
+		// answer. It takes ?mailbox=<id> as the daily report does.
+		{pattern: "GET /v1/email-alerts", stub: "email-alerts.json", handler: s.get(s.emailAlerts)},
+		// The waiting email of one conversation, read from Gmail for this answer and not marked
+		// as read there. {id} is an alert's or a reply's id. 404 for a conversation of a mailbox
+		// the person may not see, or when the email is gone. 503 gmail_unavailable.
+		{pattern: "GET /v1/email-alerts/{id}/preview", stub: "email-preview.json", handler: s.get(s.emailPreview)},
+		// The latest 500 conversations in which somebody outside the firm wrote, with what the
+		// firm did after it (PRD FR-19). state is "awaiting", "in_progress" (a draft waits) or
+		// "completed" (the firm wrote last). Only connected mailboxes are read, as for the
+		// dashboard. It takes ?mailbox=<id>.
+		{pattern: "GET /v1/email-replies", stub: "email-replies.json", handler: s.get(s.emailReplies)},
+		// One of the three lists of contacts (PRD FR-18): ?kind=priority, vip or lead. The priority
+		// contacts and the VIP clients are contacts of Clio's address book, a row for each email
+		// address Clio has for one; fromClio is true for those. automatic is true for a client
+		// that the system put on the priority list: every client of Clio with an email address
+		// is one, and it cannot be removed here. The addresses new client leads come from are
+		// typed. total is how many addresses the list holds, matching how many ?q= finds in the
+		// names and addresses, and contacts the first 100 of those by name.
+		{pattern: "GET /v1/contacts", stub: "contacts.json", handler: s.get(s.contacts)},
+		// The contacts of Clio that can go on a list: ?kind=priority or vip, ?q= is Clio's own
+		// search. Only contacts with an email address, and none that the list already holds; 50
+		// at most, and more says that Clio has further ones. Read from Clio for this answer:
+		// 503 clio_unavailable.
+		{pattern: "GET /v1/clio-contacts", stub: "clio-contacts.json", handler: s.get(s.clioContacts)},
+		// Body for priority and vip: {"kind", "clioContactId"}. The name and the addresses are
+		// read from Clio; 422 on clioContactId when Clio has no email address for the contact,
+		// when the list holds it already, or when a name or an address was sent. 503
+		// clio_unavailable. Body for lead: {"kind": "lead", "name", "email"}; 422 on email when
+		// the list has the address already.
+		{pattern: "POST /v1/contacts", handler: s.act(s.addContact)},
+		// Body: {"name", "email"}, for a lead source only. 409 from_clio for a contact of Clio.
+		{pattern: "PUT /v1/contacts/{id}", handler: s.act(s.saveContact)},
+		// A contact that staff took from Clio goes with every address it has. 409 follows_clio
+		// for a client that the system put on the priority list.
+		{pattern: "DELETE /v1/contacts/{id}", handler: s.act(s.removeContact)},
+
 		// The matters with two or more email conversations (PRD FR-17): who is in them and when,
 		// no email text. The ones that most look like one conversation that was split come first
 		// (confidence "high", "medium", "low"). Closed and dead matters are left out. It takes
@@ -132,13 +177,65 @@ func (s *Server) routes() []route {
 		// the named conversations. The firm's closing and footer are added to text. The matter's
 		// status becomes "consolidation_requested", and "consolidation_completed" once the
 		// draft was sent. 409 already_requested while a draft waits. 422 names each wrong field.
-		{pattern: "POST /v1/conversations/{id}/new-thread", handler: s.act(s.startNewThread)},
+		//
+		// To attach files, send multipart/form-data with the header X-Lexora-Files: 1 instead: one
+		// part "request" with the JSON above, then a part "files" with a file name for each file.
+		// At most 10 files, 20 MB (20 * 1024 * 1024 bytes) in all; 422 on files otherwise. They are
+		// kept encrypted until the draft exists or the request ends without one, then deleted. The
+		// audit log holds their names and sizes.
+		{pattern: "POST /v1/conversations/{id}/new-thread", takesFiles: true, handler: s.act(s.startNewThread)},
+
+		// The firm's bank closing files, which staff keep by hand: every file in one answer. An empty
+		// date is null. monthYear is the month of closedOn as YYYY-MM.
+		{pattern: "GET /v1/bank-files", stub: "bank-files.json", handler: s.get(s.bankFiles)},
+		// Body: {"status", "clioNumber", "receivedOn", "propertyAddress", "client", "lender",
+		// "referredBy", "fileCategory", "issues", "titleCtc", "lenderCtc", "closedOn", "remarks"}.
+		// status is Scheduled, Active, Adjourned, Hold, Closed or Dead; left out, Active. An empty
+		// date is "". receivedOn, propertyAddress, client and lender are needed. 422 names each
+		// wrong field.
+		{pattern: "POST /v1/bank-files", handler: s.act(s.addBankFile)},
+		// Saves every field: a field that is left out becomes empty. Body: as POST, with "version",
+		// the version the person saw. Only propertyAddress is needed, because old files lack the
+		// rest, and status must be named. 409 changed: someone else saved the file first.
+		{pattern: "PUT /v1/bank-files/{id}", handler: s.act(s.saveBankFile)},
+
+		// The firm's matters and tasks, read from Clio for this answer. They only read. Statuses are
+		// Clio's own words. clioUrl opens the matter in Clio. 503 clio_unavailable: Clio is not
+		// connected, refused, or could not be reached; the message says which. An unknown status,
+		// sort or view, a search over 100 characters or a page past 200 is a 400.
+		//
+		// ?status= open, pending or closed; without it, every matter. ?q= searches the number, the
+		// description and the client. ?sort= number, client, attorney, practiceArea or opened, with
+		// "-" before it for the other direction; without it, "-opened". ?page= from 1.
+		{pattern: "GET /v1/matters", stub: "matters.json", handler: s.get(s.matters)},
+		// {id} is Clio's id. With its custom fields, contacts and first 50 tasks, each as in GET
+		// /v1/tasks. today is the firm's date.
+		{pattern: "GET /v1/matters/{id}", stub: "matter.json", handler: s.get(s.matter)},
+		// ?view= all, pending, in_progress, completed or overdue. 409 view_not_available when the
+		// Clio account does not know "in progress". ?q= searches the name and the description.
+		// overdue is decided here, in the firm's timezone. lexora is what our follow-up monitor last
+		// did with the task, never Clio's status; null when there is nothing the person may see.
+		// reminder is the custom reminder that waits for its day, {"on", "setBy"}, or null, and
+		// canSetReminder says whether one can be set. today is the firm's date.
+		{pattern: "GET /v1/tasks", stub: "tasks.json", handler: s.get(s.tasks)},
+		// Sets or moves the custom reminder of a follow-up task; {id} is Clio's id. Until that day
+		// the task gets no everyday reminder and no call task. On it, or on the next working day,
+		// the reminder is written, and then the everyday rule goes on. Nothing changes in Clio.
+		// Body: {"on": "2027-01-05"}, from the firm's today to a year ahead: 422 on on. 409
+		// not_followed: Lexora does not follow the task; the message says why. 404 for a task that
+		// we do not know, or of a mailbox the person may not see.
+		{pattern: "PUT /v1/tasks/{id}/reminder", handler: s.act(s.setTaskReminder)},
+		// Removes the custom reminder: the everyday rule is back at the next check. 404 when the
+		// task has none that still waits.
+		{pattern: "DELETE /v1/tasks/{id}/reminder", handler: s.act(s.removeTaskReminder)},
 
 		// Administrator screens.
 
 		{pattern: "GET /v1/connections", stub: "connections.json", adminOnly: true, handler: s.get(s.connections)},
 		// Withdraws the access at Google or Clio when it can, and erases the saved tokens. 409
-		// stand_in where the demo or a trial put a stand-in in the place of that service.
+		// stand_in where the demo or a trial put a stand-in in the place of that service. What is
+		// kept about a mailbox stays. canRemoveOnceDisconnected in GET /v1/connections says whether
+		// DELETE would then let the mailbox go: the web app offers the two in one step by it.
 		{pattern: "POST /v1/connections/{id}/disconnect", adminOnly: true, handler: s.act(s.disconnect)},
 		// Begins connecting or reconnecting an account, like sign-in/start. 409 not_configured, or
 		// stand_in where the demo or a trial put a stand-in in the place of that service.
@@ -212,8 +309,8 @@ func (s *Server) routes() []route {
 		{pattern: "PUT /v1/settings/email-format", adminOnly: true, handler: s.act(s.saveEmailFormat)},
 		// Deletes the firm's work: the daily reports, review items, follow-ups, noted emails,
 		// conversations, our copy of Clio, the record of what was done, and the audit log, which
-		// then holds one line about the reset. Users, settings and connections stay. Automatic
-		// sending is switched off for every mailbox. Nothing is changed in Gmail or Clio, and it
+		// then holds one line about the reset. Users, settings, connections, the three lists of
+		// contacts and the bank closing files stay. Automatic sending is switched off for every mailbox. Nothing is changed in Gmail or Clio, and it
 		// cannot be undone. No body.
 		{pattern: "POST /v1/settings/reset-data", adminOnly: true, handler: s.act(s.resetData)},
 		// Saves the text as the next version. It is not active until it is activated.

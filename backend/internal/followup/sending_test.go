@@ -1,6 +1,7 @@
 package followup_test
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -9,7 +10,9 @@ import (
 	"luxora/backend/internal/ai/aifake"
 	"luxora/backend/internal/core"
 	"luxora/backend/internal/drafts"
+	"luxora/backend/internal/gmail"
 	"luxora/backend/internal/gmail/gmailfake"
+	"luxora/backend/internal/testkit"
 )
 
 // sendings counts the ledger's finished entries for reminders that were sent.
@@ -277,5 +280,52 @@ func TestTheSystemsOwnAnswerIsNotAReminder(t *testing.T) {
 	}
 	if len(s.Mailbox.Sent()) != 0 || len(s.Mailbox.Drafts()) != 0 {
 		t.Errorf("%d sent, %d drafts although the person had replied", len(s.Mailbox.Sent()), len(s.Mailbox.Drafts()))
+	}
+}
+
+// without is a mailbox in which a person deleted some messages.
+type without struct {
+	gmail.Client
+	deleted *[]string
+}
+
+func (w without) Thread(ctx context.Context, id string) (core.Thread, error) {
+	thread, err := w.Client.Thread(ctx, id)
+	thread.Messages = slices.DeleteFunc(thread.Messages, func(m core.Message) bool { return slices.Contains(*w.deleted, m.ID) })
+	return thread, err
+}
+
+// Someone deletes a message in Gmail after the system sent the day's reminder: the reminder itself,
+// or the request it answered. The day has had its reminder: no second email goes out, and the report
+// goes on saying that it was sent.
+func TestAMessageIsDeletedAfterTheReminderWasSent(t *testing.T) {
+	for _, what := range []string{"the reminder", "the request it answered"} {
+		t.Run(what, func(t *testing.T) {
+			var deleted []string
+			s := newScene(t, now, func(w *testkit.World) {
+				open := w.Connectors.Gmail
+				w.Connectors.Gmail = func(ctx context.Context, firmID, id string) (gmail.Client, error) {
+					client, err := open(ctx, firmID, id)
+					return without{client, &deleted}, err
+				}
+			})
+			s.exec("update integrations set send_reminders = true")
+			thread, matterID := s.asked("2026-12-18")
+			last := s.sent(thread, "2026-12-21", "Please send the signed contract.")
+			s.onRecord(s.run(today))
+			if deleted = []string{last}; what == "the reminder" {
+				deleted = []string{s.Mailbox.Sent()[0].MessageID}
+			}
+			s.edits(matterID, "waiting") // has the follow-up looked at again
+			r := s.later(today)
+			s.sentBySystem(1, 0)
+			s.onRecord(r)
+			if n := s.jobErrors(); n != 0 {
+				t.Errorf("%d attempts ended in an error", n)
+			}
+			if n := s.count("select count(*) from river.river_job where kind = 'followup_group' and state = 'completed'"); n != 2 {
+				t.Errorf("%d looks at the follow-up, want 2", n)
+			}
+		})
 	}
 }

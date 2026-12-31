@@ -10,6 +10,7 @@ import (
 
 	"luxora/backend/internal/core"
 	"luxora/backend/internal/gmail/gmailfake"
+	"luxora/backend/internal/rules"
 	"luxora/backend/internal/store"
 	"luxora/backend/internal/testkit"
 )
@@ -29,7 +30,7 @@ type world struct {
 func newWorld(t *testing.T) *world {
 	t.Parallel()
 	w := &world{World: testkit.New(t, now)}
-	w.deps = Deps{Pool: w.DB.App, Connectors: w.Connectors, Clock: w.Clock, Log: slog.New(slog.DiscardHandler)}
+	w.deps = Deps{Pool: w.DB.App, Connectors: w.Connectors, Clock: w.Clock, Log: slog.New(slog.DiscardHandler), Box: w.Box}
 	w.InFirm(t, func(tx pgx.Tx) error {
 		id, err := store.SaveMatter(context.Background(), tx, core.Matter{ProviderID: "m-1", DisplayNumber: "2026-0377", Status: "Open"})
 		if err != nil {
@@ -124,6 +125,90 @@ func TestAConversationTheFirmBeganIsNotedUnderItsMatter(t *testing.T) {
 	w.read(t, byNumber)
 	if got := w.one(t, "select state || ' ' || message_count from matter_threads where provider_thread_id = $1", byNumber); got != "not_related 2" {
 		t.Errorf("after a person took it off the matter: %s", got)
+	}
+}
+
+// DECISIONS 15.1, seen with real accounts on 31 December 2026: staff made a matter in Clio and
+// wrote to its attorney before the matter was read from Clio. The attorney was held for one
+// other matter, so the conversation was filed there, and it stayed there when the follow-up
+// monitor sent a reminder in it for the new matter.
+func TestAGuessFromAnAddressGivesWayToTheFirmsOwnWords(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	link := func(threadID string) string {
+		t.Helper()
+		return w.one(t, `select m.provider_matter_id || ' ' || t.link_method || ' ' || t.state
+			from matter_threads t join matters m on m.id = t.matter_id where t.provider_thread_id = $1`, threadID)
+	}
+	by := func(threadID, matter string, method rules.MatchMethod, person bool) {
+		t.Helper()
+		w.InFirm(t, func(tx pgx.Tx) error {
+			return store.LinkThread(ctx, tx, store.ThreadLink{IntegrationID: w.MailboxID, ThreadID: threadID, MatterProviderID: matter,
+				Method: method, Confidence: 0.9, ByPerson: person})
+		})
+	}
+
+	// The firm writes about 2026-0412, which is not known yet, to the contact of 2026-0377.
+	rider := w.Mailbox.AddThread(sent("2026-0412 - signed rider", dana, nil))
+	w.read(t, rider)
+	survey := w.Mailbox.AddThread(sent("Survey", dana, nil))
+	w.read(t, survey)
+	if got := link(rider) + ", " + link(survey); got != "m-1 sender_address linked, m-1 sender_address linked" {
+		t.Fatalf("before the matter is known: %s", got)
+	}
+	w.InFirm(t, func(tx pgx.Tx) error {
+		id, err := store.SaveMatter(ctx, tx, core.Matter{ProviderID: "m-2", DisplayNumber: "2026-0412", Status: "Open"})
+		if err != nil {
+			return err
+		}
+		return store.SaveContacts(ctx, tx, id, []core.Contact{{ProviderID: "c-1", Name: "Dana Pike", Email: dana.Email}})
+	})
+	// The next reading of the conversation puts it right, whoever wrote the message that caused it.
+	w.Mailbox.AddMessage(rider, gmailfake.Message{From: dana, To: []core.Address{office}, Subject: "Re: 2026-0412 - signed rider", Text: "Soon.", Headers: testkit.Verified(dana)})
+	w.read(t, rider)
+	if got := link(rider); got != "m-2 matter_number linked" {
+		t.Errorf("read again with the matter known: %s", got)
+	}
+	// A number that only somebody outside wrote moves nothing: anyone can write one.
+	w.Mailbox.AddMessage(survey, gmailfake.Message{From: dana, To: []core.Address{office}, Subject: "Re: Survey 2026-0412", Text: "About 2026-0412.", Headers: testkit.Verified(dana)})
+	w.read(t, survey)
+	if got := link(survey); got != "m-1 sender_address linked" {
+		t.Errorf("a number in an email from outside: %s", got)
+	}
+	// What the firm's own words said stays, whatever address the next email goes to.
+	by(rider, "m-1", rules.MatchSenderAddress, false)
+	by(rider, "m-1", rules.MatchFollowUp, false)
+	if got := link(rider); got != "m-2 matter_number linked" {
+		t.Errorf("a link from the firm's own words was changed by the rules: %s", got)
+	}
+
+	for _, c := range []struct {
+		name   string
+		before func(threadID string) // after the conversation was filed under m-1 by its address
+		method rules.MatchMethod
+		want   string
+	}{
+		{"the conversation of the matter's follow-up", nil, rules.MatchFollowUp, "m-2 follow_up linked"},
+		{"the matter's number in what the firm wrote", nil, rules.MatchMatterNumber, "m-2 matter_number linked"},
+		{"a client's name is no better than an address", nil, rules.MatchClientName, "m-1 sender_address linked"},
+		{"another address", nil, rules.MatchSenderAddress, "m-1 sender_address linked"},
+		{"a person chose the matter", func(id string) { by(id, "m-1", rules.MatchChosen, true) }, rules.MatchMatterNumber, "m-1 chosen linked"},
+		{"a person took it off the matter", func(id string) {
+			w.InFirm(t, func(tx pgx.Tx) error {
+				_, err := tx.Exec(ctx, "update matter_threads set state = 'not_related' where provider_thread_id = $1", id)
+				return err
+			})
+		}, rules.MatchFollowUp, "m-1 sender_address not_related"},
+	} {
+		id := w.Mailbox.AddThread(sent("Survey", dana, nil))
+		by(id, "m-1", rules.MatchSenderAddress, false)
+		if c.before != nil {
+			c.before(id)
+		}
+		by(id, "m-2", c.method, false)
+		if got := link(id); got != c.want {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
 	}
 }
 

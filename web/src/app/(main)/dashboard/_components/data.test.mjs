@@ -4,6 +4,7 @@
 import { authorizationSchema, sessionSchema } from "../../../../lib/sign-in-schemas.ts";
 import { visibleItems } from "../../../../navigation/sidebar/sidebar-items.ts";
 import { auditEventsSchema, getAuditEvents } from "../audit-log/_components/data.ts";
+import { bankFilesSchema, getBankFiles } from "../bank-closing/_components/data.ts";
 import { connectionsSchema, getConnections } from "../connections/_components/data.ts";
 import {
   conversationDetailSchema,
@@ -13,9 +14,19 @@ import {
 } from "../conversations/_components/data.ts";
 import { dailyReportSchema, getDailyReport } from "../daily-report/_components/data.ts";
 import { failedJobsSchema, getFailedJobs } from "../failed-jobs/_components/data.ts";
+import { getMatter, getMatters, matterDetailSchema, mattersSchema, orProblem } from "../matters/_components/data.ts";
 import { getReviewItem, getReviewItems, reviewItemSchema, reviewItemsSchema } from "../review/_components/data.ts";
 import { aiModelsSchema, getSettings, settingsSchema } from "../settings/_components/data.ts";
+import { getTasks, tasksSchema } from "../tasks/_components/data.ts";
 import { getUsers, usersSchema } from "../users/_components/data.ts";
+import {
+  emailAlertsSchema,
+  getClioContacts,
+  getContacts,
+  getEmailAlerts,
+  getEmailPreview,
+  getEmailReplies,
+} from "./email/data.ts";
 import { getMailboxes, mailboxesSchema } from "./mailbox.ts";
 import { getMe, meSchema } from "./me.ts";
 import assert from "node:assert/strict";
@@ -38,13 +49,22 @@ const routes = [
 
 // Answers as the API's stub mode does, or with `failure`.
 let failure;
+/** Instead of the contract file: an answer that is a success and has another shape. */
+let odd;
 let asked;
 const api = createServer((request, response) => {
   asked = request.url;
-  const route = routes.find(({ method, path }) => method === request.method && path === request.url);
-  const one = { "/v1/review-items/R-1042": "review-item.json", "/v1/conversations/m-1": "conversation.json" };
+  // A list of contacts is asked for by its kind, which stands behind the path.
+  const route = routes.find(({ method, path }) => method === request.method && path === request.url.split("?kind=")[0]);
+  const one = {
+    "/v1/review-items/R-1042": "review-item.json",
+    "/v1/conversations/m-1": "conversation.json",
+    "/v1/matters/363101": "matter.json",
+    "/v1/email-alerts/e-1/preview": "email-preview.json",
+  };
   const stub = route?.stub ?? one[request.url];
   if (failure) response.writeHead(failure.status).end(JSON.stringify({ error: { message: "No.", ...failure } }));
+  else if (odd) response.writeHead(200).end(JSON.stringify(odd.body));
   else if (stub) response.writeHead(200).end(JSON.stringify(contract(stub)));
   else response.writeHead(404).end();
 });
@@ -54,24 +74,99 @@ before(async () => {
 });
 after(() => api.close());
 
+/** What each screen reads, by the contract file of the answer. */
+const screens = {
+  "me.json": getMe,
+  "mailboxes.json": getMailboxes,
+  "daily-report.json": getDailyReport,
+  "review-items.json": getReviewItems,
+  "review-item.json": () => getReviewItem("R-1042"),
+  "conversations.json": getConversations,
+  "conversation.json": () => getConversation("m-1"),
+  "matters.json": getMatters,
+  "matter.json": () => getMatter("363101"),
+  "tasks.json": getTasks,
+  "bank-files.json": getBankFiles,
+  "email-alerts.json": getEmailAlerts,
+  "email-preview.json": () => getEmailPreview("e-1"),
+  "email-replies.json": getEmailReplies,
+  "contacts.json": () => getContacts("vip"),
+  "clio-contacts.json": () => getClioContacts("vip", "ellis & sons"),
+  "connections.json": getConnections,
+  "settings.json": getSettings,
+  "users.json": getUsers,
+  "audit-events.json": getAuditEvents,
+  "failed-jobs.json": getFailedJobs,
+};
+
 test("each screen shows the answer of its own endpoint, unchanged", async () => {
-  const screens = {
-    "me.json": getMe,
-    "mailboxes.json": getMailboxes,
-    "daily-report.json": getDailyReport,
-    "review-items.json": getReviewItems,
-    "review-item.json": () => getReviewItem("R-1042"),
-    "conversations.json": getConversations,
-    "conversation.json": () => getConversation("m-1"),
-    "connections.json": getConnections,
-    "settings.json": getSettings,
-    "users.json": getUsers,
-    "audit-events.json": getAuditEvents,
-    "failed-jobs.json": getFailedJobs,
-  };
   const read = routes.filter(({ method }) => method === "GET").map(({ stub }) => stub);
   assert.deepEqual(Object.keys(screens).sort(), read.sort());
   for (const [file, get] of Object.entries(screens)) assert.deepEqual(await get(), contract(file), file);
+});
+
+test("a screen whose reading is refused says so, leads to sign-in, or is not for this person: it is never empty", async () => {
+  // None of these codes is a state of a screen of its own (those have the tests below).
+  const failures = [
+    [{ status: 401, code: "not_signed_in" }, { message: /^redirect \/auth\/sign-in\?to=/ }],
+    [{ status: 403, code: "confirm_firm" }, { message: /^redirect \/auth\/confirm\?to=/ }],
+    [{ status: 403, code: "administrators_only" }, { message: "redirect /unauthorized" }],
+    [
+      { status: 503, code: "database_unavailable", message: "Try again in a moment." },
+      { name: "ApiError", status: 503, message: "Try again in a moment." },
+    ],
+    [
+      { status: 500, code: "internal" },
+      { name: "ApiError", status: 500 },
+    ],
+  ];
+  for (const [file, get] of Object.entries(screens)) {
+    for (const [refused, expected] of failures) {
+      failure = refused;
+      await assert.rejects(get(), expected, `${file} ${refused.code}`);
+    }
+  }
+  failure = undefined;
+});
+
+test("an answer of the wrong shape is an error on every screen, and never an empty one", async () => {
+  for (const [file, get] of Object.entries(screens)) {
+    // Nothing at all, a list where there is none or the other way round, and a list that holds something else.
+    for (const wrong of [null, Array.isArray(contract(file)) ? {} : [], [{ id: 7 }], "an HTML page"]) {
+      odd = { body: wrong };
+      await assert.rejects(get(), { name: "ApiError", code: "unexpected_answer" }, `${file} ${JSON.stringify(wrong)}`);
+    }
+  }
+  odd = undefined;
+});
+
+test("the mailbox chosen in the sidebar goes with each request it narrows, as one value", async () => {
+  const mailbox = { id: "box/2&all=1", name: "Closings mailbox", account: null, status: "connected", isDefault: true };
+  const query = "?mailbox=box%2F2%26all%3D1";
+  for (const [get, path] of [
+    [getDailyReport, "/v1/daily-report"],
+    [getReviewItems, "/v1/review-items"],
+    [getConversations, "/v1/conversations"],
+    [getEmailAlerts, "/v1/email-alerts"],
+    [getEmailReplies, "/v1/email-replies"],
+  ]) {
+    // The server of this test knows only the paths of routes.go: what it was asked is what counts here.
+    await get(mailbox).catch(() => undefined);
+    assert.equal(asked, path + query);
+    await get(null);
+    assert.equal(asked, path);
+  }
+});
+
+test("a matter whose conversations are gone is not found, and one that cannot be read is an error", async () => {
+  // Another mailbox's, fewer than two by now, or never one: the API says the same of all three.
+  failure = { status: 404, code: "not_found" };
+  assert.equal(await getConversation("m-9"), undefined);
+  failure = { status: 503, code: "gmail_unavailable", message: "Gmail could not be reached." };
+  await assert.rejects(getConversation("m-1"), { status: 503, message: "Gmail could not be reached." });
+  failure = { status: 503, code: "clio_unavailable", message: "Clio is not connected." };
+  await assert.rejects(getMatter("363101"), { status: 503, message: "Clio is not connected." });
+  failure = undefined;
 });
 
 test("a day without a report is an empty screen, and any other failure is not", async () => {
@@ -96,6 +191,25 @@ test("an unknown review item is not found, and one whose conversation cannot be 
   failure = undefined;
 });
 
+test("the lists of Clio ask for what the address says, and Clio being away is a state of the screen", async () => {
+  // The server of this test knows only the paths of routes.go: what it was asked is what counts here.
+  await getMatters({ status: "open", q: "a&b", sort: "client", page: 2 }).catch(() => undefined);
+  assert.equal(asked, "/v1/matters?status=open&q=a%26b&sort=client&page=2");
+  await getTasks({ view: "overdue", page: 3 }).catch(() => undefined);
+  assert.equal(asked, "/v1/tasks?view=overdue&page=3");
+
+  failure = { status: 503, code: "clio_unavailable", message: "Clio is not connected." };
+  assert.deepEqual(await orProblem(getMatters()), { problem: "Clio is not connected." });
+  assert.deepEqual(await orProblem(getMatter("363101")), { problem: "Clio is not connected." });
+  failure = { status: 409, code: "view_not_available", message: "Choose another tab." };
+  assert.deepEqual(await orProblem(getTasks({ view: "in_progress" })), { problem: "Choose another tab." });
+  failure = { status: 500, code: "internal" };
+  await assert.rejects(orProblem(getTasks()), { status: 500 });
+  failure = { status: 404, code: "not_found" };
+  assert.deepEqual(await orProblem(getMatter("9")), { data: undefined });
+  failure = undefined;
+});
+
 test("the id in the address of a review item cannot reach another endpoint", async () => {
   await getReviewItem("../users?x=");
   assert.equal(asked, "/v1/review-items/..%2Fusers%3Fx%3D");
@@ -109,6 +223,15 @@ test("the navigation hides from staff exactly the screens whose data the API ref
     "/dashboard/daily-report": "/v1/daily-report",
     "/dashboard/review": "/v1/review-items",
     "/dashboard/conversations": "/v1/conversations",
+    "/dashboard/matters": "/v1/matters",
+    "/dashboard/tasks": "/v1/tasks",
+    "/dashboard/bank-closing": "/v1/bank-files",
+    "/dashboard/overview": "/v1/email-alerts",
+    "/dashboard/email-replies": "/v1/email-replies",
+    "/dashboard/staff-responders": "/v1/email-alerts",
+    "/dashboard/priority-contacts": "/v1/email-alerts",
+    "/dashboard/vip-clients": "/v1/email-alerts",
+    "/dashboard/new-client-leads": "/v1/email-alerts",
     "/dashboard/connections": "/v1/connections",
     "/dashboard/settings": "/v1/settings",
     "/dashboard/users": "/v1/users",
@@ -170,6 +293,15 @@ const CONVERSATION = {
   nullable: ["lastMessageAt"],
   closed: ["lastMessageAt", "confidence", "status", "senders[].how"],
 };
+const TASK = {
+  nullable: ["dueOn", "createdAt", "lexora", "reminder", "clioUrl"],
+  closed: ["dueOn", "createdAt", "lexora.on", "reminder.on", "clioUrl"],
+};
+const MATTER = {
+  nullable: ["openedOn", "pendingOn", "closedOn"],
+  closed: ["openedOn", "pendingOn", "closedOn", "clioUrl"],
+};
+const inside = (list, names) => names.map((name) => `${list}[].${name}`);
 const inList = ({ nullable, closed }) => ({
   nullable: nullable.map((name) => `[].${name}`),
   closed: closed.map((name) => `[].${name}`),
@@ -184,6 +316,13 @@ const allowed = {
   "session.json": [sessionSchema, {}],
   "me.json": [meSchema, { closed: ["role"] }],
   "mailboxes.json": [mailboxesSchema, { nullable: ["[].account"], closed: ["[].status"] }],
+  "bank-files.json": [
+    bankFilesSchema,
+    {
+      nullable: ["[].receivedOn", "[].closedOn", "[].monthYear"],
+      closed: ["[].status", "[].receivedOn", "[].closedOn", "[].monthYear"],
+    },
+  ],
   "users.json": [usersSchema, { nullable: ["[].lastSignInAt"], closed: ["[].role", "[].lastSignInAt"] }],
   "audit-events.json": [auditEventsSchema, { closed: ["[].createdAt", "[].actorType"] }],
   "failed-jobs.json": [failedJobsSchema, { closed: ["[].failedAt"] }],
@@ -232,6 +371,22 @@ const allowed = {
         "newThread.state",
       ],
     },
+  ],
+  "matters.json": [
+    mattersSchema,
+    { nullable: inside("matters", MATTER.nullable), closed: inside("matters", MATTER.closed) },
+  ],
+  "matter.json": [
+    matterDetailSchema,
+    {
+      nullable: [...MATTER.nullable, ...inside("tasks", TASK.nullable)],
+      // The other two dates are null in this file.
+      closed: ["openedOn", "clioUrl", "today", ...inside("tasks", TASK.closed)],
+    },
+  ],
+  "tasks.json": [
+    tasksSchema,
+    { nullable: inside("tasks", TASK.nullable), closed: ["today", ...inside("tasks", TASK.closed)] },
   ],
   "review-item.json": [reviewItemSchema, { ...REVIEW, closed: REVIEW.closed.filter((name) => name !== "label") }],
   "review-items.json": [reviewItemsSchema, inList(REVIEW)],
@@ -290,7 +445,8 @@ test("every status the API can give is one the screens know", () => {
   const item = (change) => accepts("review-item.json", change);
 
   // The comments of backend/internal/core/report.go.
-  for (const kind of ["no_thread", "person_unclear", "missing_clio_data", "excluded_matter", "integration_error"]) {
+  const problems = ["no_thread", "person_unclear", "missing_clio_data", "excluded_matter", "integration_error"];
+  for (const kind of [...problems, "custom_reminder"]) {
     report((answer) => Object.assign(answer.exceptions[0], { kind }));
   }
   for (const state of ["proposed", "created", "already_open"]) {
@@ -314,6 +470,33 @@ test("every status the API can give is one the screens know", () => {
   }
   for (const provider of ["local", "bedrock", "openai", "openrouter"]) {
     accepts("settings.json", (answer) => Object.assign(answer.ai, { provider }));
+  }
+});
+
+test("a link into Gmail is taken only when it leads to Gmail or to Google's account chooser", () => {
+  const answer = contract("email-alerts.json");
+  const link = (gmailUrl) =>
+    emailAlertsSchema.safeParse({ ...answer, alerts: [{ ...answer.alerts[0], gmailUrl }] }).success;
+  // What the API builds: the chooser with the mailbox's address, which goes on to the conversation in that mailbox.
+  const built = new URL(answer.alerts[0].gmailUrl);
+  assert.equal(built.origin + built.pathname, "https://accounts.google.com/AccountChooser");
+  assert.equal(built.searchParams.get("Email"), "closings@example.com");
+  assert.match(
+    built.searchParams.get("continue"),
+    /^https:\/\/mail\.google\.com\/mail\/\?authuser=closings%40example\.com#all\//,
+  );
+  assert.ok(link(answer.alerts[0].gmailUrl));
+  // A mailbox whose address is not known gets the plain link.
+  assert.ok(link("https://mail.google.com/mail/?authuser=#all/18c2f0a1b2c3d4e5"));
+  for (const elsewhere of [
+    "https://accounts.google.com.evil.example/AccountChooser?Email=a%40example.com",
+    "https://accounts.google.com/o/oauth2/auth?client_id=x",
+    "https://evil.example/?https://mail.google.com/",
+    "http://mail.google.com/mail/",
+    "javascript:alert(1)",
+    "",
+  ]) {
+    assert.ok(!link(elsewhere), elsewhere);
   }
 });
 

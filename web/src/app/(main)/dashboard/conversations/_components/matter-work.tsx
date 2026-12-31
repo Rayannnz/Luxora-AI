@@ -1,8 +1,9 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import { zodResolver } from "@hookform/resolvers/zod";
+import { Paperclip, X } from "lucide-react";
 import { Controller, useForm } from "react-hook-form";
 
 import { Button } from "@/components/ui/button";
@@ -30,7 +31,16 @@ import { FormField } from "../../settings/_components/form-field";
 import { useSave } from "../../settings/_components/use-save";
 import { askForContext, startNewThread } from "./actions";
 import type { MatterContext, NewThread } from "./data";
-import { type NewThreadValues, neverTogether, newThreadFormSchema, type Person, peopleOf } from "./new-thread-form";
+import {
+  addFiles,
+  fileKey,
+  fileSize,
+  type NewThreadDialogValues,
+  neverTogether,
+  newThreadDialogSchema,
+  type Person,
+  peopleOf,
+} from "./new-thread-form";
 
 /** A job writes the context and creates the draft. The page asks again this often while it waits for one. */
 const WAITING_MS = 4_000;
@@ -139,6 +149,50 @@ function Request({ newThread }: { newThread: NewThread }) {
   return newThread.problem ? <p className="text-sm">{newThread.problem}</p> : null;
 }
 
+/** The files to attach: chosen from the person's computer, each with its name and size, and each removable. */
+function Files({ files, onChange }: { files: File[]; onChange: (files: File[]) => void }) {
+  const picker = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <input
+        ref={picker}
+        type="file"
+        multiple
+        hidden
+        onChange={(event) => {
+          onChange(addFiles(files, [...(event.target.files ?? [])]));
+          // Otherwise a file that was removed could not be chosen again.
+          event.target.value = "";
+        }}
+      />
+      {files.length > 0 ? (
+        <ul aria-label="Files to attach" className="flex flex-col gap-1">
+          {files.map((file) => (
+            <li key={fileKey(file)} className="flex items-center gap-2 text-sm">
+              <span className="min-w-0 break-all">{file.name}</span>
+              <span className="text-muted-foreground shrink-0">{fileSize(file.size)}</span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="ml-auto"
+                aria-label={`Remove ${file.name}`}
+                onClick={() => onChange(files.filter((other) => other !== file))}
+              >
+                <X aria-hidden="true" />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <Button type="button" variant="outline" className="self-start" onClick={() => picker.current?.click()}>
+        <Paperclip data-icon="inline-start" aria-hidden="true" />
+        Attach files
+      </Button>
+    </>
+  );
+}
+
 interface FormProps {
   matterId: string;
   matter: string;
@@ -153,13 +207,14 @@ function NewThreadForm({ matterId, matter, chosen, onDone }: FormProps) {
   const people = peopleOf(chosen);
   // A person may write only from a mailbox in which one of the conversations lies.
   const mailboxes = [...new Map(chosen.map((one) => [one.mailboxId, one.mailbox])).entries()];
-  const form = useForm<NewThreadValues>({
-    resolver: zodResolver(newThreadFormSchema),
+  const form = useForm<NewThreadDialogValues>({
+    resolver: zodResolver(newThreadDialogSchema),
     defaultValues: {
       to: people.map((person) => person.email),
       mailboxId: mailboxes[0]?.[0] ?? "",
       subject: matter.replace(" · ", " "),
       text: OPENING,
+      files: [],
     },
   });
   const { pending, save } = useSave(form);
@@ -168,18 +223,21 @@ function NewThreadForm({ matterId, matter, chosen, onDone }: FormProps) {
     <form
       noValidate
       className="flex flex-col gap-4"
-      onSubmit={form.handleSubmit((values) =>
+      onSubmit={form.handleSubmit(({ files, ...values }) => {
+        const attached = new FormData();
+        for (const file of files) attached.append("files", file);
         save(
           () =>
             startNewThread(
               matterId,
               chosen.map((one) => one.id),
               values,
+              attached,
             ),
           "The draft is being created in Gmail",
           onDone,
-        ),
-      )}
+        );
+      })}
     >
       <DialogHeader>
         <DialogTitle>One new conversation</DialogTitle>
@@ -268,6 +326,29 @@ function NewThreadForm({ matterId, matter, chosen, onDone }: FormProps) {
         label="Text"
         description="The firm's closing line and footer are added below your text."
         render={(field, props) => <Textarea {...field} {...props} rows={6} />}
+      />
+
+      <Controller
+        control={form.control}
+        name="files"
+        render={({ field, fieldState }) => (
+          <FieldSet className="gap-2" data-invalid={fieldState.invalid}>
+            <FieldLegend variant="label">Files</FieldLegend>
+            <Files
+              files={field.value}
+              onChange={(files) => {
+                field.onChange(files);
+                // Too many or too large: said now, not after the upload.
+                void form.trigger("files");
+              }}
+            />
+            <p className="text-muted-foreground text-sm">
+              Up to 10 files, 20 MB in all. They are attached to the draft in Gmail, and Lexora keeps no copy once it
+              exists.
+            </p>
+            {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
+          </FieldSet>
+        )}
       />
 
       <p className="text-sm font-medium">This creates a draft in Gmail. Nothing is sent.</p>

@@ -44,6 +44,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"mime/multipart"
 	"mime/quotedprintable"
 	"net/http"
 	"net/mail"
@@ -85,6 +86,13 @@ type Draft struct {
 	Subject, Body           string
 	InReplyTo               string
 	References              []string
+	Files                   []File // what the draft was created with
+}
+
+// File is a file attached to a draft through the API, with its content for a test to look at.
+type File struct {
+	Name, Type string
+	Content    []byte
 }
 
 // Failure is an error answer.
@@ -108,6 +116,7 @@ type message struct {
 	labels       []string
 	payload      *gmailapi.MessagePart
 	text         string // the body, for the search
+	files        []File
 }
 
 type event struct {
@@ -159,6 +168,10 @@ func New(address string, clock core.Clock) *Server {
 	handle("GET threads", "threads.list", s.listThreads)
 	handle("GET threads/{id}", "threads.get", s.getThread)
 	handle("POST drafts", "drafts.create", s.createDraft)
+	// The same call as an upload, for an email with files.
+	s.mux.HandleFunc("POST /upload/gmail/v1/users/{user}/drafts", func(w http.ResponseWriter, r *http.Request) {
+		s.serve(w, r, "drafts.create", s.createDraft)
+	})
 	handle("GET drafts/{id}", "drafts.get", s.getDraft)
 	handle("PUT drafts/{id}", "drafts.update", s.updateDraft)
 	handle("DELETE drafts/{id}", "drafts.delete", s.deleteDraft)
@@ -276,7 +289,7 @@ func (s *Server) Drafts() []Draft {
 	for id, messageID := range s.drafts {
 		m := s.message(messageID)
 		out = append(out, Draft{
-			ID: id, MessageID: m.id, ThreadID: m.threadID,
+			ID: id, MessageID: m.id, ThreadID: m.threadID, Files: m.files,
 			To: addresses(m.header("To")), Cc: addresses(m.header("Cc")),
 			Subject: m.header("Subject"), Body: m.text,
 			InReplyTo: m.header("In-Reply-To"), References: strings.Fields(m.header("References")),
@@ -332,6 +345,28 @@ func (s *Server) PersonDiscards(draftID string) {
 		s.remove(old)
 		delete(s.drafts, draftID)
 	}
+}
+
+// PersonReads is a person opening an email in Gmail: it is no longer unread. As in Gmail, that
+// adds no message to the history.
+func (s *Server) PersonReads(messageID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if m := s.message(messageID); m != nil {
+		m.labels = slices.DeleteFunc(slices.Clone(m.labels), func(label string) bool { return label == "UNREAD" })
+	}
+}
+
+// PersonOpens is a person opening a conversation in Gmail: none of its emails is unread any
+// more. It says whether there is such a conversation.
+func (s *Server) PersonOpens(threadID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	messages := s.thread(threadID)
+	for _, m := range messages {
+		m.labels = slices.DeleteFunc(slices.Clone(m.labels), func(label string) bool { return label == "UNREAD" })
+	}
+	return len(messages) > 0
 }
 
 // ChangeDraft is a person editing a draft in Gmail without touching its words: each header is
@@ -845,13 +880,9 @@ func (s *Server) sendDraft(r *http.Request) (any, error) {
 
 // readDraft reads the message of a draft and decides which thread it belongs to.
 func (s *Server) readDraft(r *http.Request) (*message, error) {
-	var in gmailapi.Draft
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Message == nil {
-		return nil, badRequest("Invalid JSON")
-	}
-	raw, err := base64.URLEncoding.DecodeString(in.Message.Raw)
-	if err != nil || len(raw) == 0 {
-		return nil, badRequest("Invalid value for ByteString")
+	in, raw, err := draftRequest(r)
+	if err != nil {
+		return nil, err
 	}
 	if n := strings.Count(string(raw), "\n"); n != strings.Count(string(raw), "\r\n") {
 		return nil, badRequest("the message has a line ending that is not CRLF")
@@ -860,20 +891,20 @@ func (s *Server) readDraft(r *http.Request) (*message, error) {
 	if err != nil {
 		return nil, badRequest("the message is not valid RFC 2822")
 	}
-	var body io.Reader = parsed.Body
-	switch strings.ToLower(parsed.Header.Get("Content-Transfer-Encoding")) {
-	case "quoted-printable":
-		body = quotedprintable.NewReader(body)
-	case "base64":
-		body = base64.NewDecoder(base64.StdEncoding, body)
-	}
-	text, err := io.ReadAll(body)
+	text, files, err := readBody(parsed)
 	if err != nil {
 		return nil, badRequest("the message body cannot be decoded")
 	}
 
-	m := &message{id: s.newID(), date: s.clock.Now(), labels: []string{"DRAFT"}, text: strings.ReplaceAll(string(text), "\r\n", "\n")}
+	m := &message{id: s.newID(), date: s.clock.Now(), labels: []string{"DRAFT"}, text: strings.ReplaceAll(string(text), "\r\n", "\n"), files: files}
 	m.payload = textPart("text/plain", m.text)
+	if len(files) > 0 {
+		m.payload = &gmailapi.MessagePart{MimeType: "multipart/mixed", Parts: []*gmailapi.MessagePart{m.payload}}
+		for i, f := range files {
+			m.payload.Parts = append(m.payload.Parts, &gmailapi.MessagePart{Filename: f.Name, MimeType: f.Type,
+				Body: &gmailapi.MessagePartBody{Size: int64(len(f.Content)), AttachmentId: fmt.Sprintf("attachment-%s-%d", m.id, i)}})
+		}
+	}
 	for name, values := range parsed.Header {
 		value := values[0]
 		if name == "Subject" {
@@ -900,6 +931,84 @@ func (s *Server) readDraft(r *http.Request) (*message, error) {
 		}
 	}
 	return m, nil
+}
+
+// maxUpload is the size Google states for the upload of a draft.
+const maxUpload = 36700160
+
+// draftRequest reads what a request says about a draft, and its email: from the JSON, or from an
+// upload, which is the JSON and the email one after the other.
+func draftRequest(r *http.Request) (in gmailapi.Draft, raw []byte, err error) {
+	if !strings.HasPrefix(r.URL.Path, "/upload/") {
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Message == nil {
+			return in, nil, badRequest("Invalid JSON")
+		}
+		raw, err = base64.URLEncoding.DecodeString(in.Message.Raw)
+		if err != nil || len(raw) == 0 {
+			return in, nil, badRequest("Invalid value for ByteString")
+		}
+		return in, raw, nil
+	}
+	kind, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || kind != "multipart/related" || r.FormValue("uploadType") != "multipart" {
+		return in, nil, badRequest("the stand-in only knows uploadType=multipart")
+	}
+	parts := multipart.NewReader(r.Body, params["boundary"])
+	about, err := parts.NextPart()
+	if err != nil || json.NewDecoder(about).Decode(&in) != nil || in.Message == nil {
+		return in, nil, badRequest("Invalid JSON")
+	}
+	email, err := parts.NextPart()
+	if err != nil || !strings.HasPrefix(email.Header.Get("Content-Type"), "message/") {
+		return in, nil, badRequest("Media type is not supported. Valid media types: [message/*]")
+	}
+	raw, err = io.ReadAll(email)
+	if err != nil {
+		return in, nil, badRequest("the upload cannot be read")
+	}
+	if len(raw) > maxUpload {
+		return in, nil, &apiError{status: 413, reason: "uploadTooLarge", message: "Request is too large"}
+	}
+	return in, raw, nil
+}
+
+func decoded(encoding string, body io.Reader) ([]byte, error) {
+	switch strings.ToLower(encoding) {
+	case "quoted-printable":
+		body = quotedprintable.NewReader(body)
+	case "base64":
+		body = base64.NewDecoder(base64.StdEncoding, body)
+	}
+	return io.ReadAll(body)
+}
+
+// readBody returns an email's text and its files.
+func readBody(email *mail.Message) (text []byte, files []File, err error) {
+	kind, params, _ := mime.ParseMediaType(email.Header.Get("Content-Type"))
+	if kind != "multipart/mixed" {
+		text, err = decoded(email.Header.Get("Content-Transfer-Encoding"), email.Body)
+		return text, nil, err
+	}
+	parts := multipart.NewReader(email.Body, params["boundary"])
+	for {
+		part, err := parts.NextRawPart()
+		if err == io.EOF {
+			return text, files, nil
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		content, err := decoded(part.Header.Get("Content-Transfer-Encoding"), part)
+		if err != nil {
+			return nil, nil, err
+		}
+		disposition, names, err := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
+		if err == nil && disposition == "attachment" {
+			files = append(files, File{Name: names["filename"], Type: part.Header.Get("Content-Type"), Content: content})
+		} else {
+			text = content
+		}
+	}
 }
 
 // belongs applies Google's rule for keeping a draft in a thread: it answers a message of the

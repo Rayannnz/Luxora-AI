@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -17,7 +18,9 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"luxora/backend/internal/ai/aifake"
+	"luxora/backend/internal/connect"
 	"luxora/backend/internal/core"
+	"luxora/backend/internal/gmail"
 	"luxora/backend/internal/gmail/gmailfake"
 	"luxora/backend/internal/store"
 	"luxora/backend/internal/testkit"
@@ -358,5 +361,173 @@ func TestAContextIsSavedOnlyForTheRequestItWasWrittenFor(t *testing.T) {
 	}
 	if got := state(); !strings.HasPrefix(got, "ready [The firm asked") || !strings.HasSuffix(got, "] 1") {
 		t.Errorf("the later request's own answer: %s", got)
+	}
+}
+
+// The person chose the mailbox. The draft is made there, although it is not the firm's first one, and
+// is followed there until it is sent.
+func TestTheDraftIsMadeInTheChosenMailbox(t *testing.T) {
+	w := newWorld(t)
+	w.Mailbox.AddLabel(string(core.LabelEmailReplies))
+	second, secondID := w.AddMailbox(t, "Second mailbox", "second@firm.example")
+	second.AddLabel(string(core.LabelEmailReplies))
+	matterID, ids := w.twoThreads(t)
+	w.ask(t, matterID, ids)
+	w.exec(t, "update matter_conversations set new_mailbox_id = $1", secondID)
+	if err := (&newThreadWorker{Deps: w.deps}).Work(context.Background(), job(NewThreadArgs{FirmID: w.FirmID, MatterID: matterID})); err != nil {
+		t.Fatal(err)
+	}
+	if first, other := len(w.Mailbox.Drafts()), len(second.Drafts()); first != 0 || other != 1 {
+		t.Fatalf("%d drafts in the firm's first mailbox and %d in the chosen one", first, other)
+	}
+	if got := w.one(t, "select summary from audit_events where event_type = 'gmail.create_draft'"); !strings.Contains(got, "in the mailbox Second mailbox") {
+		t.Errorf("the audit log: %s", got)
+	}
+	sent := second.PersonSends(second.Drafts()[0].ID)
+	if err := (&sweepWorker{Deps: w.deps}).watch(context.Background(), w.FirmID); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.one(t, `select c.status || ' ' || (t.integration_id = $1) from matter_conversations c
+		join matter_threads t on t.provider_thread_id = c.new_thread_id and t.link_method = 'new_conversation'`, secondID); got != "consolidation_completed true" {
+		t.Errorf("after it was sent: %s", got)
+	}
+	if !slices.Contains(second.MessageLabels(sent), string(core.LabelEmailReplies)) {
+		t.Error("the sent email has no label")
+	}
+}
+
+// A job that names another firm finds nothing to do, and the request stays its own firm's.
+func TestAJobOfAnotherFirmDoesNotTouchTheRequest(t *testing.T) {
+	w := newWorld(t)
+	w.Mailbox.AddLabel(string(core.LabelEmailReplies))
+	matterID, ids := w.twoThreads(t)
+	w.ask(t, matterID, ids)
+	w.exec(t, "update matter_conversations set context_state = 'writing', context_threads = $1", ids)
+	const all = "select c::text from matter_conversations c"
+	before, other := w.one(t, all), w.DB.Firm(t, "Other Law")
+	// Any mailbox opens here, so that only the database keeps the two firms apart.
+	open := w.deps.Connectors.Gmail
+	w.deps.Connectors.Gmail = func(ctx context.Context, _, id string) (gmail.Client, error) { return open(ctx, w.FirmID, id) }
+	ctx := context.Background()
+	if err := (&newThreadWorker{Deps: w.deps}).Work(ctx, job(NewThreadArgs{FirmID: other, MatterID: matterID})); err != nil {
+		t.Errorf("the draft: %v", err)
+	}
+	if err := (&contextWorker{Deps: w.deps}).Work(ctx, job(ContextArgs{FirmID: other, MatterID: matterID, Conversations: ids})); err != nil {
+		t.Errorf("the context: %v", err)
+	}
+	if err := (&sweepWorker{Deps: w.deps}).watch(ctx, other); err != nil {
+		t.Errorf("the sweep: %v", err)
+	}
+	if after := w.one(t, all); after != before || len(w.Mailbox.Drafts()) != 0 || len(w.AI.Requests()) != 0 {
+		t.Errorf("%d drafts, %d requests to the AI, and the request changed from\n%s\nto\n%s", len(w.Mailbox.Drafts()), len(w.AI.Requests()), before, after)
+	}
+}
+
+// DECISIONS 15.7: a context can be asked for conversations of two mailboxes of the firm. Each one is
+// read in its own mailbox. When one of the two cannot be read, nothing is written from the other
+// alone: the page would show half of the picture as the whole.
+func TestAContextFromTwoMailboxes(t *testing.T) {
+	block := regexp.MustCompile(`message id="([^"]*)" sent_by=(\w+)`)
+	desk := core.Address{Name: "Example Law", Email: "second@firm.example"}
+	for name, c := range map[string]struct {
+		breaks func(w *world, second *gmailfake.Server, secondID string)
+		again  func(w *world, second *gmailfake.Server)
+	}{
+		"both can be read": {},
+		"one is not connected": {func(w *world, _ *gmailfake.Server, secondID string) {
+			open := w.Connectors.Gmail
+			w.deps.Connectors.Gmail = func(ctx context.Context, firmID, id string) (gmail.Client, error) {
+				if id == secondID {
+					return nil, connect.ErrNotConnected
+				}
+				return open(ctx, firmID, id)
+			}
+		}, func(w *world, _ *gmailfake.Server) { w.deps.Connectors.Gmail = w.Connectors.Gmail }},
+		"one withdrew its access": {func(_ *world, second *gmailfake.Server, _ string) { second.SetRevoked(true) },
+			func(_ *world, second *gmailfake.Server) { second.SetRevoked(false) }},
+		"one fails": {func(_ *world, second *gmailfake.Server, _ string) {
+			second.FailNext(2, gmailfake.Failure{Method: "threads.get", Status: 500}) // both attempts
+		}, func(*world, *gmailfake.Server) {}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			second, secondID := w.AddMailbox(t, "Second mailbox", desk.Email)
+			// Gmail's ids are unique within one mailbox only. The two stand-ins count alike, so the two
+			// conversations have the same id, and the firm's email here has the id of Dana's there.
+			first := w.Mailbox.AddThread(
+				gmailfake.Message{From: office, To: []core.Address{dana}, Subject: "2026-0377 survey", Text: "Please send the survey.", Labels: []string{"SENT"}, SentAt: now.Add(-4 * time.Hour)},
+				gmailfake.Message{From: dana, To: []core.Address{office}, Subject: "Re: 2026-0377 survey", Text: "It comes on Friday.", Headers: testkit.Verified(dana), SentAt: now.Add(-2 * time.Hour)})
+			other := second.AddThread(
+				gmailfake.Message{From: dana, To: []core.Address{desk}, Subject: "2026-0377 title", Text: "Who orders the title report?", Headers: testkit.Verified(dana), SentAt: now.Add(-3 * time.Hour)},
+				gmailfake.Message{From: desk, To: []core.Address{dana}, Subject: "Re: 2026-0377 title", Text: "We have ordered the title report.", Labels: []string{"SENT"}, SentAt: now.Add(-time.Hour)})
+			if first != other {
+				t.Fatalf("the conversations are %s and %s: the test needs the same id in both mailboxes", first, other)
+			}
+			var ids []string
+			for _, mailboxID := range []string{w.MailboxID, secondID} {
+				w.InFirm(t, func(tx pgx.Tx) error {
+					return store.LinkThread(context.Background(), tx, store.ThreadLink{IntegrationID: mailboxID, ThreadID: first, MatterProviderID: "m-1", Method: "matter_number", Confidence: 0.95})
+				})
+				ids = append(ids, w.one(t, "select id::text from matter_threads where integration_id = $1", mailboxID))
+			}
+			matterID := w.one(t, "select id::text from matters")
+			w.exec(t, "insert into matter_conversations (firm_id, matter_id, context_state, context_threads) values ($1, $2, 'writing', $3)", w.FirmID, matterID, ids)
+			attempt := func(number int) error {
+				next := job(ContextArgs{FirmID: w.FirmID, MatterID: matterID, Conversations: ids})
+				next.Attempt = number
+				return (&contextWorker{Deps: w.deps}).Work(context.Background(), next)
+			}
+			state := func() string {
+				return w.one(t, "select context_state || ' [' || context_problem || '] ' || (context_text <> '') from matter_conversations")
+			}
+
+			if c.breaks != nil {
+				c.breaks(w, second, secondID)
+				if err := attempt(1); err == nil || state() != "writing [] false" {
+					t.Errorf("the first attempt: %v, %s", err, state())
+				}
+				if err := attempt(3); err != nil || state() != "failed [The context could not be written just now. Ask for it again.] false" {
+					t.Errorf("the last attempt: %v, %s", err, state())
+				}
+				if n := len(w.AI.Requests()); n != 0 {
+					t.Errorf("the AI was asked %d times about half of the conversations", n)
+				}
+				// The mailbox is back, and a person asks again.
+				c.again(w, second)
+				w.exec(t, "update matter_conversations set context_state = 'writing', context_problem = ''")
+			}
+			if err := attempt(1); err != nil || state() != "ready [] true" {
+				t.Fatalf("with both mailboxes: %v, %s", err, state())
+			}
+			if got := w.one(t, "select (context_threads = $1)::text from matter_conversations", ids); got != "true" {
+				t.Error("the context does not name the two conversations it was written from")
+			}
+			requests := w.AI.Requests()
+			if len(requests) != 1 {
+				t.Fatalf("%d requests to the AI", len(requests))
+			}
+			// Each email once, in the order of time across the mailboxes, by who really wrote it.
+			asked, seen, at := requests[0].User, map[string]bool{}, 0
+			for _, m := range []struct{ text, by string }{{"Please send the survey.", "firm"}, {"Who orders the title report?", "other_party"},
+				{"It comes on Friday.", "other_party"}, {"We have ordered the title report.", "firm"}} {
+				i := strings.Index(asked, m.text)
+				if i < at || strings.Count(asked, m.text) != 1 {
+					t.Fatalf("%q is in the request %d times, or not in its place", m.text, strings.Count(asked, m.text))
+				}
+				at = i
+				heads := block.FindAllStringSubmatch(asked[:i], -1)
+				if len(heads) == 0 {
+					t.Fatalf("no heading before %q", m.text)
+				}
+				head := heads[len(heads)-1]
+				if head[2] != m.by {
+					t.Errorf("the AI is told that %q was written by %s, want %s", m.text, head[2], m.by)
+				}
+				if seen[head[1]] {
+					t.Errorf("two emails have the id %s, so the AI's evidence can mean either", head[1])
+				}
+				seen[head[1]] = true
+			}
+		})
 	}
 }

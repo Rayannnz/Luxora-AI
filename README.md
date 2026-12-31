@@ -15,7 +15,8 @@ The product is built. It has not been used with a real account yet.
 
 - The follow-up monitor: reminder drafts, replies, call tasks for approval, and the daily report.
 - Answers to incoming email, with a review queue for unclear cases.
-- The web app: daily report, review, connections, settings, users, audit log and failed jobs.
+- The web app: daily report, review, conversations, connections, settings, users, audit log and failed jobs.
+- Since version 2.0 of the requirements, the firm's daily work in the same web app: a dashboard of the email that is unread and unanswered, with lists of priority contacts and VIP clients that are taken from Clio's address book, and lead sources; what the firm did with each email that arrived; the firm's bank closing files; and the matters and tasks as Clio has them.
 - Sign-in with Google or with a password, and connecting Gmail and Clio.
 - Alerts. Many firms in one installation, each kept apart.
 
@@ -46,6 +47,11 @@ The first command creates a file named `.env`. If that file already exists, the 
 
 Open http://localhost:3100. Everyone who opens the demo is its administrator, without signing in. Within a minute you can see:
 
+1. **Dashboard,** the first screen: two emails that nobody has read or answered, one of a VIP client and one from the address new client inquiries come from. They are listed for a day.
+2. **Matters** and **Tasks:** the demo's seven matters and their tasks, read from the stand-in Clio. Beside a follow-up task that the monitor follows, **Set reminder** holds the everyday reminders back until a day you choose, by date or as a number of days. **Bank Closing Status** is empty until you add a file; it is shown a little bigger than the other screens, as the firm asked.
+
+Under **Automation** in the menu:
+
 1. **Daily report:** one reminder was drafted, one reply was received, and one call task was proposed. The report also shows the cases that were left out or need a person.
 2. **Review:** a proposed call task for Helen Brandt. Approve it, and the task is created in the stand-in Clio. The daily report then shows it as created.
 3. **Audit log:** what the product did, step by step.
@@ -58,7 +64,13 @@ docker compose --profile demo exec standins wget -qO- --post-data='' http://127.
 
 Within a few minutes, the reminder draft is taken back. The daily report shows the answer under **Responses received**. The product also drafts a reply to it.
 
-**Conversations** lists the Ibarra sale, which has three conversations with the same attorney. Open it, have the AI write the context, and start one new conversation: the product creates a draft in the stand-in Gmail and sends nothing. This command is a person pressing Send on that draft in Gmail:
+An email leaves the **Dashboard** when somebody reads or answers it. This command is a person opening the website's enquiry in Gmail; within a minute the Dashboard lists one email, not two:
+
+```bash
+docker compose --profile demo exec standins wget -qO- --post-data='' http://127.0.0.1:8080/demo/read-enquiry
+```
+
+**Conversations** lists the Ibarra sale, which has three conversations with the same attorney. Open it, have the AI write the context, and start one new conversation, with files attached if you like (up to 10, 20 MB in all): the product creates a draft in the stand-in Gmail and sends nothing. This command is a person pressing Send on that draft in Gmail:
 
 ```bash
 docker compose --profile demo exec standins wget -qO- --post-data='' http://127.0.0.1:8080/demo/send-new-conversation

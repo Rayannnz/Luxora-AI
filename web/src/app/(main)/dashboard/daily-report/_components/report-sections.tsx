@@ -14,6 +14,7 @@ const EXCEPTION_KINDS: Record<ExceptionKind, { label: string; tone: Tone }> = {
   person_unclear: { label: "Person unclear", tone: "warning" },
   missing_clio_data: { label: "Missing Clio data", tone: "warning" },
   excluded_matter: { label: "Excluded matter", tone: "neutral" },
+  custom_reminder: { label: "Custom reminder", tone: "info" },
 };
 
 const CALL_TASK_STATES: Record<DailyReport["callTasks"][number]["state"], { label: string; tone: Tone }> = {
@@ -185,7 +186,7 @@ export function ReportSections({
 
       <Section
         title="Exceptions"
-        description="Tasks the monitor could not handle, and tasks it skipped on purpose."
+        description="Tasks the monitor could not handle, tasks it skipped on purpose, and tasks that wait for a custom reminder."
         headings={withMailbox(["Kind", "Matter", "Task", "Detail", "Review"])}
         isEmpty={report.exceptions.length === 0}
       >

@@ -8,7 +8,7 @@ import { SESSION_COOKIE } from "./lib/session.ts";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { registerHooks } from "node:module";
-import { after, before, beforeEach, test } from "node:test";
+import { after, before, beforeEach, mock, test } from "node:test";
 
 // The stand-in for next/server in test-hooks.mjs has no responses, and the proxy is about nothing else.
 registerHooks({
@@ -35,15 +35,17 @@ after(() => api.close());
 const SIGN_IN_NEEDED = 401;
 const NO_SIGN_IN_NEEDED = 200;
 
-// The proxy remembers for a while that sign-in is needed, so every test starts with a new one.
-let proxy;
-let config;
-let copies = 0;
-beforeEach(async () => {
+// The proxy remembers for a while that sign-in is needed, so every test starts an hour later than the one before. (A
+// new copy of the module for each test would do too, but the coverage report then counts only one of the copies.)
+const { proxy, config } = await import("./proxy.ts");
+let now = Date.parse("2026-12-24T15:00:00Z");
+beforeEach(() => {
   asked = 0;
-  copies += 1;
-  ({ proxy, config } = await import(`./proxy.ts?${copies}`));
+  now += 3_600_000;
+  mock.timers.reset();
+  mock.timers.enable({ apis: ["Date"], now });
 });
+after(() => mock.timers.reset());
 
 /** Asks the proxy for a page. Returns "goes on", or the status with the address or text of its own answer. */
 async function visit(path, { host = "luxora.example", method = "GET", session = false, headers = {} } = {}) {
@@ -122,15 +124,26 @@ test("while the API is down nobody is sent to sign in, and once it answers every
   assert.match(await visit("/dashboard/review"), /^307 \/auth\/sign-in/);
 });
 
-test("a real installation does not ask the API again for every request, but does after a minute", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-24T15:00:00Z") });
+test("without an address in the settings the proxy asks the API on this machine", async (t) => {
+  const address = process.env.LUXORA_API_URL;
+  delete process.env.LUXORA_API_URL;
+  const fetched = t.mock.method(globalThis, "fetch", async () => new Response("{}", { status: SIGN_IN_NEEDED }));
+  try {
+    assert.match(await visit("/dashboard/review"), /^307 \/auth\/sign-in/);
+  } finally {
+    process.env.LUXORA_API_URL = address;
+  }
+  assert.equal(fetched.mock.calls[0].arguments[0], "http://localhost:8080/v1/me");
+});
+
+test("a real installation does not ask the API again for every request, but does after a minute", async () => {
   status = SIGN_IN_NEEDED;
   for (let visits = 0; visits < 5; visits += 1) await visit("/dashboard/review", { session: true });
   assert.equal(asked, 1);
 
   // The installation was started again with the development login: the lock must close within a minute.
   status = NO_SIGN_IN_NEEDED;
-  t.mock.timers.tick(61_000);
+  mock.timers.tick(61_000);
   assert.equal(await visit("/dashboard/review", { session: true }), "403");
 });
 

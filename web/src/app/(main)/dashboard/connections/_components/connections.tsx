@@ -1,5 +1,16 @@
 "use client";
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -17,6 +28,7 @@ import { type GmailLabel, GmailLabelBadge, StatusBadge, type Tone } from "../../
 import { useAction } from "../../_components/use-action";
 import { createGmailLabel, disconnect, makeDefault, removeMailbox } from "./actions";
 import type { Connection, ConnectionStatus, ConnectionsData } from "./data";
+import { disconnectAndRemove } from "./disconnect-and-remove";
 import { MailboxDialog } from "./mailbox-dialog";
 import { MattersDialog } from "./matters-dialog";
 import { SendingDialog } from "./sending-dialog";
@@ -46,6 +58,62 @@ function mattersHandled({ isDefault, handlesFields }: Connection): string {
   if (isDefault) return "Every matter that no other mailbox handles.";
   if (fields) return `Matters with Yes in: ${fields}.`;
   return "None. This mailbox only answers the email that arrives in it.";
+}
+
+/**
+ * Disconnect asks first. For a mailbox that the API would let go once it is disconnected, the question has a
+ * second answer, which also deletes the mailbox with its data. Plain "Disconnect" stays the first answer: it is
+ * often temporary, and deleting cannot be undone.
+ */
+function DisconnectButton({
+  connection,
+  disabled,
+  onDisconnect,
+  onDisconnectAndDelete,
+}: {
+  connection: Connection;
+  disabled: boolean;
+  onDisconnect: () => void;
+  onDisconnectAndDelete: () => void;
+}) {
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button variant="outline" disabled={disabled}>
+          Disconnect
+        </Button>
+      </AlertDialogTrigger>
+      {/* Three answers and a longer text need more room than the template's small question. */}
+      <AlertDialogContent
+        className={connection.canRemoveOnceDisconnected ? "data-[size=default]:sm:max-w-lg" : undefined}
+      >
+        <AlertDialogHeader>
+          <AlertDialogTitle>Disconnect {connection.name}?</AlertDialogTitle>
+          <AlertDialogDescription>
+            The system stops reading this account and can no longer create drafts, send email or make changes in it. You
+            can connect it again at any time.
+          </AlertDialogDescription>
+          {connection.canRemoveOnceDisconnected && (
+            <AlertDialogDescription>
+              &quot;Disconnect and delete data&quot; also deletes the mailbox from Lexora. Deleting the mailbox deletes
+              its data: its review items, the emails it noted, its conversations, its follow-ups with their reminder
+              history, its lines in the daily reports and the record of what was drafted or sent in it. Nothing is
+              changed in Gmail. This cannot be undone.
+            </AlertDialogDescription>
+          )}
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          {connection.canRemoveOnceDisconnected && (
+            <AlertDialogAction variant="destructive" onClick={onDisconnectAndDelete}>
+              Disconnect and delete data
+            </AlertDialogAction>
+          )}
+          <AlertDialogAction onClick={onDisconnect}>Disconnect</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
 }
 
 function ConnectionCard({ connection }: { connection: Connection }) {
@@ -114,16 +182,14 @@ function ConnectionCard({ connection }: { connection: Connection }) {
         {connection.status === "not_connected" && <ConnectButton connection={connection}>Connect</ConnectButton>}
         {connection.status === "needs_reconnecting" && <ConnectButton connection={connection}>Reconnect</ConnectButton>}
         {isLinked && (
-          <ConfirmButton
-            variant="outline"
+          <DisconnectButton
+            connection={connection}
             disabled={pending}
-            title={`Disconnect ${connection.name}?`}
-            description="The system stops reading this account and can no longer create drafts, send email or make changes in it. You can connect it again at any time."
-            confirmLabel="Disconnect"
-            onConfirm={() => run(() => disconnect(connection.id), `Disconnected ${connection.name}`)}
-          >
-            Disconnect
-          </ConfirmButton>
+            onDisconnect={() => run(() => disconnect(connection.id), `Disconnected ${connection.name}`)}
+            onDisconnectAndDelete={() =>
+              run(() => disconnectAndRemove(connection.id), `Disconnected and deleted ${connection.name}`)
+            }
+          />
         )}
         {isMailbox && connection.status === "connected" && !connection.isDefault && (
           <ConfirmButton

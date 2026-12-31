@@ -1,0 +1,31 @@
+{
+  "kind": "vip",
+  "total": 3,
+  "matching": 3,
+  "contacts": [
+    {
+      "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+      "kind": "vip",
+      "name": "Morgan Ellis",
+      "email": "morgan.ellis@ellis-family.example",
+      "fromClio": true,
+      "automatic": false
+    },
+    {
+      "id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+      "kind": "vip",
+      "name": "Morgan Ellis",
+      "email": "morgan@ellis-works.example",
+      "fromClio": true,
+      "automatic": false
+    },
+    {
+      "id": "16fd2706-8baf-433b-82eb-8c7fada847da",
+      "kind": "vip",
+      "name": "Rosa Ibarra",
+      "email": "rosa@ibarra.example",
+      "fromClio": true,
+      "automatic": false
+    }
+  ]
+}

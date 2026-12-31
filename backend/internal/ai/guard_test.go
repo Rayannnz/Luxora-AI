@@ -1,7 +1,9 @@
 package ai
 
 import (
+	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/netip"
 	"testing"
@@ -77,6 +79,20 @@ func TestSharedInstallationRefusesPrivateAddresses(t *testing.T) {
 	// A firm's own installation may use a model on its own machine.
 	if _, err := New(settings("http://127.0.0.1:11434/v1"), core.Secret{}, onThisMachine); err != nil {
 		t.Errorf("a local model on a firm's own installation: %v", err)
+	}
+}
+
+// A name whose address turns out to be inside the server's own network is a mistake in the settings for
+// the list of models too. "Try again later" would send the administrator looking for an outage.
+func TestAListOfModelsFromAPrivateAddress(t *testing.T) {
+	real := guardedTransport
+	t.Cleanup(func() { guardedTransport = real })
+	guardedTransport = &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return real.DialContext(ctx, network, "127.0.0.1:9") // what the name resolves to
+	}}
+	models, err := ListModels(t.Context(), core.AISettings{Provider: core.AILocal, Endpoint: "https://ai.example.com/v1"}, core.NewSecret(testKey), Options{})
+	if !errors.Is(err, ErrNotConfigured) || errors.Is(err, ErrUnavailable) || models != nil {
+		t.Errorf("got %v, %v", models, err)
 	}
 }
 

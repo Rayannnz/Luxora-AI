@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 
@@ -18,9 +19,11 @@ import (
 	"luxora/backend/internal/core"
 	"luxora/backend/internal/evaluation"
 	"luxora/backend/internal/followup"
+	"luxora/backend/internal/inbox"
 	"luxora/backend/internal/queue"
 	"luxora/backend/internal/replies"
 	"luxora/backend/internal/review"
+	"luxora/backend/internal/secrets"
 	firmsync "luxora/backend/internal/sync"
 )
 
@@ -30,6 +33,8 @@ type Deps struct {
 	Connectors connect.Connectors
 	Clock      core.Clock
 	Log        *slog.Logger
+	// Box reads the files that wait for the draft of a new conversation.
+	Box *secrets.Box
 	// AlertWebhookURL is where alerts are also posted. Empty means the audit log and the
 	// program's log only.
 	AlertWebhookURL string
@@ -41,11 +46,18 @@ func Workers(workers *river.Workers, d Deps) ([]*river.PeriodicJob, error) {
 	river.AddWorker(workers, &queue.PingWorker{})
 	monitor := followup.Deps{Pool: d.Pool, Connectors: d.Connectors, Clock: d.Clock, Log: d.Log}
 	followup.Register(workers, monitor)
-	threads := conversations.Deps{Pool: d.Pool, Connectors: d.Connectors, Clock: d.Clock, Log: d.Log}
+	threads := conversations.Deps{Pool: d.Pool, Connectors: d.Connectors, Clock: d.Clock, Log: d.Log, Box: d.Box}
 	conversations.Register(workers, threads)
+	// What the email dashboard shows: who wrote last in each conversation, and what the firm did.
+	watched := inbox.Deps{Pool: d.Pool, Clock: d.Clock, Log: d.Log}
 	firmsync.Register(workers, firmsync.Deps{Pool: d.Pool, Connectors: d.Connectors, Clock: d.Clock, Log: d.Log,
-		// Each conversation the mailbox check reads is noted under its matter, when it has one.
-		OnThread: threads.OnThread,
+		// Each conversation the mailbox check reads is noted under its matter, when it has one,
+		// and for the email dashboard. One that fails does not keep the other from its note.
+		OnThread: func(ctx context.Context, firmID, mailboxID string, thread core.Thread) error {
+			return errors.Join(threads.OnThread(ctx, firmID, mailboxID, thread), watched.OnThread(ctx, firmID, mailboxID, thread))
+		},
+		// After each check, which emails are still unread and which conversations hold a draft.
+		AfterCheck: watched.AfterCheck,
 		// The follow-up monitor looks at the due tasks all through the firm's day.
 		CheckFollowUps: monitor.Check,
 		// Each new email goes to the reply workflow, and to the monitor: it may answer a follow-up.

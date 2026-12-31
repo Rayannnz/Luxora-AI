@@ -331,6 +331,14 @@ The Clio connector can also add a note to a matter. No feature uses it.
 - If it cannot tell, it leaves the draft and tells staff.
 - Between this check and the removal there is a short moment. A change made to the draft in that moment is lost.
 
+**Files attached to a new conversation** (since PRD 2.1, [DECISIONS.md](DECISIONS.md) 15.8)
+- A person can attach up to 10 files, 20 MB in all, to the one new conversation of a matter. They are the only content of an email that the system keeps, and only from the request until the draft exists in Gmail or the request ends without one. A trigger in the database deletes them in the same transaction that ends the request.
+- They are encrypted with the installation's key (`internal/secrets`), bound to the firm, the matter and the position, so a file cannot be read under another matter's name. A backup made while files wait holds them encrypted.
+- The API reads the form in memory and writes no temporary file to disk. It accepts a form only with the header `X-Lexora-Files: 1`: a web page of somebody else can send a form to the API, but cannot add that header.
+- A file's name is untrusted. It is cleaned before it reaches a header of the email or the audit log: no control characters or line breaks, no slashes, at most 200 bytes. A file that names itself an email or a part of one is attached as a plain file.
+- The audit log holds the names and sizes of the files. The program's log holds nothing of them.
+- The draft with the files is never sent by the system. It is created once, through the ledger, as before.
+
 ## 8. Requests the server makes
 
 **The AI address** (`ai/client.go`)
@@ -462,6 +470,11 @@ A firm can go through this list before go-live.
 - [ ] **Clio access after disconnecting.** The system erases its tokens and asks Clio to end the access token. Clio has no way for us to end the refresh token (comment on `Withdraw` in `auth/connect.go`). It stays valid until a person removes the app in Clio.
 - [ ] **Plain text.** Only tokens and AI keys are encrypted by the application.
 - [ ] **No retention period.** No job deletes firm data. The queue's own finished jobs are the exception: failed ones go after 30 days.
+- [ ] **The email dashboard shows who wrote and what about.** Every signed-in person sees the sender and the subject of the unread email in the mailboxes they may see, and can read one email through "Preview email". The mailbox limits apply (DECISIONS 11.6, 16.4). No email text is stored.
+- [ ] **The bank closing files hold client data in plain text:** names, addresses, lenders and notes, typed by staff. Every signed-in person of the firm can read and change every file. The audit log names the fields that changed, never their values (DECISIONS 16.7).
+- [ ] **Matters and tasks are shown as Clio gives them** to every signed-in person of the firm, whatever their own rights in Clio are: the firm's one Clio connection reads them (DECISIONS 16.8).
+- [ ] **A link into Gmail names the mailbox** in its address (`authuser`), so that Gmail opens the right account. It is the firm's own address, shown to the firm's own staff.
+- [ ] **The export of the bank closing files** is a file on the person's own computer. A cell that begins like a formula is made harmless.
 - [ ] **No access per matter.** All staff see all review items and their conversations. This includes conversations from mailboxes they cannot open in Gmail.
 - [ ] **Text leaves the firm.** A cloud AI provider receives the text of the conversations it is asked about.
 - [ ] **Number of AI requests.** One incoming email can start two pieces of AI work: an answer draft, and a look at the follow-up it belongs to. Each can ask the provider twice, and failed work is tried again. The follow-up monitor also asks without a new email.

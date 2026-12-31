@@ -44,6 +44,15 @@ type Client interface {
 	// compared without regard to case. It is the check that prevents a second call task.
 	OpenTasksNamed(ctx context.Context, matterID, name string) ([]core.Task, error)
 
+	// ListMatters, Matter and ListTasks read what a person looks at on a screen: see lists.go.
+	ListMatters(ctx context.Context, filter MatterFilter) (rows []MatterRow, more bool, err error)
+	Matter(ctx context.Context, matterID string) (MatterDetail, error)
+	ListTasks(ctx context.Context, filter TaskFilter) (rows []TaskRow, more bool, err error)
+
+	// Contacts lists contacts of Clio's address book that have an email address, by name: see
+	// contacts.go.
+	Contacts(ctx context.Context, filter ContactFilter) ([]core.DirectoryContact, error)
+
 	// CreateTask creates a task.
 	CreateTask(ctx context.Context, task NewTask) (core.Task, error)
 

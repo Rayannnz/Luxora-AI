@@ -27,6 +27,11 @@ var forms = map[string]string{
 	"POST /v1/conversations/{id}/context":  `{"conversations":["00000000-0000-4000-8000-000000000000"]}`,
 	"POST /v1/conversations/{id}/new-thread": `{"conversations":["00000000-0000-4000-8000-000000000000"],"to":["dana@pike-law.example"],"cc":[],
 		"subject":"One conversation","text":"Dear Counsel,","mailboxId":"00000000-0000-4000-8000-000000000000"}`,
+	"POST /v1/bank-files":              `{"receivedOn":"2026-12-07","propertyAddress":"14 Example Street","client":"Dana Delgado","lender":"First Example Bank"}`,
+	"PUT /v1/bank-files/{id}":          `{"status":"Hold","propertyAddress":"14 Example Street","version":1}`,
+	"POST /v1/contacts":                `{"kind":"lead","name":"Website form","email":"forms@intake.example"}`,
+	"PUT /v1/contacts/{id}":            `{"name":"Lee Pike","email":"lee@pike-law.example"}`,
+	"PUT /v1/tasks/{id}/reminder":      `{"on":"2026-12-28"}`,
 	"POST /v1/connections/finish":      `{"code":"c","state":"s","flow":"f"}`,
 	"POST /v1/connections":             `{"name":"Bank"}`,
 	"PUT /v1/connections/{id}/name":    `{"name":"Bank"}`,
@@ -77,6 +82,12 @@ func TestAnotherFirmsIdLooksLikeNoId(t *testing.T) {
 			theirs, nobodys = o.change, "R-999999"
 		case strings.HasPrefix(path, "/v1/conversations/"):
 			theirs, nobodys = o.matterID, absent
+		case strings.HasPrefix(path, "/v1/bank-files/"):
+			theirs, nobodys = o.one(t, "select id::text from bank_files where firm_id = $1", o.FirmID), absent
+		case strings.HasPrefix(path, "/v1/email-alerts/"):
+			theirs, nobodys = o.emailThread, absent
+		case strings.HasPrefix(path, "/v1/contacts/"):
+			theirs, nobodys = o.one(t, "select id::text from watched_contacts where firm_id = $1", o.FirmID), absent
 		case strings.HasPrefix(path, "/v1/connections/"):
 			theirs, nobodys = bank, absent
 		case strings.HasPrefix(path, "/v1/users/"):
@@ -86,6 +97,10 @@ func TestAnotherFirmsIdLooksLikeNoId(t *testing.T) {
 		case strings.HasPrefix(path, "/v1/failed-jobs/"):
 			theirs, nobodys = o.failJob(t, o.FirmID), "J-999999"
 			before = o.fingerprint(t)
+		case strings.HasPrefix(path, "/v1/tasks/"):
+			theirs, nobodys = o.task, "999999999"
+		case strings.HasPrefix(path, "/v1/matters/"):
+			continue // Clio's id, asked of the asker's own Clio: TestTheClioScreensAreOneFirms
 		default:
 			t.Fatalf("%s: this test does not know what its id names", rt.pattern)
 		}
@@ -182,6 +197,7 @@ func TestAnEmptyFormNamesEveryMissingField(t *testing.T) {
 		{"PUT", "/v1/connections/" + s.MailboxID + "/matters", "fields"},
 		{"PUT", "/v1/connections/" + s.MailboxID + "/sending", "answers reminders"},
 		{"POST", "/v1/gmail-labels", "label"},
+		{"PUT", "/v1/tasks/" + s.task + "/reminder", "on"},
 		{"POST", "/v1/review-items/" + s.change + "/decision", "action"},
 		{"POST", "/v1/conversations/" + s.matterID + "/decision", "action"},
 		{"POST", "/v1/conversations/" + s.matterID + "/context", "conversations"},

@@ -34,7 +34,8 @@ func refusing(when, table string) fault {
 const everything = `select concat_ws(' | ', (select string_agg(i::text, ',' order by i.id) from integrations i), (select string_agg(m::text, ',' order by m.id) from matters m),
 	(select string_agg(c::text, ',' order by c.id) from clio_tasks c), (select string_agg(x::text, ',') from matter_contacts x),
 	(select string_agg(e::text, ',' order by e.id) from email_messages e), (select string_agg(l::text, ',' order by l.label_name) from gmail_labels l),
-	(select string_agg(f::text, ',' order by f.id) from firms f), (select count(*) from river.river_job), (select count(*) from audit_events))`
+	(select string_agg(f::text, ',' order by f.id) from firms f), (select count(*) from river.river_job), (select count(*) from audit_events),
+	(select string_agg(w::text, ',' order by w.kind, w.email) from watched_contacts w))`
 
 // A database that refuses one step of a job fails the job, so that it is tried again. What the
 // step belonged to is not half saved, and nothing says that the check went well.
@@ -45,6 +46,7 @@ func TestAJobThatCannotSaveSavesNothing(t *testing.T) {
 	contacts := func(w *world, ctx context.Context) error {
 		return (&contactsWorker{Deps: w.deps}).Work(ctx, &river.Job[ContactsArgs]{Args: ContactsArgs{FirmID: w.FirmID}})
 	}
+	clients := func(w *world, ctx context.Context) error { return w.follow(ctx) }
 	mailbox := func(w *world, ctx context.Context) error {
 		return (&mailboxWorker{Deps: w.deps}).Work(ctx, &river.Job[MailboxArgs]{Args: MailboxArgs{FirmID: w.FirmID, IntegrationID: w.MailboxID}})
 	}
@@ -66,6 +68,12 @@ func TestAJobThatCannotSaveSavesNothing(t *testing.T) {
 		{"contacts, the matters", contacts, without("matters", "contacts_synced_at")},
 		{"contacts, one matter's", contacts, refusing("insert on matter_contacts for each statement", "matter_contacts")},
 		{"contacts, when they were read", contacts, refusing("update on matters for each statement", "matters")},
+		{"clients, the contacts staff took", clients, without("watched_contacts", "provider_contact_id")},
+		{"clients, an address that left", clients, refusing("delete on watched_contacts for each statement", "watched_contacts")},
+		{"clients, an address that came", clients, refusing("insert on watched_contacts for each statement", "watched_contacts")},
+		// After the contacts that staff took have been changed: those changes go too.
+		{"clients, a client who left", clients, refusing("delete on watched_contacts for each row when (old.automatic)", "watched_contacts")},
+		{"clients, a client who came", clients, refusing("insert on watched_contacts for each row when (new.automatic)", "watched_contacts")},
 		{"mailbox, the connection", mailbox, without("integrations", "sync_position")},
 		{"mailbox, the messages it has", mailbox, without("email_messages", "provider_message_id")},
 		{"mailbox, a message", mailbox, refusing("insert on email_messages for each statement", "email_messages")},
@@ -77,6 +85,13 @@ func TestAJobThatCannotSaveSavesNothing(t *testing.T) {
 			ctx := w.insertOnly(t)
 			matter := w.Clio.AddMatter(core.Matter{DisplayNumber: "00012-Rivera"})
 			w.Clio.AddRelatedContact(matter, core.Contact{Name: "Dana Pike", Role: "Seller Attorney", Email: dana.Email})
+			// A client whom the priority list lacks, and an address on it that is no client's any more.
+			w.Clio.SetClient(matter, core.Contact{Name: "Rosa Rivera", Email: "rosa@rivera.example"})
+			w.exec(t, `insert into watched_contacts (firm_id, kind, name, email, provider_contact_id, automatic)
+				values ($1, 'priority', 'Ada Okafor', 'ada@okafor.example', '5', true)`, w.FirmID)
+			// A contact that staff took, whose address changed in Clio since.
+			title := w.Clio.AddContact(core.Contact{Name: "Northgate Title", Email: "desk@northgate-title.example"})
+			w.exec(t, `insert into watched_contacts (firm_id, kind, name, email, provider_contact_id) values ($1, 'vip', 'Northgate Title', 'orders@northgate-title.example', $2)`, w.FirmID, title)
 			w.addTask("a", "2026-12-21", matter)
 			w.exec(t, "insert into matters (firm_id, provider_matter_id) values ($1, $2)", w.FirmID, matter)
 			w.exec(t, `insert into clio_tasks (firm_id, provider_task_id, matter_id, name, due_status)

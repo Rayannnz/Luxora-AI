@@ -52,6 +52,8 @@ type Servers struct {
 	tasks []core.Task // its Clio tasks
 	// open is today's conversation that waits for an answer, and its subject.
 	open, subject string
+	// enquiry is the unread email from the website's form, which nobody has answered.
+	enquiry string
 }
 
 // New returns stand-ins with today's scenario. loc is the firm's timezone.
@@ -62,20 +64,59 @@ func New(clock core.Clock, loc *time.Location) *Servers {
 	// The database remembers how far the mailbox was read. After a restart the position must
 	// be past that, never before it.
 	s.Mailbox.AdvanceHistory(uint64(max(clock.Now().Sub(epoch)/time.Second, 0)))
+	// Clio's address book holds the contacts that the sample firm's lists were taken from.
+	for _, c := range seed.DemoContacts {
+		if c.ClioID != "" {
+			s.Clio.AddContact(core.Contact{ProviderID: c.ClioID, Name: c.Name, Email: c.Email, IsClient: c.Client})
+		}
+	}
 	s.refresh()
+	s.waiting()
 	return s
+}
+
+// waiting adds two emails that arrived a few hours ago and that nobody has read or answered:
+// one of a VIP client and one from the address new client inquiries come from (seed.DemoContacts).
+// The email dashboard lists them for a day. They are added once, after the scenario, so the ids
+// of the scenario's conversations stay what they are.
+func (s *Servers) waiting() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.clock.Now()
+	for i, m := range []struct{ subject, text string }{
+		{"Question about our closing date", "Good morning, could you tell us whether the closing is still planned for the 8th?"},
+		{"New enquiry: purchase of 14 Alder Lane", "A visitor of the website asks for a call about the purchase of a house."},
+	} {
+		who := seed.DemoContacts[i+1]
+		from := core.Address{Name: who.Name, Email: who.Email}
+		s.enquiry = s.Mailbox.AddThread(gmailfake.Message{From: from, To: []core.Address{office}, Subject: m.subject,
+			Text: m.text + "\n\n" + who.Name, SentAt: now.Add(-time.Duration(3-i) * time.Hour),
+			Headers: verified(core.Contact{Email: who.Email})})
+	}
+}
+
+// ReadEnquiry is a person opening the website's enquiry in Gmail. Nobody answers it.
+func (s *Servers) ReadEnquiry() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Mailbox.PersonOpens(s.enquiry)
 }
 
 // Handler serves all three on one address. Their paths do not overlap.
 func (s *Servers) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/gmail/", s.Mailbox)
+	mux.Handle("/upload/gmail/", s.Mailbox) // a draft with files
 	mux.Handle("/api/v4/", s.Clio)
 	mux.Handle("/v1/", s.AI)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok\n") })
 	mux.HandleFunc("POST /demo/reply", func(w http.ResponseWriter, _ *http.Request) {
 		s.Reply()
 		_, _ = io.WriteString(w, "Dana Reyes has answered in the Harlow conversation. The mailbox check finds the message within a minute.\n")
+	})
+	mux.HandleFunc("POST /demo/read-enquiry", func(w http.ResponseWriter, _ *http.Request) {
+		s.ReadEnquiry()
+		_, _ = io.WriteString(w, "The enquiry from the website was read, as a person does in Gmail. It leaves the dashboard within a minute.\n")
 	})
 	mux.HandleFunc("POST /demo/send-new-conversation", func(w http.ResponseWriter, _ *http.Request) {
 		// A draft that answers no message begins a conversation: the product writes no other such draft.
@@ -103,6 +144,11 @@ func (s *Servers) Reply() {
 }
 
 func address(c core.Contact) core.Address { return core.Address{Name: c.Name, Email: c.Email} }
+
+// alreadyRead is the labels of a reply of an earlier day: in the inbox, and read by staff that
+// day. Left unread, a reply of yesterday at 11:00 is inside the dashboard's 24 hours until
+// 11:00 today, so the demo's dashboard held three waiting emails in the morning and two after it.
+var alreadyRead = []string{"INBOX"}
 
 // verified is Gmail's own record that the sender is who they say.
 func verified(c core.Contact) map[string]string {
@@ -147,6 +193,7 @@ var (
 // followUp is one matter of the scenario with its task and its conversation.
 type followUp struct {
 	matter   string
+	client   core.Contact // of the matter; one has no email address in Clio
 	attorney core.Contact
 	task     string
 	asks     string // what the firm wrote
@@ -166,12 +213,12 @@ type conversation struct {
 }
 
 var scenario = []followUp{
-	{matter: "Harlow purchase", attorney: danaReyes, task: "Follow up with seller attorney re: signed contract",
+	{matter: "Harlow purchase", client: core.Contact{Name: "Nina Harlow", Email: "nina@harlow-family.example"}, attorney: danaReyes, task: "Follow up with seller attorney re: signed contract",
 		asks: "Would you please send us the signed contract?", sent: []int{4, 1}},
-	{matter: "Okafor sale", attorney: priyaNair, task: "Follow up with buyer attorney re: contract rider",
+	{matter: "Okafor sale", client: core.Contact{Name: "Chidi Okafor", Email: "chidi@okafor-family.example"}, attorney: priyaNair, task: "Follow up with buyer attorney re: contract rider",
 		asks: "Would you please send us the signed contract rider?", sent: []int{3},
 		reply: "Good morning, the signed rider is on its way to you. Could you confirm the closing date?"},
-	{matter: "Ibarra sale", attorney: tomasVarga, task: "Follow up with buyer attorney re: mortgage commitment",
+	{matter: "Ibarra sale", client: core.Contact{Name: "Rosa Ibarra", Email: "rosa@ibarra-family.example"}, attorney: tomasVarga, task: "Follow up with buyer attorney re: mortgage commitment",
 		asks: "Would you please send us the mortgage commitment letter?", sent: []int{6, 3}, called: true,
 		// Two more conversations with the same attorney about the same matter, older than the
 		// follow-up's own: the matter is on the Conversations screen (PRD FR-17).
@@ -180,11 +227,11 @@ var scenario = []followUp{
 				reply: "Good morning, the surveyor is at the property next week."},
 			{topic: "title report", asks: "Would you please confirm that you received the title report?", sent: 12},
 		}},
-	{matter: "Whitcombe sale", attorney: tomasVarga, task: "Follow up with buyer attorney re: deposit receipt", dead: "Yes"},
-	{matter: "Delgado purchase", attorney: helenBrandt, task: "Follow up with seller attorney re: payoff authorization",
+	{matter: "Whitcombe sale", client: core.Contact{Name: "Sam Whitcombe", Email: ""}, attorney: tomasVarga, task: "Follow up with buyer attorney re: deposit receipt", dead: "Yes"},
+	{matter: "Delgado purchase", client: core.Contact{Name: "Luis Delgado", Email: "luis@delgado-family.example"}, attorney: helenBrandt, task: "Follow up with seller attorney re: payoff authorization",
 		asks: "Would you please send us the payoff authorization?", sent: []int{8, 6, 3, 1}},
-	{matter: "Tran purchase", attorney: danaReyes, task: "Follow up re: updated survey"},
-	{matter: "Lindqvist refinance", attorney: priyaNair, task: "Prepare the closing statement"},
+	{matter: "Tran purchase", client: core.Contact{Name: "Mai Tran", Email: "mai@tran-family.example"}, attorney: danaReyes, task: "Follow up re: updated survey"},
+	{matter: "Lindqvist refinance", client: core.Contact{Name: "Erik Lindqvist", Email: "erik@lindqvist-family.example"}, attorney: priyaNair, task: "Prepare the closing statement"},
 }
 
 func (s *Servers) add(today core.Date) {
@@ -204,7 +251,13 @@ func (s *Servers) add(today core.Date) {
 		}
 		matter := s.Clio.AddMatter(core.Matter{ProviderID: id(100 + i), DisplayNumber: number, Description: f.matter,
 			CustomFields: []core.CustomField{{Name: "LAW FIRM TELEPHONE", Value: fmt.Sprintf("(555) 010-01%02d", 40+i)}, {Name: "DEAD", Value: dead}}})
+		opened := today.AddDays(-30 - i)
+		s.Clio.SetMatterDetails(matter, cliofake.MatterDetails{ResponsibleAttorney: "Alex Morgan", PracticeArea: "Real Estate", Opened: &opened})
 		s.Clio.AddRelatedContact(matter, f.attorney)
+		// The client of the matter, who is a priority contact when Clio has an address for them.
+		client := f.client
+		client.ProviderID = id(200 + i)
+		s.Clio.SetClient(matter, client)
 
 		// Staff write the dates of their reminders in the task.
 		description := "Requested by email."
@@ -222,7 +275,7 @@ func (s *Servers) add(today core.Date) {
 		}
 		if f.reply != "" {
 			messages = append(messages, gmailfake.Message{From: person, To: []core.Address{office}, Subject: "Re: " + number + " " + f.matter,
-				Text: f.reply + "\n\n" + f.attorney.Name, SentAt: today.AddDays(-1).At(11, 0, s.loc), Headers: verified(f.attorney)})
+				Text: f.reply + "\n\n" + f.attorney.Name, SentAt: today.AddDays(-1).At(11, 0, s.loc), Headers: verified(f.attorney), Labels: alreadyRead})
 		}
 		if len(messages) > 0 {
 			thread := s.Mailbox.AddThread(messages...)
@@ -241,7 +294,7 @@ func (s *Servers) add(today core.Date) {
 			also := []gmailfake.Message{first}
 			if c.reply != "" {
 				also = append(also, gmailfake.Message{From: person, To: []core.Address{office}, Subject: "Re: " + subject,
-					Text: c.reply + "\n\n" + f.attorney.Name, SentAt: today.AddDays(-c.sent+1).At(11, 0, s.loc), Headers: verified(f.attorney)})
+					Text: c.reply + "\n\n" + f.attorney.Name, SentAt: today.AddDays(-c.sent+1).At(11, 0, s.loc), Headers: verified(f.attorney), Labels: alreadyRead})
 			}
 			s.Mailbox.AddThread(also...)
 		}

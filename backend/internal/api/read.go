@@ -24,7 +24,8 @@ func (s *Server) dailyReport(r *http.Request) (any, error) {
 	var day *core.Date
 	if text := r.URL.Query().Get("date"); text != "" {
 		d, err := core.ParseDate(text)
-		if err != nil {
+		// PostgreSQL has no year 0.
+		if err != nil || d.Year < 1 {
 			return nil, &apiError{status: http.StatusBadRequest, code: "bad_request", message: "The date must be a day such as 2026-12-23."}
 		}
 		day = &d
@@ -247,6 +248,9 @@ type connectionAnswer struct {
 	SendAnswers   bool `json:"sendAnswers"`
 	// CanRemove is what DELETE /v1/connections/{id} would answer.
 	CanRemove bool `json:"canRemove"`
+	// CanRemoveOnceDisconnected is what DELETE would answer after this mailbox has been
+	// disconnected. Always false for a mailbox that is not connected, and for Clio.
+	CanRemoveOnceDisconnected bool `json:"canRemoveOnceDisconnected"`
 }
 
 type labelAnswer struct {
@@ -270,7 +274,7 @@ func (s *Server) connections(r *http.Request) (any, error) {
 		rows, err := tx.Query(ctx, `
 			select id::text, provider, name, case when status <> 'not_connected' then nullif(account_reference, '') end,
 			       status, status_note, scopes, last_successful_sync_at, is_default, handles_fields,
-			       send_reminders, send_answers, `+removable+`
+			       send_reminders, send_answers, `+removable+`, `+removableOnceDisconnected+`
 			from integrations order by provider = 'clio', is_default desc, name, id`)
 		if err != nil {
 			return err
@@ -278,7 +282,7 @@ func (s *Server) connections(r *http.Request) (any, error) {
 		var c connectionAnswer
 		var note string
 		_, err = pgx.ForEachRow(rows, []any{&c.ID, &c.Provider, &c.Name, &c.Account, &c.Status, &note, &c.Permissions,
-			&c.LastCheckedAt, &c.IsDefault, &c.HandlesFields, &c.SendReminders, &c.SendAnswers, &c.CanRemove}, func() error {
+			&c.LastCheckedAt, &c.IsDefault, &c.HandlesFields, &c.SendReminders, &c.SendAnswers, &c.CanRemove, &c.CanRemoveOnceDisconnected}, func() error {
 			item := c
 			if item.Provider == "clio" {
 				item.Provider = "Clio"

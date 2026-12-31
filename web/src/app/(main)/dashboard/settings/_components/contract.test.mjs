@@ -1,15 +1,25 @@
 // Every answer the API may give, checked against the schema of the screen that shows it.
 
 import { authorizationSchema, sessionSchema } from "../../../../../lib/sign-in-schemas.ts";
+import {
+  clioContactsSchema,
+  contactsSchema,
+  emailAlertsSchema,
+  emailPreviewSchema,
+  emailRepliesSchema,
+} from "../../_components/email/data.ts";
 import { mailboxesSchema } from "../../_components/mailbox.ts";
 import { meSchema } from "../../_components/me.ts";
 import { auditEventsSchema } from "../../audit-log/_components/data.ts";
+import { bankFilesSchema } from "../../bank-closing/_components/data.ts";
 import { connectionsSchema } from "../../connections/_components/data.ts";
 import { sendingSchema } from "../../connections/_components/schema.ts";
 import { conversationDetailSchema, conversationsSchema } from "../../conversations/_components/data.ts";
 import { dailyReportSchema } from "../../daily-report/_components/data.ts";
 import { failedJobsSchema } from "../../failed-jobs/_components/data.ts";
+import { matterDetailSchema, mattersSchema } from "../../matters/_components/data.ts";
 import { reviewItemSchema, reviewItemsSchema } from "../../review/_components/data.ts";
+import { tasksSchema } from "../../tasks/_components/data.ts";
 import { usersSchema } from "../../users/_components/data.ts";
 import { aiModelsSchema, settingsSchema } from "./data.ts";
 import { aiProviderSchema, businessHoursSchema, clioSchema, emailFormatSchema } from "./schema.ts";
@@ -23,17 +33,26 @@ const schemas = {
   "ai-models.json": aiModelsSchema,
   "audit-events.json": auditEventsSchema,
   "authorization.json": authorizationSchema,
+  "bank-files.json": bankFilesSchema,
   "connections.json": connectionsSchema,
+  "clio-contacts.json": clioContactsSchema,
+  "contacts.json": contactsSchema,
   "conversation.json": conversationDetailSchema,
   "conversations.json": conversationsSchema,
   "daily-report.json": dailyReportSchema,
+  "email-alerts.json": emailAlertsSchema,
+  "email-preview.json": emailPreviewSchema,
+  "email-replies.json": emailRepliesSchema,
   "failed-jobs.json": failedJobsSchema,
   "mailboxes.json": mailboxesSchema,
+  "matter.json": matterDetailSchema,
+  "matters.json": mattersSchema,
   "me.json": meSchema,
   "review-item.json": reviewItemSchema,
   "review-items.json": reviewItemsSchema,
   "session.json": sessionSchema,
   "settings.json": settingsSchema,
+  "tasks.json": tasksSchema,
   "users.json": usersSchema,
 };
 

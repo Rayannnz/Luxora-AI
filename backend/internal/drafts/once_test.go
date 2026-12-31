@@ -221,3 +221,25 @@ func TestRateLimitIsPassedOnAndWritesNothing(t *testing.T) {
 		t.Errorf("error %v, %d drafts", err, len(f.Mailbox.Drafts()))
 	}
 }
+
+// A job that names one firm and the mailbox of another sends nothing: the switch that is on belongs
+// to a firm that the job cannot see. The ledger of the mailbox's own firm knows nothing of it.
+func TestAnotherFirmsMailboxDoesNotSend(t *testing.T) {
+	f := setup(t)
+	s := f.sending(t)
+	other := f.DB.Firm(t, "Other Law")
+	if id, _, err := drafts.Send(context.Background(), f.DB.App, f.mailbox, other, s); !errors.Is(err, drafts.ErrSwitchedOff) || id != "" {
+		t.Errorf("sent %q, %v", id, err)
+	}
+	f.untouched(t)
+	// Nor does it hear of a sending that the other firm did under the same key.
+	if _, _, err := f.send(s); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := drafts.Confirm(context.Background(), f.DB.App, f.mailbox, other, s); err != nil || id != "" {
+		t.Errorf("another firm's sending was confirmed as %q, %v", id, err)
+	}
+	if n := len(f.Mailbox.Sent()); n != 1 {
+		t.Errorf("%d sent, want the one of the mailbox's own firm", n)
+	}
+}

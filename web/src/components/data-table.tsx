@@ -69,7 +69,9 @@ export function DataTable<TData extends RowData>({
   const visibleRows = table.getRowModel().rows;
 
   return (
-    <div className="bg-card overflow-hidden rounded-xl border shadow-xs">
+    // In a screen that fills the window (a column with flex-1) the table grows with it, and the rows keep to
+    // the top. Anywhere else flex-1 does nothing.
+    <div className="bg-card flex flex-1 flex-col overflow-hidden rounded-xl border shadow-xs">
       {searchText && (
         <div className="border-b px-4 py-4">
           <Input
@@ -85,63 +87,66 @@ export function DataTable<TData extends RowData>({
           />
         </div>
       )}
-      <Table className="**:data-[slot=table-cell]:px-4 **:data-[slot=table-head]:px-4">
-        <TableHeader>
-          {table.getHeaderGroups().map((headerGroup) => (
-            <TableRow key={headerGroup.id} className="bg-muted/60 hover:bg-muted/60">
-              {headerGroup.headers.map((header) => {
-                const label = header.isPlaceholder ? null : <table.FlexRender header={header} />;
-                const sorted = header.column.getIsSorted();
+      {/* The table's scrolling area takes the room, so a sideways scrollbar stands at the bottom of the box. */}
+      <div className="flex flex-1 flex-col *:data-[slot=table-container]:flex-1">
+        <Table className="**:data-[slot=table-cell]:px-4 **:data-[slot=table-head]:px-4">
+          <TableHeader>
+            {table.getHeaderGroups().map((headerGroup) => (
+              <TableRow key={headerGroup.id} className="bg-muted/60 hover:bg-muted/60">
+                {headerGroup.headers.map((header) => {
+                  const label = header.isPlaceholder ? null : <table.FlexRender header={header} />;
+                  const sorted = header.column.getIsSorted();
 
-                return (
-                  <TableHead
-                    key={header.id}
-                    className="text-muted-foreground h-11 font-medium"
-                    colSpan={header.colSpan}
-                    aria-sort={sorted ? ARIA_SORT[sorted] : undefined}
-                  >
-                    {label && header.column.getCanSort() ? (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-muted-foreground -ml-2.5"
-                        onClick={() => header.column.toggleSorting(sorted === "asc")}
-                      >
-                        {label}
-                        <SortIcon direction={sorted} />
-                      </Button>
-                    ) : (
-                      label
-                    )}
-                  </TableHead>
-                );
-              })}
-            </TableRow>
-          ))}
-        </TableHeader>
-        <TableBody>
-          {visibleRows.length ? (
-            visibleRows.map((row) => (
-              <TableRow key={row.id}>
-                {row.getVisibleCells().map((cell) => (
-                  <TableCell key={cell.id} className="py-3 align-middle whitespace-normal">
-                    <table.FlexRender cell={cell} />
-                  </TableCell>
-                ))}
+                  return (
+                    <TableHead
+                      key={header.id}
+                      className="text-muted-foreground h-11 font-medium"
+                      colSpan={header.colSpan}
+                      aria-sort={sorted ? ARIA_SORT[sorted] : undefined}
+                    >
+                      {label && header.column.getCanSort() ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="text-muted-foreground -ml-2.5"
+                          onClick={() => header.column.toggleSorting(sorted === "asc")}
+                        >
+                          {label}
+                          <SortIcon direction={sorted} />
+                        </Button>
+                      ) : (
+                        label
+                      )}
+                    </TableHead>
+                  );
+                })}
               </TableRow>
-            ))
-          ) : (
-            <TableRow>
-              <TableCell
-                colSpan={table.getVisibleLeafColumns().length}
-                className="text-muted-foreground h-24 text-center"
-              >
-                {emptyMessage}
-              </TableCell>
-            </TableRow>
-          )}
-        </TableBody>
-      </Table>
+            ))}
+          </TableHeader>
+          <TableBody>
+            {visibleRows.length ? (
+              visibleRows.map((row) => (
+                <TableRow key={row.id}>
+                  {row.getVisibleCells().map((cell) => (
+                    <TableCell key={cell.id} className="py-3 align-middle whitespace-normal">
+                      <table.FlexRender cell={cell} />
+                    </TableCell>
+                  ))}
+                </TableRow>
+              ))
+            ) : (
+              <TableRow>
+                <TableCell
+                  colSpan={table.getVisibleLeafColumns().length}
+                  className="text-muted-foreground h-24 text-center"
+                >
+                  {emptyMessage}
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </div>
       <div className="bg-muted/40 flex flex-col gap-3 border-t px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="text-muted-foreground text-sm">
           {rows.length} {rows.length === 1 ? "row" : "rows"}

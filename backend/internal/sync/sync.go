@@ -27,7 +27,7 @@ import (
 	"luxora/backend/internal/gmail"
 )
 
-// Deps is what the jobs need from the program. Only OnNewMessage may be nil.
+// Deps is what the jobs need from the program. Only OnNewMessage, OnThread and AfterCheck may be nil.
 type Deps struct {
 	Pool       *pgxpool.Pool
 	Connectors connect.Connectors
@@ -42,6 +42,10 @@ type Deps struct {
 	// in it is new to the mailbox: one that arrived, or one that the firm sent. It may be
 	// called again with the same conversation. Nil means nobody wants to know.
 	OnThread func(ctx context.Context, firmID, mailboxID string, thread core.Thread) error
+	// AfterCheck is called after each check of a mailbox that went well, with the mailbox: for
+	// what the history of new messages does not tell, such as an email that somebody has read.
+	// Nil means nobody wants to know.
+	AfterCheck func(ctx context.Context, firmID, mailboxID string, mailbox gmail.Client) error
 }
 
 // Register adds the workers of this package. The program must also pass PeriodicJobs to the
@@ -51,6 +55,7 @@ func Register(workers *river.Workers, deps Deps) {
 	river.AddWorker(workers, &mailboxWorker{Deps: deps})
 	river.AddWorker(workers, &clioWorker{Deps: deps})
 	river.AddWorker(workers, &contactsWorker{Deps: deps})
+	river.AddWorker(workers, &clientsWorker{Deps: deps})
 }
 
 // PeriodicJobs returns the tick: at start, then every minute.

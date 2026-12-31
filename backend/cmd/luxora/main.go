@@ -315,7 +315,7 @@ func work(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 
 	// Which workers run, and what each is given, is in internal/app.
 	workers := river.NewWorkers()
-	periodic, err := app.Workers(workers, app.Deps{Pool: pool, Connectors: conns, Clock: clock, Log: log,
+	periodic, err := app.Workers(workers, app.Deps{Pool: pool, Connectors: conns, Clock: clock, Log: log, Box: box,
 		AlertWebhookURL: os.Getenv("LUXORA_ALERT_WEBHOOK_URL")})
 	if err != nil {
 		return err

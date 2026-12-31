@@ -60,3 +60,27 @@ func TestADraftThatCannotBeRead(t *testing.T) {
 		}
 	}
 }
+
+// What a person can do in Gmail in the moment before a request arrives there: delete the conversation
+// that is being answered, or take the recipients off the draft that is being sent.
+func TestWhatIsGoneWhenTheRequestArrives(t *testing.T) {
+	client, mailbox := connect(t)
+	ctx := t.Context()
+	thread := mailbox.AddThread(gmailfake.Message{From: dana, Subject: "Keys", Text: "When?"})
+	message := must[core.Thread](t)(client.Thread(ctx, thread)).Messages[0]
+
+	elsewhere := message
+	elsewhere.ThreadID = "deleted"
+	if draft, err := client.CreateReplyDraft(ctx, elsewhere, []core.Address{dana}, nil, "Tomorrow."); !errors.Is(err, gmail.ErrNotFound) || draft.ID != "" {
+		t.Errorf("an answer in a conversation that is gone: %+v, %v", draft, err)
+	}
+	equal(t, "drafts", len(mailbox.Drafts()), 0)
+
+	draft := must[gmail.Draft](t)(client.CreateReplyDraft(ctx, message, []core.Address{dana}, nil, "Tomorrow."))
+	mailbox.ChangeDraft(draft.ID, map[string]string{"To": ""})
+	if id, err := client.SendDraft(ctx, draft.ID); !errors.Is(err, gmail.ErrRefused) || id != "" {
+		t.Errorf("a draft to nobody: %q, %v", id, err)
+	}
+	equal(t, "sent", len(mailbox.Sent()), 0)
+	equal(t, "drafts left", len(mailbox.Drafts()), 1)
+}

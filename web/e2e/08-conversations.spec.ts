@@ -120,7 +120,7 @@ test("the AI writes the context, and one new conversation is a draft in Gmail un
   await work.getByRole("button", { name: "Start one new conversation…" }).click();
   const dialog = page.getByRole("dialog", { name: "One new conversation" });
   await expect(dialog).toContainText("This creates a draft in Gmail. Nothing is sent.");
-  await expect(dialog.getByRole("listitem")).toHaveCount(2);
+  await expect(dialog.getByRole("listitem")).toHaveCount(2); // no file is attached yet
   await expect(dialog).toContainText("Write from Closings mailbox");
   const attorney = dialog.getByRole("checkbox", { name: /Tomas Varga .*Buyer Attorney/ });
   await expect(attorney).toBeChecked();
@@ -131,6 +131,24 @@ test("the AI writes the context, and one new conversation is a draft in Gmail un
   await expect(dialog).toContainText("Choose at least one person to write to.");
   await attorney.click();
   await dialog.getByRole("textbox", { name: "Subject" }).fill("Ibarra sale: everything in one place");
+  // Files: each with its name and size, removable, and a file too many is said at once.
+  const picker = dialog.locator('input[type="file"]');
+  const file = (name: string, text = "x") => ({ name, mimeType: "text/plain", buffer: Buffer.from(text) });
+  const files = dialog.getByRole("list", { name: "Files to attach" }).getByRole("listitem");
+  await expect(dialog.getByRole("button", { name: "Attach files" })).toBeVisible();
+  await picker.setInputFiles([
+    file("closing checklist.txt", "An invented checklist"),
+    ...Array.from({ length: 10 }, (_, i) => file(`extra ${i}.txt`)),
+  ]);
+  await expect(files).toHaveCount(11);
+  await expect(dialog).toContainText("Attach at most 10 files. Remove some and try again.");
+  for (let i = 0; i < 10; i++) {
+    await dialog.getByRole("button", { name: `Remove extra ${i}.txt` }).click();
+  }
+  await expect(dialog).not.toContainText("Attach at most 10 files.");
+  await expect(files).toHaveCount(1);
+  await expect(files).toContainText("closing checklist.txt");
+  await expect(files).toContainText("21 bytes");
   await dialog.getByRole("button", { name: "Create the draft" }).click();
   await expect(notice(page, "The draft is being created in Gmail")).toBeVisible();
   await expect(dialog).toBeHidden();
@@ -145,10 +163,20 @@ test("the AI writes the context, and one new conversation is a draft in Gmail un
   const draft = JSON.parse(standins(`/gmail/v1/users/me/threads/${drafts[0].threadId}?format=full`));
   expect(draft.messages).toHaveLength(1);
   // As Gmail hands it out, with the line endings of email.
-  const body = Buffer.from(draft.messages[0].payload.body.data, "base64url").toString().replaceAll("\r\n", "\n");
+  const [text, ...attachments] = draft.messages[0].payload.parts;
+  const body = Buffer.from(text.body.data, "base64url").toString().replaceAll("\r\n", "\n");
   expect(body).toMatch(/^Dear all,\n\nTo keep everything about this matter in one place[\s\S]*\n\nRegards,\n/);
+  // The file is on the draft.
+  expect(attachments).toHaveLength(1);
+  expect(attachments[0]).toMatchObject({
+    filename: "closing checklist.txt",
+    mimeType: "text/plain",
+    body: { size: 21 },
+  });
   expect(gmailMessages("in:sent")).toHaveLength(sent);
-  await expect(await auditRow(page, "One new conversation was asked for matter")).toHaveCount(1);
+  const asked = await auditRow(page, "One new conversation was asked for matter");
+  await expect(asked).toHaveCount(1);
+  await expect(asked).toContainText("with 1 file: closing checklist.txt (21 bytes)");
   await expect(await auditRow(page, "Drafted one new conversation for matter")).toContainText("Nothing was sent.");
 
   // A person sends the draft from Gmail. The product notices, and the new conversation is the matter's.

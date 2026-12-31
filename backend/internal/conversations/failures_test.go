@@ -576,3 +576,73 @@ func TestJobsWhoseRequestIsGoneEndQuietly(t *testing.T) {
 		t.Error("something was done for a request that is gone")
 	}
 }
+
+// The right to read a table can go while the program runs, and PostgreSQL then refuses in the middle
+// of a query. A new conversation is not drafted without the files a person attached to it.
+func TestFilesThatCannotBeReadHoldTheDraftBack(t *testing.T) {
+	w := newWorld(t)
+	w.Mailbox.AddLabel(string(core.LabelEmailReplies))
+	matterID, ids := w.twoThreads(t)
+	w.ask(t, matterID, ids)
+	w.attach(t, matterID, survey)
+	work := func() error {
+		return (&newThreadWorker{Deps: w.deps}).Work(context.Background(), job(NewThreadArgs{FirmID: w.FirmID, MatterID: matterID}))
+	}
+	w.exec(t, "revoke select on new_thread_files from luxora_app")
+	if err := work(); err == nil || !strings.Contains(err.Error(), "permission denied") || len(w.Mailbox.Drafts()) != 0 {
+		t.Errorf("without the files: %v, %d drafts", err, len(w.Mailbox.Drafts()))
+	}
+	w.exec(t, "grant select on new_thread_files to luxora_app")
+	if got := w.one(t, "select status || ' [' || new_problem || ']' from matter_conversations"); got != "consolidation_requested []" || w.waiting(t) != "1" {
+		t.Errorf("the request: %s, %s files", got, w.waiting(t))
+	}
+	if err := work(); err != nil {
+		t.Fatal(err)
+	}
+	if d := w.Mailbox.Drafts(); len(d) != 1 || len(d[0].Files) != 1 || d[0].Files[0].Name != survey.Name {
+		t.Errorf("the next attempt: %+v", d)
+	}
+}
+
+// Not knowing which conversations are the matter's is no reason to say that there was nothing to read.
+func TestConversationsThatCannotBeReadAreAskedForAgain(t *testing.T) {
+	w := newWorld(t)
+	matterID, ids := w.twoThreads(t)
+	w.exec(t, "insert into matter_conversations (firm_id, matter_id, context_state, context_threads) values ($1, $2, 'writing', $3)", w.FirmID, matterID, ids)
+	work := func() error {
+		return (&contextWorker{Deps: w.deps}).Work(context.Background(), job(ContextArgs{FirmID: w.FirmID, MatterID: matterID, Conversations: ids}))
+	}
+	state := func() string {
+		return w.one(t, "select context_state || ' [' || context_problem || ']' from matter_conversations")
+	}
+	w.exec(t, "revoke select on matter_threads from luxora_app")
+	if err := work(); err == nil || !strings.Contains(err.Error(), "permission denied") || state() != "writing []" || len(w.AI.Requests()) != 0 {
+		t.Errorf("without them: %v, %s, %d requests to the AI", err, state(), len(w.AI.Requests()))
+	}
+	w.exec(t, "grant select on matter_threads to luxora_app")
+	if err := work(); err != nil || !strings.HasPrefix(state(), "ready ") {
+		t.Errorf("the next attempt: %v, %s", err, state())
+	}
+}
+
+// A draft that waits in a conversation was sent to nobody. The AI is not told of it: its context would
+// say that the firm wrote something that the other side never saw.
+func TestTheContextLeavesDraftsOut(t *testing.T) {
+	w := newWorld(t)
+	matterID, ids := w.twoThreads(t)
+	thread := w.one(t, "select provider_thread_id from matter_threads where id = $1", ids[0])
+	w.Mailbox.AddMessage(thread, gmailfake.Message{From: office, To: []core.Address{dana}, Subject: "Re: 2026-0377 survey",
+		Text: "We withdraw from the sale.", Labels: []string{"DRAFT"}})
+	w.exec(t, "insert into matter_conversations (firm_id, matter_id, context_state, context_threads) values ($1, $2, 'writing', $3)", w.FirmID, matterID, ids[:1])
+	if err := (&contextWorker{Deps: w.deps}).Work(context.Background(), job(ContextArgs{FirmID: w.FirmID, MatterID: matterID, Conversations: ids[:1]})); err != nil {
+		t.Fatal(err)
+	}
+	requests := w.AI.Requests()
+	if len(requests) != 1 || strings.Contains(requests[0].Body, "withdraw") || !strings.Contains(requests[0].User, "It comes on Friday.") {
+		t.Errorf("%d requests; the draft was given to the AI, or the emails were not", len(requests))
+	}
+	// Nor is it called an email that could not be relied on.
+	if got := w.one(t, "select context_state || ' [' || context_problem || ']' from matter_conversations"); got != "ready []" {
+		t.Errorf("the matter's page says: %s", got)
+	}
+}

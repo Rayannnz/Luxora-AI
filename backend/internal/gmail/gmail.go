@@ -47,8 +47,9 @@ type Client interface {
 	// CreateDraft creates a draft that begins a new conversation: it answers no message. Nothing
 	// is sent, and this package cannot send it later for anyone but internal/drafts. It is for
 	// the one email a person asks for by name: one new conversation with the people of a
-	// matter's earlier conversations (PRD FR-17).
-	CreateDraft(ctx context.Context, to, cc []core.Address, subject, body string) (Draft, error)
+	// matter's earlier conversations (PRD FR-17). files are attached to it. ErrRefused means
+	// Gmail does not take this email as it is.
+	CreateDraft(ctx context.Context, to, cc []core.Address, subject, body string, files ...File) (Draft, error)
 
 	// UpdateDraft replaces the text of an existing draft. The draft keeps its id; its
 	// message id changes.
@@ -111,6 +112,13 @@ type Draft struct {
 	ThreadID  string
 }
 
+// File is a file to attach to a draft. Its name and type are what a person's browser said, and
+// CreateDraft makes them safe. Never log one.
+type File struct {
+	Name, ContentType string
+	Content           []byte
+}
+
 var (
 	// ErrHistoryExpired means Gmail no longer accepts the saved history position.
 	ErrHistoryExpired = errors.New("gmail: the saved history position is too old")
@@ -119,6 +127,9 @@ var (
 	ErrNeedsReconnect = errors.New("gmail: access was revoked or has expired")
 	// ErrNotFound means the thread, message, draft or label does not exist.
 	ErrNotFound = errors.New("gmail: not found")
+	// ErrRefused means Gmail does not take what it was given, a file of a type it blocks for
+	// example. Asking again with the same will not help.
+	ErrRefused = errors.New("refused")
 )
 
 // RateLimitError means Gmail asked us to slow down. Limit says which of its limits that was, in

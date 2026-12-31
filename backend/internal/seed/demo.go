@@ -11,6 +11,22 @@ import (
 // DemoMailbox is the sample firm's mailbox that sends reminders, as in connections.json.
 const DemoMailbox = "closings@example.com"
 
+// DemoContacts are the sample firm's lists of contacts. The stand-in mailbox holds an unread
+// email of the VIP client and of the lead source (internal/standins), so the email dashboard
+// has something to show. Nobody wrote from the priority contact.
+//
+// The first two were taken from Clio's address book, as every priority contact and VIP client
+// is (DECISIONS.md 16.6): ClioID is their id in the stand-in Clio, which holds them. The VIP
+// client is a client there, so the reading of Clio makes her a priority contact as well.
+var DemoContacts = []struct {
+	Kind, Name, Email, ClioID string
+	Client                    bool
+}{
+	{Kind: "priority", Name: "Northgate Title Agency", Email: "orders@northgate-title.example", ClioID: "82"},
+	{Kind: "vip", Name: "Morgan Ellis", Email: "morgan.ellis@ellis-family.example", ClioID: "81", Client: true},
+	{Kind: "lead", Name: "Website enquiry form", Email: "enquiries@forms.example"},
+}
+
 // Demo adds the sample firm and, until the follow-up monitor first looks at it, sets it up for the stand-in
 // servers: open around the clock, so the demo works at any hour, and with its AI provider at
 // aiEndpoint. After that the settings belong to whoever uses the demo. It returns the firm's
@@ -37,6 +53,12 @@ func Demo(ctx context.Context, owner *pgxpool.Pool, aiEndpoint string) (firmID, 
 			}
 			if _, err := tx.Exec(ctx, "delete from gmail_labels where firm_id = $1", firmID); err != nil {
 				return err
+			}
+			for _, c := range DemoContacts {
+				if _, err := tx.Exec(ctx, `insert into watched_contacts (firm_id, kind, name, email, provider_contact_id) values ($1, $2, $3, $4, $5)
+					on conflict do nothing`, firmID, c.Kind, c.Name, c.Email, c.ClioID); err != nil {
+					return err
+				}
 			}
 		}
 		return tx.QueryRow(ctx, "select timezone from firms where id = $1", firmID).Scan(&timezone)
